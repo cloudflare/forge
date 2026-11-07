@@ -1,0 +1,11 @@
+# Cargo build output
+/target
+# Bundled static web assets
+/dist
+# Wrangler & cf local state
+/.wrangler
+/.cloudflare
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example

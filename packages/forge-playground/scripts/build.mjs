@@ -1,0 +1,267 @@
+#!/usr/bin/env node
+// Builds (and optionally serves + watches with `--serve`) the Forge Web Playground:
+// 1. Compiles `packages/forge-playground/` (`forge-web-wasm`) to `wasm32-unknown-unknown`
+// 2. Bundles `packages/forge-playground/ui/app.ts` with esbuild (wiring `forge:plugin/forge@0.5.0` to `arena_host.ts`)
+// 3. Compresses the public Cloudflare `openapi.json` baseline to `dist/openapi.baseline.json.gz`
+
+import { execFileSync } from 'node:child_process';
+import {
+  copyFileSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  watch,
+  writeFileSync,
+} from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { dirname, extname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+
+const webDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const repoRoot = resolve(webDir, '..', '..');
+const distDir = join(webDir, 'dist');
+const isServe = process.argv.includes('--serve');
+
+mkdirSync(distDir, { recursive: true });
+
+const require = createRequire(import.meta.url);
+const esbuild = require('esbuild');
+
+function buildWasm() {
+  console.log('[forge-web] Building wasm32-unknown-unknown core...');
+  const homeDir = process.env.HOME || '/Users/me';
+  const remapFlags = [
+    `--remap-path-prefix=${repoRoot}=.`,
+    `--remap-path-prefix=${homeDir}/.cargo=/cargo`,
+    `--remap-path-prefix=${homeDir}=~`,
+  ].join(' ');
+  execFileSync(
+    'cargo',
+    ['build', '--release', '--target', 'wasm32-unknown-unknown', '--manifest-path', join(webDir, 'Cargo.toml')],
+    {
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        RUSTFLAGS: `${process.env.RUSTFLAGS || ''} ${remapFlags}`.trim(),
+      },
+    },
+  );
+  const wasmSrc = join(webDir, 'target', 'wasm32-unknown-unknown', 'release', 'forge_web_wasm.wasm');
+  copyFileSync(wasmSrc, join(distDir, 'forge_web_wasm.wasm'));
+}
+
+function buildUi() {
+  console.log('[forge-web] Bundling UI TypeScript with esbuild...');
+  const arenaHostPath = join(webDir, 'ui', 'arena_host.ts');
+  const yamlPath = require.resolve('yaml');
+  esbuild.buildSync({
+    entryPoints: [join(webDir, 'ui', 'app.ts')],
+    bundle: true,
+    format: 'iife',
+    target: ['es2022'],
+    outfile: join(distDir, 'app.js'),
+    minify: false,
+    sourcemap: false,
+    alias: {
+      'forge:plugin/forge@0.5.0': arenaHostPath,
+      'forge:plugin/plugin@0.5.0': arenaHostPath,
+      yaml: yamlPath,
+    },
+  });
+  const tsCompilerOut = join(distDir, 'ts-compiler.js');
+  if (!existsSync(tsCompilerOut)) {
+    const tsPath = require.resolve('typescript');
+    console.log('[forge-web] Bundling minified ts-compiler.js for in-browser TypeScript LanguageService...');
+    esbuild.buildSync({
+      stdin: {
+        contents: `import ts from ${JSON.stringify(tsPath)}; globalThis.__forgeTs = ts;`,
+        resolveDir: repoRoot,
+      },
+      bundle: true,
+      platform: 'browser',
+      format: 'iife',
+      target: ['es2022'],
+      minify: true,
+      outfile: tsCompilerOut,
+    });
+  }
+  copyFileSync(join(webDir, 'ui', 'index.html'), join(distDir, 'index.html'));
+  copyFileSync(join(webDir, 'ui', 'style.css'), join(distDir, 'style.css'));
+  const embeddedStatePath = join(distDir, 'embedded-state.json');
+  if (existsSync(embeddedStatePath) && process.env.FORGE_KEEP_EMBED !== '1') {
+    rmSync(embeddedStatePath, { force: true });
+  }
+}
+
+const FORGE_RELEASES_URL = new URL('https://github.com/cloudflare/forge/releases/');
+const FORGE_OPENAPI_ASSET = 'openapi.forge.json';
+
+function forgeOpenApiUrl(release = process.env.FORGE_OPENAPI_RELEASE) {
+  const revision = release?.trim();
+  const assetPath = revision
+    ? `download/${encodeURIComponent(revision)}/${FORGE_OPENAPI_ASSET}`
+    : `latest/download/${FORGE_OPENAPI_ASSET}`;
+  return new URL(assetPath, FORGE_RELEASES_URL);
+}
+async function buildBaselineGz() {
+  const baselinePath = process.env.FORGE_OPENAPI_SPEC?.trim();
+  const outGzPath = join(distDir, 'openapi.baseline.json.gz');
+  if (baselinePath && existsSync(baselinePath)) {
+    if (existsSync(outGzPath)) {
+      const srcMtime = statSync(baselinePath).mtimeMs;
+      const dstMtime = statSync(outGzPath).mtimeMs;
+      if (dstMtime >= srcMtime) {
+        return;
+      }
+    }
+    console.log(`[forge-web] Compressing baseline ${baselinePath} -> dist/openapi.baseline.json.gz...`);
+    const raw = readFileSync(baselinePath);
+    const gz = gzipSync(raw, { level: 6 });
+    writeFileSync(outGzPath, gz);
+    console.log(
+      `[forge-web] Wrote dist/openapi.baseline.json.gz (${(gz.byteLength / 1024).toFixed(1)} KB from ${(raw.byteLength / (1024 * 1024)).toFixed(1)} MB)`,
+    );
+    return;
+  }
+  if (existsSync(outGzPath) && !process.env.FORGE_OPENAPI_RELEASE) {
+    return;
+  }
+  const url = forgeOpenApiUrl();
+  console.log(`[forge-web] Fetching baseline from ${url.href}...`);
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    console.warn(`[forge-web] Warning: could not fetch ${url.href} (${resp.status} ${resp.statusText}).`);
+    return;
+  }
+  const raw = Buffer.from(await resp.arrayBuffer());
+  const gz = gzipSync(raw, { level: 6 });
+  writeFileSync(outGzPath, gz);
+  console.log(
+    `[forge-web] Wrote dist/openapi.baseline.json.gz (${(gz.byteLength / 1024).toFixed(1)} KB from ${(raw.byteLength / (1024 * 1024)).toFixed(1)} MB)`,
+  );
+}
+function writeCloudflareBuildOutput() {
+  const v0Dir = join(webDir, '.cloudflare', 'output', 'v0');
+  const workerDir = join(v0Dir, 'workers', 'default');
+  const bundleDir = join(workerDir, 'bundle');
+  const assetsDir = join(workerDir, 'assets');
+  mkdirSync(bundleDir, { recursive: true });
+  mkdirSync(assetsDir, { recursive: true });
+  const isPreview = process.env.CLOUDFLARE_PREVIEW_BUILD === 'true' || process.env.CLOUDFLARE_PREVIEW_BUILD === '1';
+  writeFileSync(join(v0Dir, 'config.json'), JSON.stringify({ buildContext: { isPreview } }));
+  const workerScript = `export default {
+  async fetch(request, env) {
+    return env.ASSETS.fetch(request);
+  },
+};
+`;
+  writeFileSync(join(bundleDir, 'worker.mjs'), workerScript);
+  writeFileSync(
+    join(workerDir, 'worker.config.json'),
+    JSON.stringify({
+      name: 'forge-playground',
+      compatibilityDate: '2026-10-06',
+      previewUrls: true,
+      assets: {},
+      env: {
+        ASSETS: {
+          type: 'assets',
+        },
+      },
+      manifest: {
+        type: 'partial',
+        mainModule: 'worker.mjs',
+        modules: {},
+      },
+      observability: { enabled: true },
+    }),
+  );
+  for (const name of [
+    'index.html',
+    'app.js',
+    'ts-compiler.js',
+    'style.css',
+    'forge_web_wasm.wasm',
+    'openapi.baseline.json.gz',
+    'embedded-state.json',
+  ]) {
+    const src = join(distDir, name);
+    if (existsSync(src)) {
+      copyFileSync(src, join(assetsDir, name));
+    }
+  }
+}
+
+buildWasm();
+buildUi();
+await buildBaselineGz();
+writeCloudflareBuildOutput();
+console.log('[forge-web] Build complete -> packages/forge-playground/dist/');
+if (isServe) {
+  const port = Number(process.env.PORT || 8787);
+  const host = process.env.HOST || '127.0.0.1';
+  const mimeTypes = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.wasm': 'application/wasm',
+    '.json': 'application/json; charset=utf-8',
+    '.gz': 'application/octet-stream',
+  };
+
+  let debounceTimer;
+  watch(join(webDir, 'ui'), { recursive: true }, () => {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      try {
+        buildUi();
+        console.log('[forge-web] Rebuilt UI assets.');
+      } catch (err) {
+        console.error('[forge-web] UI rebuild error:', err);
+      }
+    }, 100);
+  });
+
+  watch(join(webDir, 'src'), { recursive: true }, () => {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      try {
+        buildWasm();
+        console.log('[forge-web] Rebuilt WASM core.');
+      } catch (err) {
+        console.error('[forge-web] WASM rebuild error:', err);
+      }
+    }, 200);
+  });
+
+  const server = createServer(async (req, res) => {
+    const parsedUrl = new URL(req.url || '/', `http://${host}:${port}`);
+    const reqUrl = parsedUrl.pathname;
+    const safeRel = reqUrl === '/' ? 'index.html' : reqUrl.replace(/^\/+/, '');
+    const filePath = resolve(distDir, safeRel);
+    if (
+      (filePath !== distDir && !filePath.startsWith(`${distDir}${sep}`)) ||
+      !existsSync(filePath) ||
+      statSync(filePath).isDirectory()
+    ) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
+    const ext = extname(filePath);
+    res.writeHead(200, {
+      'Content-Type': Object.hasOwn(mimeTypes, ext) ? mimeTypes[ext] : 'application/octet-stream',
+      'Cache-Control': 'no-cache',
+    });
+    createReadStream(filePath).pipe(res);
+  });
+
+  server.listen(port, host, () => {
+    console.log(`\n  Forge Playground dev server running at: http://${host}:${port}/\n`);
+  });
+}
