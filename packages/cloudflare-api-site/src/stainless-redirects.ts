@@ -143,3 +143,34 @@ export function stainlessRedirect(
   params.set('lang', LANGUAGE_SAMPLE[language] ?? language);
   return `${target}?${params}`;
 }
+
+const OLD_PAGE_LINK =
+  /(\]\(|href=")?(?<![\w./-])(?:https:\/\/developers\.cloudflare\.com)?\/api(\/(?:operations|resources)\/[^\s"'()<>[\]`#?]*)/g;
+const CODE = /(```[\s\S]*?```|`[^`]*`)/;
+
+export function oldPageLinkRewriter(plan: StainlessRedirectPlan, base: string): (text: string) => string {
+  const fallbacks = new Set(plan.fallbacks);
+  const target = (path: string) => {
+    const markdown = path.endsWith('/index.md');
+    const page = markdown ? path.slice(0, -'index.md'.length) : path.endsWith('/') ? path : `${path}/`;
+    const to = fallbacks.has(page) ? undefined : plan.lookup[page];
+    return to && `${base}${to}${markdown ? 'index.md' : ''}`;
+  };
+  const rewrite = (prose: string) =>
+    prose.replace(
+      OLD_PAGE_LINK,
+      (link, destination: string | undefined, path: string, offset: number, whole: string) => {
+        const to = target(path);
+        if (!to) return link;
+        if (destination) return `${destination}${to}`;
+        const before = whole[offset - 1];
+        if (before === '<') return link;
+        return link.startsWith('https:') && before !== '[' ? `[${to}](${to})` : to;
+      },
+    );
+  return (text) =>
+    text
+      .split(CODE)
+      .map((part, index) => (index % 2 ? part : rewrite(part)))
+      .join('');
+}

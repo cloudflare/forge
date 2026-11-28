@@ -34,7 +34,7 @@ const commandPages = [];
 
 /** @param {Record<string, unknown>} source */
 function prepareSpec(source) {
-  const document = prepareForgeSpec(source);
+  const document = prepareForgeSpec(source, base);
   const products = JSON.parse(readFileSync(new URL('./.forge/products.json', import.meta.url), 'utf8'));
   commandPages.splice(0, commandPages.length, ...commandPageUrls(site, base, products));
   return document;

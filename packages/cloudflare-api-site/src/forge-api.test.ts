@@ -16,7 +16,7 @@ import {
   cloudflareOperationRoutingPreference,
   cloudflareSnippets,
 } from './cloudflare.ts';
-import { prepareForgeApi, TERRAFORM_EXTENSION } from './forge-api.ts';
+import { prepareForgeApi, rewriteDescriptions, TERRAFORM_EXTENSION } from './forge-api.ts';
 import { TERRAFORM_EXTENSION_NAME, terraformOperationDataSchema } from './terraform.ts';
 
 const SNAPSHOT = '2026-11-30.air';
@@ -556,4 +556,24 @@ test('refuses data that would give two pages one URL or one tag two meanings', (
 
 test('the prepared spec is titled for the API home', () => {
   assert.equal((prepare().document.info as { title: string }).title, 'API Reference');
+});
+
+test('description links are rewritten in documentation, not in example payloads', () => {
+  const document = {
+    description: 'See /old/.',
+    components: {
+      schemas: {
+        example: { description: 'See /old/.', example: { description: 'See /old/.' } },
+        Thing: {
+          properties: { default: { description: 'See /old/.' }, note: { default: 'See /old/.', enum: ['See /old/.'] } },
+        },
+      },
+    },
+  };
+  rewriteDescriptions(document, (text) => text.replace('/old/', '/new/'));
+  assert.equal(document.description, 'See /new/.');
+  assert.equal(document.components.schemas.example.description, 'See /new/.');
+  assert.equal(document.components.schemas.example.example.description, 'See /old/.');
+  assert.equal(document.components.schemas.Thing.properties.default.description, 'See /new/.');
+  assert.equal(document.components.schemas.Thing.properties.note.default, 'See /old/.');
 });

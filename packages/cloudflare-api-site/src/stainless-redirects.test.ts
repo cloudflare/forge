@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { planStainlessRedirects, stainlessRedirect, type StainlessSnapshot } from './stainless-redirects.ts';
+import {
+  planStainlessRedirects,
+  oldPageLinkRewriter,
+  stainlessRedirect,
+  type StainlessSnapshot,
+} from './stainless-redirects.ts';
 
 const snapshot: StainlessSnapshot = {
   resources: ['/resources/zones/'],
@@ -178,4 +183,41 @@ test('an old resource whose methods moved to several products redirects within t
     },
   );
   assert.equal(plan.lookup['/resources/zones/'], '/zones/');
+});
+
+test('links to old pages in descriptions point at the page that replaced them', () => {
+  const rewrite = oldPageLinkRewriter(planStainlessRedirects(snapshot, site), '/api');
+  assert.equal(
+    rewrite(
+      'See [List](https://developers.cloudflare.com/api/resources/zones/methods/list/), [the zone](/api/operations/zones-get#body), <a href="/api/resources/zones/">zones</a> and [its Markdown](/api/resources/zones/methods/list/index.md).',
+    ),
+    'See [List](/api/zones/methods/list/), [the zone](/api/zones/methods/list/#body), <a href="/api/zones/">zones</a> and [its Markdown](/api/zones/methods/list/index.md).',
+  );
+});
+
+test('a bare old URL stays a link, and link text and code stay readable', () => {
+  const rewrite = oldPageLinkRewriter(planStainlessRedirects(snapshot, site), '/api');
+  assert.equal(
+    rewrite('Use https://developers.cloudflare.com/api/resources/zones/ instead.'),
+    'Use [/api/zones/](/api/zones/) instead.',
+  );
+  assert.equal(
+    rewrite(
+      '[https://developers.cloudflare.com/api/resources/zones/](https://developers.cloudflare.com/api/resources/zones/)',
+    ),
+    '[/api/zones/](/api/zones/)',
+  );
+  const code =
+    'Call `/api/resources/zones/` or:\n\n```\ncurl https://developers.cloudflare.com/api/resources/zones/\n```';
+  assert.equal(rewrite(code), code);
+});
+
+test('links the redirects can only send to an ancestor, or that are not old pages, stay as written', () => {
+  const plan = planStainlessRedirects(
+    { resources: ['/resources/filters/'], methods: {}, models: [], operations: [] },
+    { operations: {}, sections: new Set() },
+  );
+  const text =
+    '[Filters](/api/resources/filters/), [keys](/fundamentals/api/resources/keys/), [Puppeteer](https://pptr.dev/api/puppeteer.page) and [gone](/api/resources/gone/).';
+  assert.equal(oldPageLinkRewriter(plan, '/api')(text), text);
 });

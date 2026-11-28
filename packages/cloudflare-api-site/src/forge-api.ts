@@ -18,7 +18,12 @@ import {
   cloudflareSnippets,
 } from './cloudflare.ts';
 import { assertToolingRouteNamespace } from './command-reference/routing.ts';
-import { planStainlessRedirects, type StainlessSnapshot } from './stainless-redirects.ts';
+import {
+  planStainlessRedirects,
+  oldPageLinkRewriter,
+  type StainlessRedirectPlan,
+  type StainlessSnapshot,
+} from './stainless-redirects.ts';
 import {
   type SdkSnippets,
   STAINLESS_LANGUAGES,
@@ -352,7 +357,7 @@ function terraformSample(terraform: TerraformOperationData | undefined): string 
  * redirects the site reads to `.forge/`. Nimbus runs it in Node at each build
  * and dev start, and `astro preview` reuses the last build's result.
  */
-export function prepareForgeSpec(source: Record<string, unknown>): Record<string, unknown> {
+export function prepareForgeSpec(source: Record<string, unknown>, base: string): Record<string, unknown> {
   const document = hoistForgeCommands(source);
   const data = buildFernContent({
     source: { kind: 'snapshots', snapshots: [{ id: air.wire, source: document, label: air.label, default: true }] },
@@ -375,7 +380,8 @@ export function prepareForgeSpec(source: Record<string, unknown>): Record<string
   writeFileSync(new URL('redirects.json', dir), JSON.stringify(prepared.redirects, null, 2));
   writeFileSync(new URL('endpoint-counts.json', dir), JSON.stringify(prepared.endpointCounts));
   writeFileSync(new URL('operation-pages.json', dir), JSON.stringify(prepared.operationPages));
-  writeStainlessRedirects(snapshot, prepared, dir);
+  const plan = writeStainlessRedirects(snapshot, prepared, dir);
+  rewriteDescriptions(prepared.document, oldPageLinkRewriter(plan, base));
   return prepared.document;
 }
 
@@ -425,7 +431,11 @@ function readStainlessSnippets(snapshot: StainlessSnapshot): Map<string, SdkSnip
 }
 
 /** Plans the retired Stainless site's redirects against today's pages, for the middleware. */
-function writeStainlessRedirects(snapshot: StainlessSnapshot, prepared: PreparedForgeApi, dir: URL): void {
+function writeStainlessRedirects(
+  snapshot: StainlessSnapshot,
+  prepared: PreparedForgeApi,
+  dir: URL,
+): StainlessRedirectPlan {
   const plan = planStainlessRedirects(snapshot, {
     operations: prepared.operations,
     sections: new Set(prepared.sections),
@@ -437,4 +447,18 @@ function writeStainlessRedirects(snapshot: StainlessSnapshot, prepared: Prepared
   }
   writeFileSync(new URL('stainless-fallbacks.json', dir), JSON.stringify(plan.fallbacks, null, 2));
   writeFileSync(new URL('stainless-lookup.json', dir), JSON.stringify(plan.lookup));
+  return plan;
+}
+
+const PAYLOAD_KEYS = new Set(['example', 'examples', 'default', 'enum', 'const']);
+const NAME_MAPS = new Set(['properties', 'patternProperties', 'schemas', '$defs', 'definitions']);
+
+export function rewriteDescriptions(node: unknown, rewrite: (text: string) => string, names = false): void {
+  if (!node || typeof node !== 'object') return;
+  for (const [key, value] of Object.entries(node)) {
+    if (names) rewriteDescriptions(value, rewrite);
+    else if (key === 'description' && typeof value === 'string')
+      (node as Record<string, unknown>)[key] = rewrite(value);
+    else if (!PAYLOAD_KEYS.has(key)) rewriteDescriptions(value, rewrite, NAME_MAPS.has(key));
+  }
 }
