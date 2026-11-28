@@ -114,6 +114,8 @@ const spec: Record<string, unknown> = {
     },
     '/alpha/settings': {
       get: operation('alpha.settings.get', ['alpha', 'settings'], 'get', {
+        description: 'Reads the settings.',
+        'x-api-token-group': ['Settings Read', 'Settings_Write'],
         responses: {
           '200': {
             description: 'ok',
@@ -576,4 +578,14 @@ test('description links are rewritten in documentation, not in example payloads'
   assert.equal(document.components.schemas.example.example.description, 'See /old/.');
   assert.equal(document.components.schemas.Thing.properties.default.description, 'See /new/.');
   assert.equal(document.components.schemas.Thing.properties.note.default, 'See /old/.');
+});
+
+test("an operation's token permissions follow its description, any one of them enough", () => {
+  const { document } = prepare();
+  const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
+  assert.equal(
+    paths['/alpha/settings']!.get!.description,
+    'Reads the settings.\n\nAccepted token permissions (at least one required): Settings Read, Settings\\_Write.',
+  );
+  assert.equal(paths['/alpha/items/{id}']!.get!.description, undefined);
 });
