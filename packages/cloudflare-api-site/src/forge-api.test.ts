@@ -16,7 +16,7 @@ import {
   cloudflareOperationRoutingPreference,
   cloudflareSnippets,
 } from './cloudflare.ts';
-import { prepareForgeApi, TERRAFORM_EXTENSION, tokenPermissions } from './forge-api.ts';
+import { prepareForgeApi, TERRAFORM_EXTENSION, tokenPermissions, unifyTagSpellings } from './forge-api.ts';
 import { TERRAFORM_EXTENSION_NAME, terraformOperationDataSchema } from './terraform.ts';
 
 const SNAPSHOT = '2026-11-30.air';
@@ -220,6 +220,7 @@ function prepare(source: Record<string, unknown> = spec, sdkSnippets?: Map<strin
     formatIdentifier: cloudflareFormatIdentifier,
     operationRoutingPreference: cloudflareOperationRoutingPreference,
     isOperationHidden: hasRemovedForgeOperationFields,
+    includeIgnoredOperations: true,
     snippets: cloudflareSnippets,
     extensions: [forgeExtension(), terraform],
     onWarning: () => {},
@@ -411,7 +412,7 @@ test('an alias path that is also a real section keeps the real page', () => {
   assert.equal(redirects['/b/items/'], undefined);
 });
 
-test('the SDK samples are the Stainless snippets of their operation, else a comment that the SDK lacks it', () => {
+test('the SDK samples are the Stainless snippets of their operation, and an SDK without one is left out', () => {
   const { document } = prepare(
     spec,
     new Map([['beta.zones.list', { typescript: 'client.zones.list();', go: 'client.Zones.List()' }]]),
@@ -421,19 +422,64 @@ test('the SDK samples are the Stainless snippets of their operation, else a comm
     (op['x-codeSamples'] as { lang: string; source: string }[])
       .filter((sample) => ['typescript', 'python', 'go'].includes(sample.lang))
       .map((sample) => sample.source);
-  assert.deepEqual(sdk(paths['/beta/zones']!.get!), [
-    'client.zones.list();',
-    '# This operation is not available in the Python SDK.',
-    'client.Zones.List()',
-  ]);
-  assert.deepEqual(sdk(paths['/beta/zones']!.post!), [
-    '// This operation is not available in the TypeScript SDK.',
-    '# This operation is not available in the Python SDK.',
-    '// This operation is not available in the Go SDK.',
-  ]);
+  assert.deepEqual(sdk(paths['/beta/zones']!.get!), ['client.zones.list();', 'client.Zones.List()']);
+  assert.deepEqual(sdk(paths['/beta/zones']!.post!), []);
 });
 
-test('samples cover every target, with placeholders, one Terraform sample joining every declaration example and its import command, and response examples left to Nimbus; Terraform data rides the extension', () => {
+test('an operation marked x-fern-ignore gets a page, its SDK snippets and curl, and no cf command', () => {
+  const source = structuredClone(spec) as { paths: Record<string, Record<string, unknown>> };
+  source.paths['/beta/zones/{id}/archive'] = {
+    post: operation('beta.zones.archive', ['beta', 'zones'], 'archive', {
+      'x-fern-ignore': true,
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+    }),
+  };
+  const { document, operations } = prepare(
+    source,
+    new Map([['beta.zones.archive', { python: 'client.zones.archive(id)' }]]),
+  );
+  const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
+  const archive = paths['/beta/zones/{id}/archive']!.post!;
+  assert.ok(operations['beta.zones.archive'], 'the operation has a page');
+  assert.deepEqual(
+    (archive['x-codeSamples'] as { lang: string }[]).map((sample) => sample.lang),
+    ['curl', 'python'],
+  );
+});
+
+test('a tag the spec spells two ways for one section is given one spelling, and nothing else changes', () => {
+  const source = {
+    paths: {
+      '/a': { get: { tags: ['brand_protection'] }, post: { tags: ['Brand Protection'] }, parameters: [] },
+      '/b': { get: { tags: ['Other'] } },
+      '/c': { get: {} },
+    },
+  };
+  const unified = unifyTagSpellings(source) as typeof source;
+  assert.deepEqual(unified.paths['/a'].get.tags, ['Brand Protection']);
+  assert.deepEqual(unified.paths['/a'].post.tags, ['Brand Protection']);
+  assert.equal(unified.paths['/b'].get, source.paths['/b'].get);
+  assert.equal(unified.paths['/c'].get, source.paths['/c'].get);
+  assert.deepEqual(source.paths['/a'].get.tags, ['brand_protection']);
+});
+
+test('an operation with no sample at all leaves samples to Nimbus', () => {
+  const source = structuredClone(spec) as { paths: Record<string, Record<string, unknown>> };
+  source.paths['/beta/zones/{id}/logo'] = {
+    put: operation('beta.zones.logo', ['beta', 'zones'], 'logo', {
+      'x-fern-ignore': true,
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+      requestBody: {
+        content: { 'multipart/form-data': { schema: { type: 'object', properties: { file: { type: 'string' } } } } },
+      },
+    }),
+  };
+  const { document } = prepare(source);
+  const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
+  assert.equal(paths['/beta/zones/{id}/logo']!.put!['x-codeSamples'], undefined);
+});
+
+test('samples are only the targets an operation has, one Terraform sample joining every declaration example and its import command, and response examples left to Nimbus; Terraform data rides the extension', () => {
   const { document } = prepare();
   const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
   const create = paths['/beta/zones']!.post!;
@@ -441,15 +487,11 @@ test('samples cover every target, with placeholders, one Terraform sample joinin
   assert.deepEqual(
     samples.map((sample) => [sample.lang, sample.label]),
     [
-      ['cf', 'cf CLI'],
       ['curl', 'curl'],
-      ['typescript', 'TypeScript'],
-      ['python', 'Python'],
-      ['go', 'Go'],
       ['terraform', 'Terraform'],
     ],
   );
-  assert.match(samples[1]!.source, /curl .*\/beta\/zones/s);
+  assert.match(samples[0]!.source, /curl .*\/beta\/zones/s);
   assert.equal(
     samples.at(-1)!.source,
     [
@@ -466,9 +508,8 @@ test('samples cover every target, with placeholders, one Terraform sample joinin
   const listSamples = list['x-codeSamples'] as { lang: string; source: string }[];
   assert.deepEqual(
     listSamples.map((sample) => sample.lang),
-    ['cf', 'curl', 'typescript', 'python', 'go', 'terraform'],
+    ['curl'],
   );
-  assert.equal(listSamples.at(-1)!.source, '# This operation is not implemented in Terraform.');
   assert.equal(list[TERRAFORM_EXTENSION], undefined);
   // Nimbus makes a response's example from its schema when the spec has none, and shows authored ones.
   type Media = { example?: unknown; examples?: unknown };

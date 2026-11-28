@@ -293,9 +293,17 @@ package's README says how to run it.
 Each build gives an operation the snippets of the old method page the snapshot
 maps to its operationId, the page that redirects to it. When several old pages
 map to one operation, such as account and zone variants, the first by path
-wins, and the build warns with their count. An operation with no old page, or
-whose page had no snippet in a language, shows a comment in that language
-saying the SDK lacks it (`// This operation is not available in the Go SDK.`).
+wins, and the build warns with their count.
+
+An operation's language picker lists only the samples it has: `cf` when the CLI
+has a command for it, curl, each SDK whose old page had a snippet, and Terraform
+when a resource or data source calls it. A reader whose saved language a page
+lacks sees that page's first sample, and keeps the saved language for the next.
+
+Operations the spec marks `x-fern-ignore` get pages too (`includeIgnoredOperations`
+in `prepareForgeSpec`). The flag tells Forge's generators to make no method, so
+such an operation has no `cf` command; the published SDKs, generated elsewhere,
+still have most of them, so their old snippets are shown.
 
 `src/stainless-snippets.ts` reads the file and maps it, and `prepareForgeApi`
 adds the samples to `x-codeSamples`. The `typescript`, `python` and `go` targets

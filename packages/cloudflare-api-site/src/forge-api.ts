@@ -35,6 +35,7 @@ export const TERRAFORM_EXTENSION = 'x-cloudflare-terraform';
 const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
 /** Product slugs Nimbus keeps for its own pages → the slug the product publishes under; the old URLs redirect. */
 const MOVED_PRODUCT_SLUGS: Record<string, string> = { tags: 'tagging' };
+const TAG_SPELLINGS: Record<string, string> = { brand_protection: 'Brand Protection' };
 const SLUG_SEGMENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** SDK method names that lead a resource's operations, in reading order; the rest follow in spec order. */
 const LIFECYCLE = ['list', 'get', 'create', 'update', 'edit', 'delete'];
@@ -297,24 +298,20 @@ export function prepareForgeApi(
       if (permissions) op.description = [op.description, permissions].filter(Boolean).join('\n\n');
       const snippets = new Map(entry.snippets.map((snippet) => [snippet.targetId, snippet.code]));
       const sdk = sdkSnippets.get(entry.operation.operationId);
-      op['x-codeSamples'] = CLOUDFLARE_TARGETS.flatMap((target) => {
+      const samples = CLOUDFLARE_TARGETS.flatMap((target) => {
         const lang = target.id;
         const code = snippets.get(target.id);
         if (code) return [{ lang, label: target.label, source: code }];
         if (target.id === 'terraform') {
-          return [{ lang, label: target.label, source: terraformSample(terraform) }];
+          return terraform?.declarations.length
+            ? [{ lang, label: target.label, source: terraformSample(terraform) }]
+            : [];
         }
-        if (isStainlessLanguage(target.id)) {
-          return [{ lang, label: target.label, source: sdk?.[target.id] ?? sdkPlaceholder(target.id, target.label) }];
-        }
-        return [
-          {
-            lang,
-            label: target.label,
-            source: `# A ${target.label} example is not available yet.`,
-          },
-        ];
+        const sdkCode = isStainlessLanguage(target.id) ? sdk?.[target.id] : undefined;
+        return sdkCode ? [{ lang, label: target.label, source: sdkCode }] : [];
       });
+      if (samples.length > 0) op['x-codeSamples'] = samples;
+      else delete op['x-codeSamples'];
     }
     if (kept === 0) delete paths[path];
   }
@@ -344,17 +341,11 @@ function isStainlessLanguage(id: string): id is StainlessLanguage {
   return (STAINLESS_LANGUAGES as readonly string[]).includes(id);
 }
 
-/** What an SDK tab shows for an operation the old site had no snippet for, as a comment in its language. */
-function sdkPlaceholder(language: StainlessLanguage, label: string): string {
-  return `${language === 'python' ? '#' : '//'} This operation is not available in the ${label} SDK.`;
-}
-
 /**
  * The Terraform sample, worded as the old site's: every declaration's example
  * (or that it has none), each followed by its import command.
  */
-function terraformSample(terraform: TerraformOperationData | undefined): string {
-  if (!terraform || terraform.declarations.length === 0) return '# This operation is not implemented in Terraform.';
+function terraformSample(terraform: TerraformOperationData): string {
   return terraform.declarations
     .map((declaration) => {
       const parts = [declaration.example?.trimEnd() ?? `# No HCL example is available for ${declaration.name}.`];
@@ -378,8 +369,36 @@ function terraformSample(terraform: TerraformOperationData | undefined): string 
  * redirects the site reads to `.forge/`. Nimbus runs it in Node at each build
  * and dev start, and `astro preview` reuses the last build's result.
  */
+export function unifyTagSpellings(source: Record<string, unknown>): Record<string, unknown> {
+  const paths = source.paths as Record<string, Record<string, unknown> | undefined> | undefined;
+  if (!paths) return source;
+  const respell = (value: unknown) => {
+    const tags = (value as { tags?: unknown } | null)?.tags;
+    if (!Array.isArray(tags) || !tags.some((tag) => typeof tag === 'string' && tag in TAG_SPELLINGS)) return value;
+    return {
+      ...(value as object),
+      tags: tags.map((tag) => (typeof tag === 'string' ? (TAG_SPELLINGS[tag] ?? tag) : tag)),
+    };
+  };
+  return {
+    ...source,
+    paths: Object.fromEntries(
+      Object.entries(paths).map(([path, item]) => [
+        path,
+        item &&
+          Object.fromEntries(
+            Object.entries(item).map(([key, value]) => [
+              key,
+              (HTTP_METHODS as readonly string[]).includes(key) ? respell(value) : value,
+            ]),
+          ),
+      ]),
+    ),
+  };
+}
+
 export function prepareForgeSpec(source: Record<string, unknown>): Record<string, unknown> {
-  const document = hoistForgeCommands(source);
+  const document = hoistForgeCommands(unifyTagSpellings(source));
   const data = buildFernContent({
     source: { kind: 'snapshots', snapshots: [{ id: air.wire, source: document, label: air.label, default: true }] },
     manifest,
@@ -387,6 +406,7 @@ export function prepareForgeSpec(source: Record<string, unknown>): Record<string
     formatIdentifier: cloudflareFormatIdentifier,
     operationRoutingPreference: cloudflareOperationRoutingPreference,
     isOperationHidden: hasRemovedForgeOperationFields,
+    includeIgnoredOperations: true,
     snippets: cloudflareSnippets,
     extensions: [forgeExtension(), cloudflareTerraformExtension],
     onWarning: (message) => console.warn(`[forge-api] ${message}`),

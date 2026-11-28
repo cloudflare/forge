@@ -181,6 +181,85 @@ test("a request body keeps the spec's own examples: the media type's, else the s
   assert.deepEqual(pruned.schema?.children?.find((child) => child.name === 'nested')?.example, { shown: 'a' });
 });
 
+test('an operation marked x-fern-ignore is left out unless includeIgnoredOperations keeps it', () => {
+  const source = {
+    openapi: '3.1.0',
+    info: { title: 'Gadgets', version: '1' },
+    paths: {
+      '/gadgets': {
+        get: {
+          operationId: 'listGadgets',
+          tags: ['Gadgets'],
+          'x-fern-sdk-group-name': ['gadgets'],
+          'x-fern-sdk-method-name': 'list',
+          responses: { '200': { description: 'ok' } },
+        },
+      },
+      '/archive': {
+        get: {
+          operationId: 'listArchive',
+          tags: ['Archive'],
+          'x-fern-ignore': true,
+          'x-fern-sdk-group-name': ['gadgets'],
+          'x-fern-sdk-method-name': 'archive',
+          responses: { '200': { description: 'ok' } },
+        },
+      },
+    },
+  } as unknown as OpenApiDocumentSchema;
+  const sectionTags = (products: ReturnType<typeof discoverFernProducts>) =>
+    products.flatMap((product) => product.sections.map((section) => section.tag));
+  assert.deepEqual(sectionTags(discoverFernProducts(source)), ['Gadgets']);
+  const kept = discoverFernProducts(source, { includeIgnoredOperations: true });
+  assert.deepEqual(sectionTags(kept), ['Archive', 'Gadgets']);
+  const slugs = (opts: Partial<BuildOptions>) =>
+    buildDocsModel({ source, products: kept, ...opts }).products.flatMap((product) =>
+      product.sections.flatMap((section) => section.operations.map((operation) => operation.operationId)),
+    );
+  assert.throws(() => slugs({}), /matches no operation|section/);
+  assert.deepEqual(slugs({ includeIgnoredOperations: true }).sort(), ['listArchive', 'listGadgets']);
+  assert.deepEqual(
+    slugs({
+      includeIgnoredOperations: true,
+      isOperationHidden: (operation) => operation.operationId === 'listArchive',
+    }),
+    ['listGadgets'],
+  );
+});
+
+test('a kept operation wins a URL it shares with one marked x-fern-ignore', () => {
+  const listing = (operationId: string, path: string, ignored: boolean) => ({
+    [path]: {
+      get: {
+        operationId,
+        tags: ['Gadgets'],
+        ...(ignored ? { 'x-fern-ignore': true } : {}),
+        'x-fern-sdk-group-name': ['gadgets'],
+        'x-fern-sdk-method-name': 'list',
+        responses: { '200': { description: 'ok' } },
+      },
+    },
+  });
+  const source = {
+    openapi: '3.1.0',
+    info: { title: 'Gadgets', version: '1' },
+    paths: { ...listing('listLegacy', '/legacy/gadgets', true), ...listing('listGadgets', '/gadgets', false) },
+  } as unknown as OpenApiDocumentSchema;
+  const products = discoverFernProducts(source, { includeIgnoredOperations: true });
+  const warnings: string[] = [];
+  const built = buildDocsModel({
+    source,
+    products,
+    includeIgnoredOperations: true,
+    onWarning: (w) => warnings.push(w),
+  });
+  const ids = built.products.flatMap((product) =>
+    product.sections.flatMap((section) => section.operations.map((operation) => operation.operationId)),
+  );
+  assert.deepEqual(ids, ['listGadgets']);
+  assert.deepEqual(warnings, []);
+});
+
 test('discovered alias groups may expose one operation under multiple products', () => {
   const source: OpenApiDocumentSchema = {
     paths: {
