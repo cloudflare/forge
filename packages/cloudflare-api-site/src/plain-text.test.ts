@@ -30,3 +30,7 @@ test('out-of-range code points stay as written', () => {
 test('rendered placeholders read as text', () => {
   assert.equal(toPlainText(renderDescription('Set metadata.<key> & more.')), 'Set metadata.<key> & more.');
 });
+
+test('tag fragments left after stripping cannot form a new tag', () => {
+  assert.equal(toPlainText('<scr<b>ipt>alert(1)</scr</b>ipt> &lt;id&gt;'), 'ipt>alert(1)ipt> <id>');
+});

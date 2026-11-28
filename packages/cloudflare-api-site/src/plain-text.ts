@@ -14,6 +14,7 @@ export function toPlainText(html: string): string {
   return html
     .replace(BLOCK_TAG, ' ')
     .replace(/<[^>]+>/g, '')
+    .replace(/</g, '')
     .replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|(amp|lt|gt|quot));/gi, decodeEntity)
     .replace(/\s+/g, ' ')
     .trim();
