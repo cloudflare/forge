@@ -74,7 +74,7 @@ test('a nested section names every parent, so same-named sections differ', () =>
 
 test('a product whose description is only its name lists its sections', () => {
   const page = section({ title: 'DNS', breadcrumbs: refs('API Reference'), sections: refs('Records', 'Settings') });
-  assert.equal(sectionDescription(page, 'DNS API'), 'DNS endpoints: Records, Settings.');
+  assert.equal(sectionDescription(page, 'DNS API'), 'DNS resources: Records, Settings.');
 });
 
 test('a section with its own description keeps it', () => {
@@ -90,4 +90,34 @@ test('an operation label with stray spaces lists without a gap before the comma'
     sectionDescription(page),
     'Override Codes endpoints: Get override codes (deprecated), Generate an override code.',
   );
+});
+
+test('a sentence ends before one that starts with an identifier', () => {
+  assert.equal(
+    metaDescription(
+      'Creates a direct upload endpoint that allows an end-user to upload a video without an API key. encodingMode is fixed when the upload URL is created and cannot be changed later by any request.',
+    ),
+    'Creates a direct upload endpoint that allows an end-user to upload a video without an API key.',
+  );
+});
+
+test('a section that only holds resources says resources, without doubled periods', () => {
+  assert.equal(
+    sectionDescription(section({ title: 'Access', sections: refs('Applications', 'Logs') as Section['sections'] })),
+    'Access resources: Applications, Logs.',
+  );
+  assert.equal(
+    sectionDescription(
+      section({ title: 'Crawl', operations: refs('Get crawl result.', 'Crawl websites.') as Section['operations'] }),
+    ),
+    'Crawl endpoints: Get crawl result, Crawl websites.',
+  );
+});
+
+test('a long unbroken word after a short one is cut after the short one', () => {
+  assert.equal(metaDescription(`See ${'x'.repeat(200)}`), 'See…');
+});
+
+test('a description that is only the permissions sentence leaves nothing', () => {
+  assert.equal(metaDescription('Accepted token permissions (at least one required): `DNS Read`.'), '');
 });

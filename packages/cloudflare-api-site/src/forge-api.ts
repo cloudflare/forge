@@ -64,7 +64,10 @@ const tokenPermissionsSchema = z
   .array(z.string().trim().min(1))
   .min(1)
   .transform((names) => {
-    const coded = names.map((name) => (name.includes('`') ? `\`\` ${name} \`\`` : `\`${name}\``));
+    const coded = names.map((name) => {
+      const fence = '`'.repeat(Math.max(0, ...(name.match(/`+/g) ?? []).map((run) => run.length)) + 1);
+      return name.includes('`') ? `${fence} ${name} ${fence}` : `${fence}${name}${fence}`;
+    });
     return `Accepted token permissions (at least one required): ${coded.join(', ')}.`;
   });
 
@@ -73,7 +76,7 @@ const tokenPermissionsSchema = z
  * for its description. In the description, it reaches the page, its Markdown and `llms-full.txt`,
  * which don't carry vendor extensions.
  */
-function tokenPermissions(groups: unknown): string | undefined {
+export function tokenPermissions(groups: unknown): string | undefined {
   const parsed = tokenPermissionsSchema.safeParse(groups);
   return parsed.success ? parsed.data : undefined;
 }

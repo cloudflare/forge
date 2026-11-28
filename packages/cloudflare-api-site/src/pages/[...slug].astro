@@ -17,7 +17,7 @@ const { title, description } =
     ? { title: page.title, description: undefined }
     : page.kind === 'section'
       ? { title: page.title, description: sectionDescription(page, described) }
-      : { title: page.title, description: described && metaDescription(described) };
+      : { title: page.title, description: described && (metaDescription(described) || page.title) };
 ---
 
 <BaseLayout
