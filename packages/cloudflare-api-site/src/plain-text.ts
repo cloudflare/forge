@@ -11,10 +11,13 @@ const BLOCK_TAG =
 
 /** Plain text of rendered description HTML: tags dropped, entities decoded in one pass. */
 export function toPlainText(html: string): string {
-  return html
-    .replace(BLOCK_TAG, ' ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/</g, '')
+  let text = html.replace(BLOCK_TAG, ' ');
+  let previous;
+  do {
+    previous = text;
+    text = text.replace(/<[^>]+>/g, '');
+  } while (text !== previous);
+  return text
     .replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|(amp|lt|gt|quot));/gi, decodeEntity)
     .replace(/\s+/g, ' ')
     .trim();
