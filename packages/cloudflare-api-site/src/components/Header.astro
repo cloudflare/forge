@@ -139,26 +139,28 @@ const { showSidebar = true } = Astro.props;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 2rem;
-    height: 2rem;
+    width: 2.25rem;
+    height: 2.25rem;
     border: 0;
     border-radius: 0.5rem;
     color: var(--cf-muted-foreground);
     background: transparent;
     cursor: pointer;
-    transition:
-      color 150ms,
-      background-color 150ms;
+    transition: background-color 150ms;
   }
 
   .site-header-menu:hover {
-    color: var(--cf-foreground);
     background: var(--cf-accent);
   }
 
+  .site-header-menu:focus-visible {
+    outline: 2px solid var(--nb-ring);
+    outline-offset: 2px;
+  }
+
   .site-header-menu :global(svg) {
-    width: 0.875rem;
-    height: 0.875rem;
+    width: 1rem;
+    height: 1rem;
   }
 
   @media (min-width: 48rem) {

@@ -57,6 +57,7 @@
 }
 
 :is([data-nb-sidebar], [data-nb-api-nav]) summary {
+  padding-inline-end: 0.375rem;
   cursor: pointer;
   user-select: none;
   list-style: none;
@@ -82,22 +83,22 @@
 :is([data-nb-sidebar], [data-nb-api-nav]) summary::after {
   content: '';
   flex-shrink: 0;
-  width: 1rem;
-  height: 1rem;
+  width: 1.25rem;
+  height: 1.25rem;
   margin-inline: auto -1px;
-  background-color: currentColor;
-  opacity: 0.4;
+  background-color: var(--nb-muted-foreground);
+  opacity: 0.5;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='m181.66 133.66-80 80a8 8 0 0 1-11.32-11.32L164.69 128 90.34 53.66a8 8 0 0 1 11.32-11.32l80 80a8 8 0 0 1 0 11.32Z'/%3E%3C/svg%3E")
     50% / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='m181.66 133.66-80 80a8 8 0 0 1-11.32-11.32L164.69 128 90.34 53.66a8 8 0 0 1 11.32-11.32l80 80a8 8 0 0 1 0 11.32Z'/%3E%3C/svg%3E")
     50% / contain no-repeat;
   transition:
     rotate 250ms cubic-bezier(0.87, 0, 0.13, 1),
-    opacity 250ms cubic-bezier(0.87, 0, 0.13, 1);
+    background-color 250ms cubic-bezier(0.87, 0, 0.13, 1);
 }
 
 :is([data-nb-sidebar], [data-nb-api-nav]) summary:hover::after {
-  opacity: 1;
+  background-color: var(--nb-foreground);
 }
 
 :is([data-nb-sidebar], [data-nb-api-nav]) details[open] > summary::after {
