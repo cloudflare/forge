@@ -182,10 +182,10 @@ test('a resource page lists its endpoints, then its child resources', async ({ p
   await page.goto('/api/zero-trust/devices/');
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     'content',
-    'Devices endpoints in Zero Trust: List devices, Get device, Update device and 1 more.',
+    'Devices endpoints in Zero Trust: List devices, Get device, Update device and 2 more.',
   );
   const headings = page.locator('main h2');
-  await expect(headings.nth(0)).toHaveText(/^Endpoints\s*4 endpoints$/);
+  await expect(headings.nth(0)).toHaveText(/^Endpoints\s*5 endpoints$/);
   await expect(headings.nth(1)).toHaveText(/^Resources\s*\d+ resources$/);
   await expect(page.locator('main a[href="/api/zero-trust/devices/ip-profiles/"]')).toHaveText(
     /^IP Profiles\s*\d+\s*endpoints?$/,
