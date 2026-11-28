@@ -116,6 +116,10 @@ export interface Operation {
    */
   response?: Codec | null;
   /**
+   * Reads a raw binary success body as Uint8Array instead of JSON.
+   */
+  responseType?: 'bytes';
+  /**
    * The declared error responses, by status, range such as "4XX", or
    * "default": the codec of the body, true for a JSON body with nothing to
    * convert, and false for a body that is not JSON.
@@ -260,13 +264,20 @@ export class Transport {
 
   async #send(operation: Operation, request: Fields, options: RequestOptions | undefined): Promise<unknown> {
     const url = this.#url(operation, request, options);
-    const headers = new Headers({ accept: 'application/json' });
+    const headers = new Headers({ accept: operation.responseType === 'bytes' ? '*/*' : 'application/json' });
     headers.set('authorization', `Bearer ${this.#options.token}`);
     const init: RequestInit = { method: operation.method, headers };
     const body = this.#body(operation, request);
     if (body !== undefined) {
-      headers.set('content-type', operation.contentType ?? 'application/json');
-      init.body = JSON.stringify(body);
+      if (operation.contentType?.toLowerCase() === 'multipart/form-data') {
+        if (!(body instanceof FormData)) {
+          throw new TypeError('multipart body must be FormData');
+        }
+        init.body = body;
+      } else {
+        headers.set('content-type', operation.contentType ?? 'application/json');
+        init.body = JSON.stringify(body);
+      }
     }
     new Headers(this.#options.headers).forEach((value, key) => {
       headers.set(key, value);
@@ -274,6 +285,10 @@ export class Transport {
     new Headers(options?.headers).forEach((value, key) => {
       headers.set(key, value);
     });
+    if (operation.contentType?.toLowerCase() === 'multipart/form-data') {
+      // fetch adds the boundary. A caller-supplied media type cannot describe it.
+      headers.delete('content-type');
+    }
     if (options?.signal !== undefined) {
       init.signal = options.signal;
     }
@@ -282,6 +297,11 @@ export class Transport {
     options?.onResponse?.(response);
     if (response.status < 200 || response.status > 299) {
       throw await apiError(operation, response);
+    }
+    if (operation.responseType === 'bytes') {
+      return response.status === 204 || response.status === 205
+        ? undefined
+        : new Uint8Array(await response.arrayBuffer());
     }
     if (operation.response === undefined) {
       return undefined;

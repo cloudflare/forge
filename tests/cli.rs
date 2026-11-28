@@ -252,3 +252,74 @@ fn inspect_methods_of_an_invalid_document() {
     let err = failure(inspect(&["methods", "-"], spec));
     assert!(err.contains("in the same group"), "{err}");
 }
+
+#[test]
+fn ts_multipart_and_binary() {
+    let spec = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "files", "version": "1"},
+      "paths": {
+        "/upload/{id}": {
+          "post": {
+            "operationId": "upload",
+            "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "requestBody": {
+              "required": true,
+              "content": {"multipart/form-data": {"schema": {
+                "type": "object",
+                "required": ["image_file"],
+                "properties": {"image_file": {"type": "string", "format": "binary"}}
+              }}}
+            },
+            "responses": {"200": {
+              "description": "Uploaded",
+              "content": {"application/json": {"schema": {"type": "string"}}}
+            }}
+          }
+        },
+        "/download": {
+          "get": {
+            "operationId": "download",
+            "responses": {
+              "200": {
+                "description": "Bytes",
+                "content": {"application/pdf": {"schema": {"$ref": "#/components/schemas/File"}}}
+              },
+              "204": {"description": "No content"}
+            }
+          }
+        },
+        "/mixed": {
+          "get": {
+            "operationId": "mixed",
+            "responses": {
+              "200": {
+                "description": "JSON",
+                "content": {"application/json": {"schema": {"type": "string"}}}
+              },
+              "201": {
+                "description": "File",
+                "content": {"application/pdf": {"schema": {"type": "string", "format": "binary"}}}
+              }
+            }
+          }
+        }
+      },
+      "components": {"schemas": {"File": {"type": "string", "format": "binary"}}}
+    }"##;
+    let out = std::env::temp_dir().join(format!("forge-cli-ts-files-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    let result = generate(&["-", "--target", "ts", "--out", out.to_str().unwrap()], spec);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let client = std::fs::read_to_string(out.join("client.ts")).unwrap();
+    assert!(client.contains("body: FormData;"), "{client}");
+    assert!(client.contains("id: string;"), "{client}");
+    assert!(client.contains("contentType: \"multipart/form-data\""), "{client}");
+    assert!(
+        client.contains("DownloadResponse = Uint8Array | undefined;"),
+        "{client}"
+    );
+    assert!(client.contains("responseType: \"bytes\""), "{client}");
+    assert!(!client.contains("mixed("), "{client}");
+    std::fs::remove_dir_all(out).unwrap();
+}
