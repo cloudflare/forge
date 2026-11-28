@@ -4,6 +4,7 @@ import Header from '@/components/Header.astro';
 import { API_HOME_CHUNK_SIZE, ApiLayout } from '@/components/ui/api-layout';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { apiPageCard } from '@/og/card';
+import { metaDescription, sectionDescription } from '@/page-meta';
 import { toPlainText } from '@/plain-text';
 
 const result = await getApiRoute(Astro, 'api', { homeChunkSize: API_HOME_CHUNK_SIZE });
@@ -15,8 +16,8 @@ const { title, description } =
   page.kind === 'api'
     ? { title: page.title, description: undefined }
     : page.kind === 'section'
-      ? { title: page.title, description: described ?? `${page.title} API resources and endpoints.` }
-      : { title: page.title, description: described };
+      ? { title: page.title, description: sectionDescription(page, described) }
+      : { title: page.title, description: described && metaDescription(described) };
 ---
 
 <BaseLayout

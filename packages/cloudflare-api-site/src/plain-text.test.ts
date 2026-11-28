@@ -7,6 +7,14 @@ test('tags are dropped and whitespace collapses', () => {
   assert.equal(toPlainText('<p>Line one<br>line\n two</p>\n<ul><li>item</li></ul>'), 'Line one line two item');
 });
 
+test('inline tags leave no space, so punctuation stays against its word', () => {
+  assert.equal(
+    toPlainText('<p>Responses omit <code>page</code>, <code>total_count</code>, or <a href="#x">pages</a>.</p>'),
+    'Responses omit page, total_count, or pages.',
+  );
+  assert.equal(toPlainText('<p>One.</p><p>Two.</p>'), 'One. Two.');
+});
+
 test('named, hex and decimal entities decode', () => {
   assert.equal(toPlainText('&#x3C;key> &amp; &quot;q&quot; &#169; &LT;'), '<key> & "q" © <');
 });

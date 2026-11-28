@@ -6,10 +6,14 @@ function decodeEntity(entity: string, hex?: string, decimal?: string, name?: str
   return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
 }
 
+const BLOCK_TAG =
+  /<\/?(?:p|div|br|hr|li|ul|ol|dl|dt|dd|h[1-6]|pre|blockquote|table|thead|tbody|tr|th|td|section|article|details|summary)\b[^>]*>/gi;
+
 /** Plain text of rendered description HTML: tags dropped, entities decoded in one pass. */
 export function toPlainText(html: string): string {
   return html
-    .replace(/<[^>]+>/g, ' ')
+    .replace(BLOCK_TAG, ' ')
+    .replace(/<[^>]+>/g, '')
     .replace(/&(?:#x([0-9a-f]+)|#([0-9]+)|(amp|lt|gt|quot));/gi, decodeEntity)
     .replace(/\s+/g, ' ')
     .trim();

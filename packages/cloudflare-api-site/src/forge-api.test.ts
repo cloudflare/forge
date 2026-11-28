@@ -115,7 +115,7 @@ const spec: Record<string, unknown> = {
     '/alpha/settings': {
       get: operation('alpha.settings.get', ['alpha', 'settings'], 'get', {
         description: 'Reads the settings.',
-        'x-api-token-group': ['Settings Read', 'Settings_Write'],
+        'x-api-token-group': ['Settings_Read', 'Access: Organizations, Identity Providers, and Groups Write'],
         responses: {
           '200': {
             description: 'ok',
@@ -565,7 +565,7 @@ test("an operation's token permissions follow its description, any one of them e
   const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
   assert.equal(
     paths['/alpha/settings']!.get!.description,
-    'Reads the settings.\n\nAccepted token permissions (at least one required): Settings Read, Settings\\_Write.',
+    'Reads the settings.\n\nAccepted token permissions (at least one required): `Settings_Read`, `Access: Organizations, Identity Providers, and Groups Write`.',
   );
   assert.equal(paths['/alpha/items/{id}']!.get!.description, undefined);
 });

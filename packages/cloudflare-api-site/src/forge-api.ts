@@ -64,8 +64,8 @@ const tokenPermissionsSchema = z
   .array(z.string().trim().min(1))
   .min(1)
   .transform((names) => {
-    const escaped = names.map((name) => name.replace(/[\\`*_[\]<>]/g, '\\$&'));
-    return `Accepted token permissions (at least one required): ${escaped.join(', ')}.`;
+    const coded = names.map((name) => (name.includes('`') ? `\`\` ${name} \`\`` : `\`${name}\``));
+    return `Accepted token permissions (at least one required): ${coded.join(', ')}.`;
   });
 
 /**
