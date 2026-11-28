@@ -390,7 +390,7 @@ export function prepareForgeSpec(source: Record<string, unknown>): Record<string
   });
   const snapshot = readStainlessSnapshot();
   const prepared = prepareForgeApi(document, data, air.wire, readStainlessSnippets(snapshot));
-  assertToolingRouteNamespace(prepared.products, Object.values(prepared.operations));
+  assertToolingRouteNamespace(prepared.products);
 
   const dir = new URL('../.forge/', import.meta.url);
   mkdirSync(dir, { recursive: true });
