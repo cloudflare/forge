@@ -352,6 +352,14 @@ Build-time environment variables:
 - `FORGE_OPENAPI_RELEASE`: a release tag such as `openapi@<api-schemas-commit>`,
   to build against that exact spec, as a release-triggered deploy does.
 - `FORGE_OPENAPI_SPEC`: a spec file, to build from it instead of a release.
+- `SITE_URL`: the origin the reference is published at, such as
+  `https://developers.cloudflare.com`. Canonical URLs, `og:url`, the share
+  cards' `og:image`, the sitemap and the links in `llms.txt` and the Markdown
+  versions use it. Without it,
+  builds use `https://docs.cf-api-docs.workers.dev`. At cutover, set it in the
+  `docs` Worker's Workers Builds variables and as a repository variable for
+  `deploy-docs.yml`, when `/api/*` on that origin is routed to the Worker, then
+  rebuild: it's read at build time.
 - `INTERNAL_SITE_DOMAIN`: an internal deployment's hostname. Astro trusts the
   `X-Forwarded-Host` header only for hosts in
   [`security.allowedDomains`](https://docs.astro.build/en/reference/configuration-reference/#securityalloweddomains):
