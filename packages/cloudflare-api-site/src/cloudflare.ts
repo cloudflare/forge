@@ -183,7 +183,9 @@ const renderCurl: SnippetRenderer = ({ op }) => {
     if (!representation || isMultipartMediaType(representation.mediaType)) return null;
     args.push(`-H ${shellSingleQuote(`Content-Type: ${representation.mediaType}`)}`);
     if (isJsonMediaType(representation.mediaType)) {
-      if (representation.schema) {
+      if (representation.example !== undefined) {
+        args.push(`-d ${shellSingleQuote(JSON.stringify(representation.example))}`);
+      } else if (representation.schema) {
         args.push(`-d ${shellSingleQuote(JSON.stringify(sampleBody(representation.schema)))}`);
       } else args.push('--data-binary @request-body.json');
     } else {

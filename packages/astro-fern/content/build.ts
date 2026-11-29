@@ -417,6 +417,7 @@ function toSnippetParam(node: SchemaNode): SnippetParam {
   if (node.sdkName) sp.sdkName = node.sdkName;
   if (node.enumValues) sp.enumValues = node.enumValues;
   if (node.default !== undefined) sp.default = node.default;
+  if (node.example !== undefined) sp.example = node.example;
   if (node.children) sp.children = node.children.map(toSnippetParam);
   if (node.items) sp.items = toSnippetParam(node.items);
   if (node.variants) sp.variants = node.variants.map(toSnippetParam);
@@ -430,6 +431,7 @@ function toSnippetOp(op: DocOperation): SnippetOperation {
         representations: op.requestBody.representations.map((representation) => ({
           mediaType: representation.mediaType,
           ...(representation.schema ? { schema: toSnippetParam(representation.schema) } : {}),
+          ...(representation.example !== undefined ? { example: representation.example } : {}),
         })),
       }
     : undefined;

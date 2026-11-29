@@ -245,6 +245,35 @@ test('curl: POST adds verb, content-type and a body built from required leaves',
   assert.deepEqual(JSON.parse(payload), { name: '<name>', type: 'A' });
 });
 
+test("curl: the spec's example body is sent as written", () => {
+  const input: SnippetInput = {
+    ...createInput,
+    op: op({
+      method: 'post',
+      requestBody: {
+        required: true,
+        representations: [
+          {
+            mediaType: 'application/json',
+            example: { name: 'example.com', type: 'CNAME', proxied: true },
+            schema: {
+              name: '',
+              required: true,
+              type: 'object',
+              children: [{ name: 'name', required: true, type: 'string', apiFieldPath: ['name'] }],
+            },
+          },
+        ],
+      },
+    }),
+  };
+  const payload = cloudflareSnippetsByTarget(input)
+    .get('curl')
+    ?.match(/-d '(.+)'/)?.[1];
+  assert.ok(payload);
+  assert.deepEqual(JSON.parse(payload), { name: 'example.com', type: 'CNAME', proxied: true });
+});
+
 test("curl: a body with no required fields shows its first option's fields, not {}", () => {
   const input: SnippetInput = {
     ...createInput,

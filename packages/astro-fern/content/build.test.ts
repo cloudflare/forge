@@ -68,6 +68,58 @@ test('discovers products from top-level Fern SDK groups and sections from primar
   ]);
 });
 
+test("a request body keeps the spec's own examples: the media type's, else the schema's, and each field's", () => {
+  const operation = (requestBody: Record<string, unknown>) => ({
+    operationId: 'createGadget',
+    tags: ['Gadgets'],
+    'x-fern-sdk-group-name': ['gadgets'],
+    'x-fern-sdk-method-name': 'create',
+    requestBody,
+    responses: { '200': { description: 'ok' } },
+  });
+  const fields = {
+    type: 'object',
+    properties: {
+      name: { type: 'string', example: 'lamp' },
+      lit: { type: 'boolean', examples: [false] },
+      size: { type: 'integer' },
+    },
+  };
+  const build = (requestBody: Record<string, unknown>, components: Record<string, unknown> = {}) => {
+    const source = {
+      openapi: '3.1.0',
+      info: { title: 'Gadgets', version: '1' },
+      components,
+      paths: { '/gadgets': { post: operation(requestBody) } },
+    } as unknown as OpenApiDocumentSchema;
+    const built = buildDocsModel({ source, products: discoverFernProducts(source) });
+    return built.products[0]!.sections[0]!.operations[0]!.requestBody!.representations[0]!;
+  };
+
+  const byRef = build(
+    { content: { 'application/json': { schema: fields, examples: { one: { $ref: '#/components/examples/Lamp' } } } } },
+    { examples: { Lamp: { value: { name: 'desk lamp', lit: true } } } },
+  );
+  assert.deepEqual(byRef.example, { name: 'desk lamp', lit: true });
+  assert.deepEqual(
+    byRef.schema?.children?.map((child) => [child.name, child.example]),
+    [
+      ['name', 'lamp'],
+      ['lit', false],
+      ['size', undefined],
+    ],
+  );
+  assert.deepEqual(
+    build({ content: { 'application/json': { schema: fields, example: { name: 'floor lamp' } } } }).example,
+    { name: 'floor lamp' },
+  );
+  assert.deepEqual(
+    build({ content: { 'application/json': { schema: { ...fields, example: { name: 'from schema' } } } } }).example,
+    { name: 'from schema' },
+  );
+  assert.equal(build({ content: { 'application/json': { schema: fields } } }).example, undefined);
+});
+
 test('discovered alias groups may expose one operation under multiple products', () => {
   const source: OpenApiDocumentSchema = {
     paths: {
