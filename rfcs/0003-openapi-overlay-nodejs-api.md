@@ -48,23 +48,23 @@ type Content =
   | ReadableStream<Uint8Array>;
 
 export type Source =
-  | { readonly kind: 'file';    readonly path: string }
+  | { readonly kind: 'file';    readonly path: string | URL }
   | { readonly kind: 'inline';  readonly content: Content }
   | { readonly kind: 'virtual'; readonly path: string | URL;
                                 readonly content: Content };
 
 export const Source: {
-  file(path: string): Source;
+  file(path: string | URL, options?: { cwd?: string | URL }): Source;
   inline(content: Content): Source;
   virtual(path: string | URL, content: Content): Source;
 };
 ```
 
-`Source.file(path)` reads from the real filesystem when the overlay engine needs the content. The path is both the content source and the base URI for anything that resolves against it.
+`Source.file(path)` reads from the real filesystem when the overlay engine needs the content. `path` is either an absolute path string, a `file:` `URL`, or a relative path string with an explicit `cwd` option — bare relative paths throw at construction so the resolution anchor is never left to whichever directory the caller happened to be in. The common ESM "file next to this module" idiom is `Source.file(new URL('./openapi.yaml', import.meta.url))`.
 
 `Source.inline(content)` is in memory and has no path. Because it has no base URI, relative references inside it (`extends: '../spec.yaml'`, relative `$ref`) cannot resolve and the engine errors. Absolute references (`extends: 'file:/abs/path/openapi.yaml'`, or an absolute URI that another source in the same call owns) work fine: they go through the same host import as any other URI and land on disk or in the virtual map. Nothing else in the call can reference the inline source, since it has no URI to point at; the engine identifies it in errors by a generated `urn:forge:inline:<n>` URI, which tells the caller the source was passed inline.
 
-`Source.virtual(path, content)` is in memory with an explicit URI the engine uses for resolution. The path is a key only; the engine never reads it from disk. This is how a caller fetches an overlay over the network and still lets its `extends: '../openapi.yaml'` resolve against a real spec on disk, or against another virtual source in the same call.
+`Source.virtual(path, content)` is in memory with an explicit URI the engine uses for resolution. The path is a key only; the engine never reads it from disk. Absolute URIs (`file:/abs/path.yaml`, `urn:example:x`, a `URL` instance) are used as-is. A relative path is resolved against a synthetic base `urn:forge:virtual:/`, so `Source.virtual('overlay.yaml', ...)` has URI `urn:forge:virtual:/overlay.yaml` and a relative `extends: './spec.yaml'` inside that overlay resolves to `urn:forge:virtual:/spec.yaml` — which matches a sibling `Source.virtual('spec.yaml', ...)` in the same call. Two sources with the same resolved URI in one call throw at the top of `applyOverlay`; silent overwrites are the footgun not worth saving.
 
 `Content` is one of: a `string`, a `Uint8Array`, a plain object, an `AsyncIterable<Uint8Array>` (including Node's `Readable`), or a web `ReadableStream<Uint8Array>`. Strings and `Uint8Array`s pass through byte-identical. Objects are serialized to JSON. Async iterables and `ReadableStream`s are drained to a `Uint8Array` before the engine runs; the overlay engine needs every source fully in memory before the first `extends` can route anywhere, so a stream input is a DX convenience over `await new Response(stream).bytes()` rather than an incremental pipeline.
 
@@ -73,17 +73,30 @@ The three factories are the only entry points. Plain-data records (`{ kind: 'fil
 ### `applyOverlay`
 
 ```ts
+interface Diagnostic {
+  readonly severity: 'warn' | 'info' | 'debug';
+  readonly message: string;
+  readonly source?: string;    // URI of the originating source
+  readonly pointer?: string;   // JSON Pointer into the source, when known
+  readonly selector?: string;  // JSONPath, for selector-level diagnostics
+}
+
+interface CommonOptions {
+  readonly signal?: AbortSignal;
+  readonly onDiagnostic?: (d: Diagnostic) => void;
+}
+
 type ApplyOverlayOptions =
-  | {
+  | (CommonOptions & {
       readonly io: 'memory';
       readonly spec?: MemorySource;
       readonly overlays: readonly MemorySource[];
-    }
-  | {
+    })
+  | (CommonOptions & {
       readonly io: 'fs';
       readonly spec?: Source;
       readonly overlays: readonly Source[];
-    };
+    });
 
 export function applyOverlay(options: ApplyOverlayOptions): Promise<unknown>;
 ```
@@ -95,6 +108,10 @@ Where `MemorySource = InlineSource | VirtualSource` and `Source = FileSource | M
 
 The discriminant is required, so every call site documents its I/O policy at the top of the options object. `Source.file(...)` only compiles under `io: 'fs'`, so a reviewer skimming an `io: 'memory'` call knows the pipeline is pure in-memory without reading the overlay contents.
 
+**`signal`** is an optional `AbortSignal`. If it's already aborted, the call rejects with `AbortError` without touching the engine. If it fires mid-call, the returned promise rejects with `AbortError`; the in-flight WASM invocation runs to completion in the background (there is no safe way to kill a WASM call mid-execution from JS) and its result is discarded. The fresh-instance-per-call model keeps the discarded run from polluting the next one.
+
+**`onDiagnostic`** is an optional callback invoked synchronously once per diagnostic the engine emits — equivalent to the CLI's non-error log output. Omit it to drop diagnostics entirely; this is the default because most pipeline callers don't want them.
+
 Returns the merged spec as a parsed JavaScript value. Throws with the engine's own error message on failure, prefixed with the overlay URI when the engine omits it on apply-time errors.
 
 `spec` is optional so Mode A (a single overlay whose `extends` names the spec) works without a dummy entry:
@@ -102,7 +119,7 @@ Returns the merged spec as a parsed JavaScript value. Throws with the engine's o
 ```ts
 applyOverlay({
   io: 'fs',
-  overlays: [Source.file('overlays/fix.yaml')],
+  overlays: [Source.file(new URL('./overlays/fix.yaml', import.meta.url))],
 });
 ```
 
@@ -120,10 +137,11 @@ applyOverlay({
 });
 
 // Everything on disk; `io: 'fs'` is the opt-in to touch the filesystem.
+// URL form resolves relative to the current ESM module.
 applyOverlay({
   io: 'fs',
-  spec: Source.file('openapi.yaml'),
-  overlays: [Source.file('overlays/fix.yaml')],
+  spec: Source.file(new URL('./openapi.yaml', import.meta.url)),
+  overlays: [Source.file(new URL('./overlays/fix.yaml', import.meta.url))],
 });
 
 // Overlay fetched from a registry, spec on disk via `extends`.
@@ -132,11 +150,13 @@ applyOverlay({
   overlays: [Source.virtual('overlays/fix.yaml', fetchedBytes)],
 });
 
-// Mixed: disk spec, inline overlay.
+// Mixed: disk spec, inline overlay, with cancellation and diagnostics.
 applyOverlay({
   io: 'fs',
-  spec: Source.file('openapi.yaml'),
+  spec: Source.file('/abs/path/openapi.yaml'),
   overlays: [Source.inline(fetchedSelfContained)],
+  signal: AbortSignal.timeout(5_000),
+  onDiagnostic: (d) => console.warn(`[${d.severity}] ${d.message}`),
 });
 ```
 
@@ -230,12 +250,16 @@ This addition bumps the WIT world version. Because it is additive and does not c
 `src/openapi.ts` becomes a small module that:
 
 - Exports `Source` (type + factory namespace) and `applyOverlay`.
-- Converts each `Source` to a `[uri, bytes]` tuple, generating `urn:forge:inline:<n>` for inline sources. For stream `Content`, drains the `AsyncIterable` or `ReadableStream` to a `Uint8Array` first.
+- Converts each `Source` to a `[uri, bytes]` tuple, generating `urn:forge:inline:<n>` for inline sources and resolving relative virtual paths against `urn:forge:virtual:/`. For stream `Content`, drains the `AsyncIterable` or `ReadableStream` to a `Uint8Array` first.
+- Rejects at the top of the call when two sources produce the same resolved URI.
 - Builds a lookup map of `uri -> bytes` for virtual and inline sources.
+- Instantiates a fresh WASM instance per call. Concurrent calls get independent instances with no shared state; the `apply` export is therefore trivially reentrant from the caller's point of view. Instance pooling is possible later as a pure optimisation.
+- Wires the `AbortSignal` with a one-shot `addEventListener('abort', ...)` that rejects the outer promise; the in-flight WASM call is allowed to finish and its result is discarded, then the instance is dropped.
 - Implements the `read-file` host import: consults the lookup map first; when `io: 'fs'`, falls back to `readFileSync(fileURLToPath(uri))` for `file:` URIs; otherwise errors with a message naming the URI and the policy that rejected it.
+- Forwards engine diagnostics to `onDiagnostic` when provided; drops them otherwise.
 - Invokes the WASM `apply` function and parses its output.
 
-The module is maybe 60 lines, built by `scripts/build.mjs` the same way `src/index.ts` is.
+The module is maybe 120 lines, built by `scripts/build.mjs` the same way `src/index.ts` is. Targets currently-supported LTS Node.js; both `ReadableStream` and `AbortSignal` are global in every supported release.
 
 ## Delivery
 
