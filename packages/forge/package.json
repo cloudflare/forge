@@ -46,6 +46,10 @@
       "types": "./plugin/ts.d.ts",
       "default": "./plugin/ts.js"
     },
+    "./openapi": {
+      "types": "./plugin/openapi.d.ts",
+      "default": "./plugin/openapi.js"
+    },
     "./plugin/forge.wit": "./plugin/forge.wit",
     "./package.json": "./package.json"
   },
@@ -63,6 +67,7 @@
   },
   "devDependencies": {
     "@bytecodealliance/jco": "1.37.0",
+    "@types/node": "^24.0.0",
     "typescript": "7.0.2"
   },
   "peerDependencies": {

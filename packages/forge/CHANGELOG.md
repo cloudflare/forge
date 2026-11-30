@@ -5,6 +5,16 @@ Notable changes to `cloudflare-forge` (the Rust crate) and
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Pre-1.0,
 a breaking change bumps the minor and a non-breaking change bumps the patch.
 
+## [Unreleased]
+
+### Added
+
+- `@cloudflare/forge/openapi` exports `applyOverlay(spec, ...overlayPaths)`,
+  an async Node.js wrapper around `forge openapi overlay` that pipes a
+  JavaScript spec object through forge and returns the merged spec as a
+  parsed object. Callers no longer have to resolve `bin/forge.cjs` and
+  spawn it themselves.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added
