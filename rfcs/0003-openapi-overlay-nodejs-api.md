@@ -8,6 +8,7 @@ Expose `forge openapi overlay` as a Node.js function on `@cloudflare/forge/opena
 import { applyOverlay, Source } from '@cloudflare/forge/openapi';
 
 const merged = await applyOverlay({
+  io: 'fs',
   spec: Source.file('openapi.yaml'),
   overlays: [Source.virtual('overlays/fix.yaml', fetchedBytes)],
 });
@@ -67,13 +68,27 @@ The three factories are the only entry points. Plain-data records (`{ kind: 'fil
 ### `applyOverlay`
 
 ```ts
-interface ApplyOverlayOptions {
-  readonly spec?: Source;
-  readonly overlays: readonly Source[];
-}
+type ApplyOverlayOptions =
+  | {
+      readonly io: 'memory';
+      readonly spec?: MemorySource;
+      readonly overlays: readonly MemorySource[];
+    }
+  | {
+      readonly io: 'fs';
+      readonly spec?: Source;
+      readonly overlays: readonly Source[];
+    };
 
 export function applyOverlay(options: ApplyOverlayOptions): Promise<unknown>;
 ```
+
+Where `MemorySource = InlineSource | VirtualSource` and `Source = FileSource | MemorySource`. The `io` discriminant chooses whether disk I/O is permitted and narrows the source types accordingly:
+
+- **`io: 'memory'`**: only `Source.inline` and `Source.virtual` compile in `spec` and `overlays`. At runtime, any `file:` URI that appears via `extends`, `$ref`, or `$base` is rejected by the host import — the pipeline cannot touch disk, even accidentally.
+- **`io: 'fs'`**: any source kind is allowed. `file:` URIs go through `fs.readFileSync(fileURLToPath(uri))` after a virtual-map miss.
+
+The discriminant is required, so every call site documents its I/O policy at the top of the options object. `Source.file(...)` only compiles under `io: 'fs'`, so a reviewer skimming an `io: 'memory'` call knows the pipeline is pure in-memory without reading the overlay contents.
 
 Returns the merged spec as a parsed JavaScript value. Throws with the engine's own error message on failure, prefixed with the overlay URI when the engine omits it on apply-time errors.
 
@@ -81,6 +96,7 @@ Returns the merged spec as a parsed JavaScript value. Throws with the engine's o
 
 ```ts
 applyOverlay({
+  io: 'fs',
   overlays: [Source.file('overlays/fix.yaml')],
 });
 ```
@@ -90,25 +106,30 @@ applyOverlay({
 ```ts
 import { applyOverlay, Source } from '@cloudflare/forge/openapi';
 
-// Self-contained
+// Pure in-memory; the type system forbids Source.file here, and the
+// runtime rejects any file: URI that appears via extends/$ref.
 applyOverlay({
+  io: 'memory',
   spec: Source.inline(specObj),
   overlays: [Source.inline(overlayText)],
 });
 
-// Everything on disk
+// Everything on disk; `io: 'fs'` is the opt-in to touch the filesystem.
 applyOverlay({
+  io: 'fs',
   spec: Source.file('openapi.yaml'),
   overlays: [Source.file('overlays/fix.yaml')],
 });
 
-// Overlay fetched from a registry, spec on disk via `extends`
+// Overlay fetched from a registry, spec on disk via `extends`.
 applyOverlay({
+  io: 'fs',
   overlays: [Source.virtual('overlays/fix.yaml', fetchedBytes)],
 });
 
-// Mixed: disk spec, inline overlay
+// Mixed: disk spec, inline overlay.
 applyOverlay({
+  io: 'fs',
   spec: Source.file('openapi.yaml'),
   overlays: [Source.inline(fetchedSelfContained)],
 });
@@ -116,15 +137,24 @@ applyOverlay({
 
 ## Semantics
 
+### I/O policy
+
+`io` is the one place a caller controls whether `applyOverlay` can read from the real filesystem. It applies uniformly: to the content of each `Source`, to every URI `extends` or `$ref` or `$base` names, and to whatever a chain of those references eventually resolves to.
+
+- **`io: 'memory'`**: the host import serves only from the virtual map. Any `file:` URI — whether it appears in a source's content, an `extends`, a `$ref`, or a `$base` — fails with a message that names the offending source and the URI it tried to reach. The TypeScript signature forbids `Source.file(...)` for `spec` and `overlays`, so the only way a `file:` URI can appear is from inside an inline or virtual body, and that's where the runtime check catches it.
+- **`io: 'fs'`**: the host import consults the virtual map first and falls back to `fs.readFileSync(fileURLToPath(uri))` for `file:` URIs. The virtual map always wins, so a caller can shadow a path if they want.
+
+Non-`file:` URIs that aren't in the virtual map always error, in either mode. `urn:forge:inline:<n>` URIs (the identifiers for inline sources) are never resolvable; they exist only to make error messages identifiable.
+
 ### Resolution
 
-`extends` and relative `$ref`s in overlay `update` bodies are resolved against the source's URI:
+`extends`, `$ref`, and `$base` resolve against the containing source's base URI, then go through the one `read-file(uri)` host import. Each source kind contributes its base URI:
 
 - `Source.file(path)`: the file's absolute path as a `file:` URI.
 - `Source.virtual(path, content)`: the caller's `path`, taken as a URI reference.
 - `Source.inline(content)`: a generated `urn:forge:inline:<n>` URI. The source has no base URI, so relative references inside it don't resolve; absolute ones (`file:`, or a URI another source owns) do. Nothing else can reference the inline source itself.
 
-Resolution routes through one host import: a `read-file(uri)` function the WASM module calls into. The host implementation checks the virtual map first, then falls back to the real filesystem for `file:` URIs, and errors on `urn:forge:inline:` URIs or any URI not in the virtual map and not a readable `file:` URI. The caller never implements this directly; it is how the library bridges the two source kinds under one engine.
+Resolution routes through one host import: a `read-file(uri)` function the WASM module calls into. The host implementation checks the virtual map first, then — only when `io: 'fs'` — falls back to the real filesystem for `file:` URIs. It errors on `urn:forge:inline:` URIs and on any URI the policy forbids or doesn't recognise. The caller never implements this directly; it is how the library bridges the two source kinds and the two I/O modes under one engine.
 
 Non-local URIs (`http`, `https`, non-local `file:` authorities) are rejected by the overlay engine, matching the CLI's security profile.
 
@@ -160,7 +190,7 @@ pub trait FileProvider {
 }
 ```
 
-The CLI constructs a `RealFs` that calls `std::fs::read` and keeps today's behaviour. The library crate (the WASM target) constructs a `HostFs` that calls a WIT-imported `read-file` function.
+The CLI constructs a `RealFs` that calls `std::fs::read` and keeps today's behaviour. The library crate (the WASM target) constructs a `HostFs` that calls a WIT-imported `read-file` function; the JS side decides per call whether that import may fall through to `fs.readFileSync` based on the `io` discriminant.
 
 The library exposes:
 
@@ -197,7 +227,7 @@ This addition bumps the WIT world version. Because it is additive and does not c
 - Exports `Source` (type + factory namespace) and `applyOverlay`.
 - Converts each `Source` to a `[uri, bytes]` tuple, generating `urn:forge:inline:<n>` for inline sources.
 - Builds a lookup map of `uri -> bytes` for virtual and inline sources.
-- Implements the `read-file` host import: consults the lookup map first, falls back to `readFileSync(fileURLToPath(uri))` for `file:` URIs, errors otherwise.
+- Implements the `read-file` host import: consults the lookup map first; when `io: 'fs'`, falls back to `readFileSync(fileURLToPath(uri))` for `file:` URIs; otherwise errors with a message naming the URI and the policy that rejected it.
 - Invokes the WASM `apply` function and parses its output.
 
 The module is maybe 60 lines, built by `scripts/build.mjs` the same way `src/index.ts` is.
@@ -227,8 +257,15 @@ Each PR is small and self-contained; reviewers approve the parts they care about
 
 **Return the raw bytes or a result wrapper.** Callers that want bytes can `JSON.stringify` the returned object; a result wrapper with warnings/problems would be useful if forge surfaces machine-readable diagnostics, which it does not today. Simpler return keeps the common path short.
 
+**No `io` discriminant; always allow filesystem.** Smaller API, one less option to pass. Loses the type-level guarantee: a caller who intends "no disk I/O" has no way to express it; a reviewer has to read the entire overlay body to know whether `extends: file:/...` might appear. Making the policy a required discriminant is one extra key per call site in exchange for a reviewable, machine-checked invariant.
+
+**Infer the policy from the source mix.** If every source is `inline`/`virtual`, run in memory mode; if any is `file`, allow fs. Terse, but silent: an overlay body that sneaks in `extends: file:/...` escalates to disk reads without the call site changing. Making `io` explicit forces the escalation to be visible.
+
+**Caller-supplied `FileProvider` instead of (or in addition to) `io: 'fs'`.** Most flexible: the caller passes a function `(uri: URL) => Promise<Uint8Array | null>` and the engine calls it for every `read-file`. Useful for sandboxed environments, in-memory ZIPs, registry fetchers. Deferred to a later `io: 'custom'` discriminant; the two-mode shape covers 99% of cases and the third slot keeps the escape hatch open without complicating v1.
+
 ## Open questions
 
 - **Streams.** The library requires every source to be fully available before it starts (an `extends` can route to any of them in any order). Accepting `AsyncIterable` means draining it to bytes before calling the engine, which defeats the stream's point. Omitted for v1. If a caller ever needs to stream a large spec, we can add `AsyncIterable` to `Content` and drain internally — additive, non-breaking.
 - **Timing of the cf migration.** The companion PR on `cloudflare/cf` currently uses its own subprocess wrapper. It can either wait for `forge@0.5.0` and shrink to a one-liner calling `applyOverlay`, or land with the subprocess wrapper now and migrate afterwards. Not a decision this RFC needs to make.
 - **Typed errors.** This RFC throws plain `Error`s with the engine's message. If callers need to distinguish "unresolved extends" from "invalid JSONPath" from "apply conflict" programmatically, a typed error hierarchy is additive and can land later.
+- **Custom I/O provider.** `io: 'custom'` + a caller-supplied `readFile(uri)` function would cover sandboxed environments, in-memory ZIPs, and registry-backed providers. Additive to the current discriminant; no caller change required unless they opt in. Defer until a real caller asks.
