@@ -352,6 +352,16 @@ is empty.
 The root module also exports `buildBodyExample()`, `interpolatePath()`,
 `placeholderValue()`, and `toEnvVar()` for renderer implementations.
 
+Renderers get the spec's own examples where it has them. A request
+representation's `example` is the media type's `example`, else its first
+`examples` value (`$ref` resolved), else the body schema's `example`. A field's
+`example` is its schema's `example`, else the first of its `examples`, looking
+through a `$ref` and a single-member `allOf`; a field whose options are fixed
+values takes the first option's example. Fields marked `x-fern-ignore` are
+removed from every example.
+`placeholderValue()` uses a field's example first; without one it falls back to
+the first enum value, the default, then a value for the field's type.
+
 ## Add snapshots
 
 A snapshot represents one documented state of an API. Every snapshot has its own
