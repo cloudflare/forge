@@ -120,3 +120,28 @@ forge openapi overlay spec.yaml fix.yaml --log-level debug
 ```
 
 Log output is for humans and its wording is not a stable format.
+
+## Node.js API
+
+`@cloudflare/forge/openapi` exports `applyOverlay`, which runs the same
+`forge openapi overlay` subcommand through an async function, so callers
+don't have to spawn `forge` themselves:
+
+```ts
+import { applyOverlay } from '@cloudflare/forge/openapi';
+
+const merged = await applyOverlay(spec, 'overlay.yaml');
+```
+
+`spec` is any JSON-serializable object; return value is the merged spec
+as a parsed object. Pass multiple overlay paths as additional arguments
+to apply them in order (Mode B).
+
+On non-zero exit, `applyOverlay` throws with forge's stderr; if the
+message doesn't already name an overlay path (forge omits it on
+apply-time errors), the overlay paths are prepended so callers can tell
+which overlay failed.
+
+The function finds the `forge` binary through `bin/forge.cjs` inside the
+installed `@cloudflare/forge` package: the same resolution the CLI uses,
+including the `FORGE_BINARY` environment override for local builds.
