@@ -281,8 +281,9 @@ no longer contains them.
 
 ### Apply visibility policy
 
-`x-fern-ignore: true` removes an operation from generated content. Applications
-can add another visibility rule through `isOperationHidden`:
+`x-fern-ignore: true` removes an operation from generated content unless the
+application sets `includeIgnoredOperations` (below). Applications can add another
+visibility rule through `isOperationHidden`:
 
 ```ts
 defineFernCollections({
@@ -294,6 +295,14 @@ defineFernCollections({
 
 The visibility callback runs after product ownership is resolved and before
 schema and snippet generation.
+
+`includeIgnoredOperations: true` keeps operations marked `x-fern-ignore`, for a
+site that documents every operation while its SDKs leave some out. They are
+discovered and built like any other; `isOperationHidden` still applies. When
+one shares its SDK URL with an operation that isn't marked, the unmarked one
+gets the page, after extension routing priorities and before
+`operationRoutingPreference`.
+`x-fern-ignore` on schemas, properties and parameters is unaffected.
 
 ## Add snippet renderers
 
