@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
 
+test.beforeEach(async ({ page }) => {
+  await page.route('https://ot.www.cloudflare.com/**', (route) => route.abort());
+});
+
 const operation = '/api/zero-trust/devices/ip-profiles/methods/list/';
 
 test.describe('routes', () => {
