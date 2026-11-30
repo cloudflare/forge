@@ -274,7 +274,7 @@ test("curl: the spec's example body is sent as written", () => {
   assert.deepEqual(JSON.parse(payload), { name: 'example.com', type: 'CNAME', proxied: true });
 });
 
-test("curl: a plain-text example body is sent as written, newlines and quotes included", () => {
+test('curl: a plain-text example body is sent as written, newlines and quotes included', () => {
   const query = "SELECT blob1\nFROM my_dataset\nWHERE interval = '7' DAY\n";
   const input: SnippetInput = {
     ...createInput,
@@ -282,7 +282,9 @@ test("curl: a plain-text example body is sent as written, newlines and quotes in
       method: 'post',
       requestBody: {
         required: true,
-        representations: [{ mediaType: 'text/plain', example: query, schema: { name: '', required: true, type: 'string' } }],
+        representations: [
+          { mediaType: 'text/plain', example: query, schema: { name: '', required: true, type: 'string' } },
+        ],
       },
     }),
   };
