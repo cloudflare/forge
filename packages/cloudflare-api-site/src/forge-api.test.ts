@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   buildFernContent,
@@ -16,7 +17,16 @@ import {
   cloudflareOperationRoutingPreference,
   cloudflareSnippets,
 } from './cloudflare.ts';
-import { prepareForgeApi, TERRAFORM_EXTENSION, tokenPermissions, unifyTagSpellings } from './forge-api.ts';
+import {
+  addZoneSamples,
+  mergedOperationSnippets,
+  nameMergedOperations,
+  prepareForgeApi,
+  TERRAFORM_EXTENSION,
+  tokenPermissions,
+  unifyTagSpellings,
+  withOperationAliases,
+} from './forge-api.ts';
 import { TERRAFORM_EXTENSION_NAME, terraformOperationDataSchema } from './terraform.ts';
 
 const SNAPSHOT = '2026-11-30.air';
@@ -461,6 +471,178 @@ test('a tag the spec spells two ways for one section is given one spelling, and 
   assert.equal(unified.paths['/b'].get, source.paths['/b'].get);
   assert.equal(unified.paths['/c'].get, source.paths['/c'].get);
   assert.deepEqual(source.paths['/a'].get.tags, ['brand_protection']);
+});
+
+test('a merged account-or-zone operation gets its old names and tags, and its request is untouched', () => {
+  const list = {
+    summary: 'List account or zone rulesets',
+    tags: [],
+    parameters: [{ name: 'account_or_zone', in: 'path', required: true, schema: { enum: ['accounts', 'zones'] } }],
+  };
+  const named = { operationId: 'listOwnRulesets', tags: [], parameters: [] };
+  const source = {
+    paths: {
+      '/{account_or_zone}/{account_or_zone_id}/rulesets': { get: list, post: named },
+      '/zones/{zone_id}': { get: { tags: ['Zones'] } },
+    },
+  };
+  const names = {
+    'GET /{account_or_zone}/{account_or_zone_id}/rulesets': {
+      operationId: 'listAccountRulesets',
+      group: 'rulesets',
+      method: 'list',
+      tags: ['Account Rulesets'],
+      aliases: ['listZoneRulesets'],
+    },
+    'POST /{account_or_zone}/{account_or_zone_id}/rulesets': {
+      operationId: 'createAccountRuleset',
+      group: 'rulesets',
+      method: 'create',
+      tags: ['Account Rulesets'],
+    },
+  };
+  const result = nameMergedOperations(source, names) as {
+    paths: Record<string, Record<string, Record<string, unknown>>>;
+  };
+  const get = result.paths['/{account_or_zone}/{account_or_zone_id}/rulesets']!.get!;
+  assert.deepEqual(get, {
+    ...list,
+    operationId: 'listAccountRulesets',
+    tags: ['Account Rulesets'],
+    'x-fern-sdk-group-name': 'rulesets',
+    'x-fern-sdk-method-name': 'list',
+  });
+  assert.equal(get.parameters, list.parameters, 'the request is the same object');
+  assert.deepEqual(
+    result.paths['/{account_or_zone}/{account_or_zone_id}/rulesets']!.post,
+    { ...named, tags: ['Account Rulesets'], 'x-fern-sdk-group-name': 'rulesets', 'x-fern-sdk-method-name': 'create' },
+    'an id the spec gives wins; the names it lacks are filled',
+  );
+  assert.equal(result.paths['/zones/{zone_id}']!.get, source.paths['/zones/{zone_id}'].get);
+  assert.deepEqual(list.tags, [], 'the source is not changed');
+
+  const pages = { 'GET /{account_or_zone}/{account_or_zone_id}/rulesets': '/rulesets/methods/list/' };
+  assert.deepEqual(
+    withOperationAliases(
+      { listAccountRulesets: 'rulesets/methods/list', listZoneRulesets: 'other/page' },
+      pages,
+      names,
+    ),
+    { listAccountRulesets: 'rulesets/methods/list', listZoneRulesets: 'other/page' },
+    'an alias never replaces a real page',
+  );
+  assert.deepEqual(
+    withOperationAliases({ renamedBySpec: 'rulesets/methods/list' }, pages, names),
+    {
+      renamedBySpec: 'rulesets/methods/list',
+      listAccountRulesets: 'rulesets/methods/list',
+      listZoneRulesets: 'rulesets/methods/list',
+    },
+    'old ids follow the endpoint, whatever the spec now calls it',
+  );
+});
+
+test('names the spec gives are kept field by field, and an id the spec uses elsewhere is not taken', () => {
+  const names = {
+    'GET /{account_or_zone}/{account_or_zone_id}/rulesets': {
+      operationId: 'listAccountRulesets',
+      group: 'rulesets',
+      method: 'list',
+      tags: ['Account Rulesets'],
+    },
+    'POST /{account_or_zone}/{account_or_zone_id}/rulesets': {
+      operationId: 'taken',
+      group: 'rulesets',
+      method: 'create',
+      tags: ['Account Rulesets'],
+    },
+  };
+  const source = {
+    paths: {
+      '/{account_or_zone}/{account_or_zone_id}/rulesets': {
+        get: { tags: ['Rulesets'], 'x-fern-sdk-method-name': 'list-all' },
+        post: { tags: [] },
+      },
+      '/elsewhere': { get: { operationId: 'taken' } },
+    },
+  };
+  const warnings: string[] = [];
+  const result = nameMergedOperations(source, names, (message) => warnings.push(message)) as {
+    paths: Record<string, Record<string, Record<string, unknown>>>;
+  };
+  assert.deepEqual(result.paths['/{account_or_zone}/{account_or_zone_id}/rulesets']!.get, {
+    operationId: 'listAccountRulesets',
+    tags: ['Rulesets'],
+    'x-fern-sdk-group-name': 'rulesets',
+    'x-fern-sdk-method-name': 'list-all',
+  });
+  assert.equal(
+    result.paths['/{account_or_zone}/{account_or_zone_id}/rulesets']!.post,
+    source.paths['/{account_or_zone}/{account_or_zone_id}/rulesets'].post,
+  );
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /"taken"/);
+});
+
+test('a merged operation takes its old snippets by endpoint, and shows the zone sample beside the account one', () => {
+  const names = {
+    'GET /{account_or_zone}/{account_or_zone_id}/dns_settings': {
+      operationId: 'dnsSettingsForAnAccountListDnsSettings',
+      group: 'dns.settings.account',
+      method: 'get',
+      tags: [],
+      aliases: ['dnsSettingsForAZoneListDnsSettings'],
+    },
+  };
+  const snippets = new Map([
+    ['dnsSettingsForAnAccountListDnsSettings', { python: 'client.dns.settings.account.get(account_id=…)', go: 'same' }],
+    ['dnsSettingsForAZoneListDnsSettings', { python: 'client.dns.settings.zone.get(zone_id=…)', go: 'same' }],
+  ]);
+  const document = {
+    paths: {
+      '/{account_or_zone}/{account_or_zone_id}/dns_settings': {
+        get: {
+          operationId: 'renamedBySpec',
+          'x-codeSamples': [
+            { lang: 'curl', label: 'curl', source: 'curl …' },
+            { lang: 'python', label: 'Python', source: 'client.dns.settings.account.get(account_id=…)' },
+            { lang: 'go', label: 'Go', source: 'same' },
+          ],
+        },
+      },
+    },
+  };
+  assert.deepEqual(mergedOperationSnippets(snippets, document, names).get('renamedBySpec'), {
+    python: 'client.dns.settings.account.get(account_id=…)',
+    go: 'same',
+  });
+  const result = addZoneSamples(document, snippets, names) as typeof document;
+  assert.deepEqual(
+    result.paths['/{account_or_zone}/{account_or_zone_id}/dns_settings'].get['x-codeSamples'].map((s) => [
+      s.lang,
+      s.label,
+    ]),
+    [
+      ['curl', 'curl'],
+      ['python', 'Python (account)'],
+      ['python', 'Python (zone)'],
+      ['go', 'Go'],
+    ],
+  );
+});
+
+test('every merged account-or-zone operation in the names file has a group, method, id and unique id', () => {
+  const file = JSON.parse(readFileSync(new URL('./merged-operations.json', import.meta.url), 'utf8')) as {
+    operations: Record<string, { operationId: string; group: unknown; method: string; aliases?: string[] }>;
+  };
+  const entries = Object.entries(file.operations);
+  assert.equal(entries.length, 138);
+  const ids = entries.flatMap(([, name]) => [name.operationId, ...(name.aliases ?? [])]);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const [key, name] of entries) {
+    assert.match(key, /^(GET|PUT|POST|PATCH|DELETE) \/\{account_or_zone\}\/\{account_or_zone_id\}/, key);
+    assert.ok(name.operationId && name.group && name.method, key);
+  }
 });
 
 test('an operation with no sample at all leaves samples to Nimbus', () => {

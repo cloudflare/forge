@@ -324,6 +324,33 @@ Once Forge generates its own SDK samples, remove these:
    Forge's samples, and drop the SDK samples test in `e2e/site.e2e.ts` if they
    change.
 
+## Account-or-zone operations
+
+The spec documents 138 operations on paths that start
+`/{account_or_zone}/{account_or_zone_id}/`, one operation for both the account
+and the zone form. They carry no `operationId` and no SDK names, so the site
+would have no page for them, and Rulesets would have none at all.
+
+Until the spec names them, `src/merged-operations.json` does: for each method
+and path, the `operationId`, SDK group and method, and tags of the account
+operation it replaced, as the spec named it on 2026-11-11, with the zone
+operation's `operationId` as an alias. `nameMergedOperations` in
+`src/forge-api.ts` adds these to operations that have no `operationId`, and
+changes nothing else: the path, parameters, body and samples are the spec's,
+the `cf` CLI's and the Stainless site's. Each page takes the URL of the old
+account page, and the old zone page redirects to it through the alias.
+
+An `operationId`, tag or SDK name the spec gives is kept; only missing ones are
+filled, and an id the spec uses for another operation is never taken (the build
+warns instead). The zone page's SDK samples show beside the account page's, as
+"(account)" and "(zone)".
+
+Once the spec gives these operations their own names, delete
+`nameMergedOperations` and its call. Keep `src/merged-operations.json`,
+`withOperationAliases`, `mergedOperationSnippets` and `addZoneSamples`: they
+follow each endpoint by method and path, so old links and samples still find
+it.
+
 ## Run it
 
 From the repository root after `pnpm install`:
