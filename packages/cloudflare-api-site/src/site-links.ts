@@ -3,7 +3,7 @@ import { base } from 'astro:config/server';
 /** The site's home, under the configured base. */
 export const homeHref = base === '/' ? '/' : `${base.replace(/\/+$/, '')}/`;
 
-/** Cloudflare's developer resources: in the header, and in the phone menu where the header has no room. */
+/** Cloudflare's developer resources, in the header. */
 export const siteLinks = [
   { label: 'Directory', href: 'https://developers.cloudflare.com/directory/' },
   { label: 'API', href: homeHref, active: true },

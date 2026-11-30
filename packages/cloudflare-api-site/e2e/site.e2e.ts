@@ -347,12 +347,35 @@ test('sidebar filter results look like tree rows and open at the top', async ({ 
   expect(await scroller.evaluate((el) => el.scrollTop)).toBe(1500);
 });
 
-test('the phone menu lists the header links the header has no room for', async ({ page }) => {
+test('the phone menu fills the screen with the logo bar, filter and tree', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto('/api/dns/records/methods/get/');
-  await expect(page.locator('.site-header nav')).toBeHidden();
   await page.locator('[data-menu-btn]').click();
-  await expect(page.locator('dialog[open] .site-links a')).toHaveText(['Directory', 'API', 'SDKs', 'Changelog']);
+  const menu = page.locator('dialog[open] [data-mobile-sidebar-panel]');
+  await expect(menu).toBeVisible();
+  expect(await menu.evaluate((el) => el.getBoundingClientRect().width)).toBe(390);
+  await expect(menu.getByRole('link', { name: 'Cloudflare API' })).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Close sidebar' })).toBeFocused();
+  await expect(menu.locator('[data-nb-sidebar-filter-input]')).toBeVisible();
+  await expect(menu.getByText('Navigation', { exact: true })).toHaveCount(0);
+  await expect(menu.locator('.site-links')).toHaveCount(0);
+  await expect(menu.locator('a[aria-current="page"]')).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-menu-btn]')).toBeFocused();
+});
+
+test('the sidebar shows from 1024px and the menu button below it', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.goto('/api/dns/records/methods/get/');
+  await expect(page.locator('aside[aria-label="Sidebar"]')).toBeHidden();
+  await expect(page.locator('[data-menu-btn]')).toBeVisible();
+  await page.locator('[data-menu-btn]').click();
+  await expect(page.locator('dialog[open]')).toBeVisible();
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(page.locator('[data-menu-btn]')).toBeHidden();
+  await expect(page.locator('aside[aria-label="Sidebar"] [data-nb-api-tree]')).toBeVisible();
+  expect(await page.evaluate(() => getComputedStyle(document.body).overflow)).not.toBe('hidden');
 });
 
 test('llms.txt indexes the API', async ({ request }) => {

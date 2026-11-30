@@ -10,7 +10,7 @@
  */
 import Icon from "@cloudflare/nimbus-docs/components/Icon.astro";
 import ApiNavigation from "@/components/ApiNavigation.astro";
-import SiteLinks from "@/components/SiteLinks.astro";
+import SiteBrand from "@/components/SiteBrand.astro";
 import FullPageLines from "@/components/landing/FullPageLines.astro";
 import StructuralGrid from "@/components/landing/StructuralGrid.astro";
 import { ApiCodeRail } from "@/components/ui/api-code-rail";
@@ -79,24 +79,23 @@ if (versionStatus?.isHidden || homePart) {
 <dialog
   data-mobile-sidebar
   data-state="closed"
-  class="group fixed inset-0 m-0 h-full w-full max-h-full max-w-full border-0 bg-transparent p-0 [&::backdrop]:bg-transparent"
+  class="group fixed inset-0 m-0 h-full w-full max-h-full max-w-full border-0 bg-transparent p-0 transition-[background-color] duration-250 ease-out data-[state=open]:bg-black/40 motion-reduce:transition-none [&::backdrop]:bg-transparent"
   aria-label="API navigation"
 >
   <div
     data-mobile-sidebar-panel
-    class="flex h-full w-(--nb-sidebar-width) max-w-[85vw] -translate-x-full flex-col border-e border-border bg-card transition-transform duration-250 ease-out group-data-[state=open]:translate-x-0 rtl:translate-x-full rtl:group-data-[state=open]:translate-x-0 motion-reduce:transition-none"
+    class="flex h-full w-full -translate-x-full flex-col bg-background shadow-lg transition-transform duration-250 ease-out group-data-[state=open]:translate-x-0 rtl:translate-x-full rtl:group-data-[state=open]:translate-x-0 motion-reduce:transition-none"
   >
-    <div class="z-[1] flex items-center justify-between border-b border-border bg-card px-4 py-3">
-      <span class="text-sm font-semibold text-foreground">Navigation</span>
+    <div class="flex items-center justify-between border-b border-border px-4 py-3">
+      <SiteBrand />
       <button
         data-close-sidebar
         class="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        aria-label="Close navigation"
+        aria-label="Close sidebar"
       >
         <Icon name="ph:x" class="h-5 w-5" />
       </button>
     </div>
-    <SiteLinks />
     {/* The rail's tree is moved here while the drawer is open — one tree
         per page, one open/scroll state. */}
     <div data-nb-api-drawer-slot class="flex min-h-0 flex-1 flex-col [&>[data-nb-api-tree]]:min-h-0 [&>[data-nb-api-tree]]:flex-1 [&>[data-nb-api-tree]]:overflow-y-auto [&>[data-nb-api-tree]]:overscroll-contain"></div>
@@ -104,15 +103,15 @@ if (versionStatus?.isHidden || homePart) {
 </dialog>
 
 {/* The page's content comes first in source order, so agents and text
-    readers reach it before the navigation. From md up a grid places the rail
+    readers reach it before the navigation. From lg up a grid places the rail
     in the first column: its tracks are set before either child arrives, so a
     streamed body never reflows sideways when the rail is parsed. */}
-<div class="w-full md:grid md:grid-cols-[15rem_minmax(0,1fr)] lg:grid-cols-[var(--nb-sidebar-width)_minmax(0,1fr)]">
+<div class="w-full lg:grid lg:grid-cols-[var(--nb-sidebar-width)_minmax(0,1fr)]">
   {/* Reserve both desktop tracks before the streamed body/rail HTML arrives.
       Flex only reserves the rail's width once its later sibling is parsed,
       making long API bodies reflow sideways during navigation. */}
   <div data-api-layout class={cn(
-    "flex min-w-0 flex-1 flex-col md:col-start-2 md:row-start-1",
+    "flex min-w-0 flex-1 flex-col lg:col-start-2 lg:row-start-1",
     hasRail && "min-[90rem]:grid min-[90rem]:justify-center min-[90rem]:[--nb-content-max:40rem] min-[90rem]:grid-cols-[minmax(0,var(--nb-content-max))_var(--nb-code-rail-width)]",
   )}>
     {/* With a rail, the request sample is rendered right after the page header
@@ -181,7 +180,7 @@ if (versionStatus?.isHidden || homePart) {
     aria-label="Sidebar"
     transition:name="nb-api-sidebar"
     transition:animate="none"
-    class="sticky top-(--nb-header-height) hidden h-[calc(100vh-var(--nb-header-height))] w-60 shrink-0 flex-col border-e border-border bg-background md:col-start-1 md:row-start-1 md:flex lg:w-(--nb-sidebar-width)"
+    class="sticky top-(--nb-header-height) hidden h-[calc(100vh-var(--nb-header-height))] w-(--nb-sidebar-width) shrink-0 flex-col border-e border-border bg-background lg:col-start-1 lg:row-start-1 lg:flex"
   >
     <ApiNavigation nav={nav} version={version} overviewCurrent={page?.kind === "api" && !homePart} />
   </aside>
@@ -192,7 +191,7 @@ if (versionStatus?.isHidden || homePart) {
   import { mount, lockScroll, unlockScroll, generateId } from "@cloudflare/nimbus-docs/client";
 
   const CLOSE_DURATION_MS = 250;
-  const DESKTOP_QUERY = "(min-width: 48rem)";
+  const DESKTOP_QUERY = "(min-width: 64rem)";
 
   // mount() re-binds on every astro:page-load and tears down on
   // astro:before-swap, so the drawer survives client-side navigation.
