@@ -291,24 +291,25 @@ import { file, ident, join, module } from '@cloudflare/forge/ts';
      index\`- **Top-Level Shared Models:** \${rootModels.length}\`;
      files.push(index);
 
-     for (const group of nonRootGroups) {
-       if (group.methods.length === 0) continue;
-       const dir = module.group(group);
-       const f = file(dir.sub('routes.ts'));
-       f.doc(\`Route table for \${group.path.map((n) => n.camel()).join('.')}\`);
-       f\`export const ROUTES = {\`;
-       f.indent(() => {
-         for (const m of group.methods) {
-           const avail = m.availability ? \` [\${m.availability}]\` : '';
-           f\`\${m.name.camel()}: { method: '\${m.httpMethod}', path: '\${m.path}', summary: \${JSON.stringify(m.summary + avail)} },\`;
-         }
-       });
-       f\`} as const;\`;
-       files.push(f);
-     }
-     return files;
-   },
- });`,
+    for (const group of forge.groups) {
+      if (group.methods.length === 0) continue;
+      const isRoot = group.parent === undefined;
+      const dir = module.group(group);
+      const f = file(dir.sub('routes.ts'));
+      f.doc(\`Route table for \${isRoot ? 'root API' : group.path.map((n) => n.camel()).join('.')}\`);
+      f\`export const ROUTES = {\`;
+      f.indent(() => {
+        for (const m of group.methods) {
+          const avail = m.availability ? \` [\${m.availability}]\` : '';
+          f\`\${m.name.camel()}: { method: '\${m.httpMethod}', path: '\${m.path}', summary: \${JSON.stringify(m.summary + avail)} },\`;
+        }
+      });
+      f\`} as const;\`;
+      files.push(f);
+    }
+    return files;
+  },
+});`,
   },
   {
     id: 'zod-schemas',
@@ -337,11 +338,19 @@ function zodExpr(ty, ownerModule) {
         default:
           return [z, '.unknown()'];
       }
-    case 'enum':
-      return [z, '.enum([', join(', ', ty.values.map((v) => JSON.stringify(v))), '])'];
-     case 'array':
-       return [z, '.array(', zodExpr(ty.elem, ownerModule), ')'];
-     case 'model': {
+    case 'enum': {
+      if (ty.values.length === 0) return [z, '.never()'];
+      if (ty.values.every((v) => typeof v === 'string')) {
+        return [z, '.enum([', join(', ', ty.values.map((v) => JSON.stringify(v))), '])'];
+      }
+      if (ty.values.length === 1) {
+        return [z, '.literal(', JSON.stringify(ty.values[0]), ')'];
+      }
+      return [z, '.union([', join(', ', ty.values.map((v) => [z, '.literal(', JSON.stringify(v), ')'])), '])'];
+    }
+    case 'array':
+      return [z, '.array(', zodExpr(ty.elem, ownerModule), ')'];
+    case 'model': {
        const targetDir = module.group(ty.model.group);
        const schemaIdent = targetDir.sub('schemas.ts').ident(\`\${ty.model.name.pascal()}Schema\`);
        return [z, '.lazy(() => ', schemaIdent, ')'];
@@ -420,12 +429,16 @@ export const { generate } = definePlugin({
       '|---|---|---|',
       ...confirmationMethods.slice(0, 100),
       '',
+      '## Hidden CLI Methods',
+      '| SDK Method | HTTP Endpoint |',
+      '|---|---|',
+      ...hiddenMethods.slice(0, 100),
+      '',
       '## Deprecated Methods (First 100)',
       '| SDK Method | HTTP Endpoint | Availability |',
       '|---|---|---|',
       ...deprecatedMethods.slice(0, 100),
     ];
-
     return [{ path: 'AUDIT_REPORT.md', content: lines.join('\\n') }];
   },
 });

@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// Generates a compressed `#s=<deflate-raw+base64url>` Forge Playground URL or a static
-// Cloudflare Worker preview directory (`--embed-out <dir>`) from:
-//   node packages/forge-playground/scripts/encode-link.mjs --before <before.yaml|json> --after <after.yaml|json> [--base-url https://...] [--embed-out <dir>]
-// or:
-//   node packages/forge-playground/scripts/encode-link.mjs --spec <spec.yaml|json> [--embed-out <dir>] [--base-url https://...]
-// or:
-//   node packages/forge-playground/scripts/encode-link.mjs --patch <patch.yaml|json> [--embed-out <dir>] [--base-url https://...]
+// Generates a shareable `#s=<deflate-raw+base64url>` Forge Playground URL (with optional
+// `?url=` / `?before=&after=` fallback for large specs) or a self-contained static preview
+// directory (`--embed-out <dir>`) for any OpenAPI 3.x specification or diff:
+//   node packages/forge-playground/scripts/encode-link.mjs --spec <openapi.yaml|json>
+//   node packages/forge-playground/scripts/encode-link.mjs --before <v1.yaml|json> --after <v2.yaml|json>
+//   node packages/forge-playground/scripts/encode-link.mjs --patch <patch.yaml|json> [--baseline <cloudflare|none|https://...>]
+//   node packages/forge-playground/scripts/encode-link.mjs --spec <openapi.yaml|json> --embed-out ./preview-dist
 //
-// Can also be imported by `ci-forge` (`mr-comment.ts`) to embed a 1-click
-// "Open in Forge Playground" link on upstream service MRs.
+// Can also be imported programmatically by CI pipelines (e.g. GitHub Actions or GitLab CI)
+// to post 1-click "Open in Forge Playground" links on pull/merge requests.
 
+export const DEFAULT_PLAYGROUND_URL = 'https://forge-playground.cf-forge.workers.dev/';
+export const DEFAULT_MAX_URL_LENGTH = 8_000;
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -40,7 +42,8 @@ function collectRefs(node, outSet = new Set()) {
     return outSet;
   }
   if (typeof node.$ref === 'string' && node.$ref.startsWith('#/components/schemas/')) {
-    outSet.add(node.$ref.slice('#/components/schemas/'.length));
+    const rawName = node.$ref.slice('#/components/schemas/'.length);
+    outSet.add(rawName.replace(/~1/g, '/').replace(/~0/g, '~'));
   }
   for (const val of Object.values(node)) {
     collectRefs(val, outSet);
@@ -289,10 +292,27 @@ export function hasPatchDelta(patch) {
       'x-forge-delete-schemas' in patch),
   );
 }
+export function isStandaloneOpenApiSpec(doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    return false;
+  }
+  const hasOpenApi = typeof doc.openapi === 'string' && doc.openapi.length > 0;
+  const hasPaths = Boolean(doc.paths && typeof doc.paths === 'object' && !Array.isArray(doc.paths));
+  const hasPublicPrefix =
+    typeof doc.info?.['x-public-prefix'] === 'string' || typeof doc['x-public-prefix'] === 'string';
+  return hasOpenApi && hasPaths && !hasPublicPrefix;
+}
+
 export function buildPlaygroundInitialState(
   patchObj,
-  { pluginId, hint = '', view = 'unified', changedOnly = true, baselineMode } = {},
+  { pluginId, hint = '', view, changedOnly, baselineMode, customBaselineJson, selectedFile, cmd } = {},
 ) {
+  const resolvedBaselineMode =
+    baselineMode !== undefined ? baselineMode : isStandaloneOpenApiSpec(patchObj) ? 'none' : undefined;
+  const isStandaloneNoDiff = resolvedBaselineMode === 'none';
+  const resolvedView = view !== undefined ? view : isStandaloneNoDiff ? 'after' : 'unified';
+  const resolvedChangedOnly = changedOnly !== undefined ? changedOnly : !isStandaloneNoDiff;
+
   let effectiveHint = hint;
   if (!effectiveHint && patchObj && typeof patchObj === 'object') {
     const parts = [];
@@ -324,33 +344,88 @@ export function buildPlaygroundInitialState(
     patchJson,
     hint: effectiveHint,
     p: resolvedPluginId,
-    v: view,
-    d: changedOnly,
-    ...(baselineMode ? { b: baselineMode } : {}),
+    v: resolvedView,
+    d: resolvedChangedOnly,
+    ...(resolvedBaselineMode && resolvedBaselineMode !== 'cloudflare' ? { b: resolvedBaselineMode } : {}),
+    ...(customBaselineJson ? { bj: customBaselineJson } : {}),
+    ...(selectedFile ? { f: selectedFile } : {}),
+    ...(cmd ? { cmd } : {}),
   };
 }
 
 export function encodePlaygroundUrl(
   patchObj,
   {
-    baseUrl = process.env.FORGE_PLAYGROUND_URL || 'https://forge-playground.workers.dev/',
+    baseUrl = process.env.FORGE_PLAYGROUND_URL || DEFAULT_PLAYGROUND_URL,
     pluginId,
     hint = '',
-    changedOnly = true,
+    view,
+    changedOnly,
+    baselineMode,
+    customBaselineJson,
+    selectedFile,
+    cmd,
+    beforeUrl,
+    afterUrl,
+    specUrl,
+    maxUrlLength = DEFAULT_MAX_URL_LENGTH,
   } = {},
 ) {
-  const fullState = buildPlaygroundInitialState(patchObj, { pluginId, hint, changedOnly });
+  const fullState = buildPlaygroundInitialState(patchObj, {
+    pluginId,
+    hint,
+    view,
+    changedOnly,
+    baselineMode,
+    customBaselineJson,
+    selectedFile,
+    cmd,
+  });
   const state = {
     p: fullState.p,
-    j: fullState.patchJson,
+    ...(fullState.b ? { b: fullState.b } : {}),
+    ...(fullState.bj ? { bj: fullState.bj } : {}),
+    ...(fullState.patchJson ? { j: fullState.patchJson } : {}),
     ...(fullState.hint ? { h: fullState.hint } : {}),
+    ...(fullState.f ? { f: fullState.f } : {}),
     v: fullState.v,
     d: fullState.d,
+    ...(fullState.cmd ? { cmd: fullState.cmd } : {}),
   };
   const compressed = deflateRawSync(Buffer.from(JSON.stringify(state), 'utf8'), { level: 9 });
   const b64url = compressed.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const cleanBase = baseUrl.replace(/#.*$/, '');
-  return `${cleanBase}#s=${b64url}`;
+  const cleanBase = baseUrl.replace(/[?#].*$/, '');
+  const hashUrl = `${cleanBase}#s=${b64url}`;
+  if (maxUrlLength > 0 && hashUrl.length > maxUrlLength) {
+    const uiOnlyState = {
+      ...(pluginId !== undefined ? { p: fullState.p } : {}),
+      ...(fullState.f ? { f: fullState.f } : {}),
+      ...(view !== undefined ? { v: fullState.v } : {}),
+      ...(changedOnly !== undefined ? { d: fullState.d } : {}),
+      ...(fullState.cmd ? { cmd: fullState.cmd } : {}),
+    };
+    let uiSuffix = '';
+    if (Object.keys(uiOnlyState).length > 0) {
+      const uiCompressed = deflateRawSync(Buffer.from(JSON.stringify(uiOnlyState), 'utf8'), { level: 9 });
+      const uiB64 = uiCompressed.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      uiSuffix = `#s=${uiB64}`;
+    }
+    if (beforeUrl && afterUrl) {
+      const params = new URLSearchParams({ before: beforeUrl, after: afterUrl });
+      if (baselineMode && baselineMode !== 'inline' && baselineMode !== 'cloudflare') {
+        params.set('baseline', baselineMode);
+      }
+      return `${cleanBase}?${params.toString()}${uiSuffix}`;
+    }
+    if (specUrl) {
+      const params = new URLSearchParams({ url: specUrl });
+      if (baselineMode && baselineMode !== 'none' && baselineMode !== 'cloudflare') {
+        params.set('baseline', baselineMode);
+      }
+      return `${cleanBase}?${params.toString()}${uiSuffix}`;
+    }
+  }
+  return hashUrl;
 }
 
 function escapeJsonForHtmlScript(json) {
@@ -453,56 +528,220 @@ function isMainModule() {
   }
 }
 
+const PLUGIN_ALIASES = Object.freeze({
+  0: 0,
+  ts: 0,
+  typescript: 0,
+  1: 1,
+  capnweb: 1,
+  'capn-web': 1,
+  capn_web: 1,
+  2: 2,
+  ir: 2,
+  inspector: 2,
+  3: 3,
+  custom: 3,
+  'custom-ts': 3,
+  js: 3,
+  4: 4,
+  cli: 4,
+  cf: 4,
+  'cf-cli': 4,
+});
+
+export function parsePluginArg(raw) {
+  const key = String(raw).trim().toLowerCase();
+  if (Object.hasOwn(PLUGIN_ALIASES, key)) {
+    return PLUGIN_ALIASES[key];
+  }
+  throw new Error(`Invalid --plugin value "${raw}". Expected 0|ts, 1|capnweb, 2|ir, 3|custom, or 4|cli.`);
+}
+
+export function parseViewArg(raw) {
+  const key = String(raw).trim().toLowerCase();
+  const allowed = new Set(['unified', 'split', 'after', 'before', 'try-cli', 'try-ts']);
+  if (allowed.has(key)) {
+    return key;
+  }
+  throw new Error(`Invalid --view value "${raw}". Expected unified, split, after, before, try-cli, or try-ts.`);
+}
+
+function printCliUsage(stream = process.stderr) {
+  stream.write(
+    [
+      'Usage:',
+      '  node packages/forge-playground/scripts/encode-link.mjs --spec <openapi.yaml|json> [options]',
+      '  node packages/forge-playground/scripts/encode-link.mjs --before <v1.yaml|json> --after <v2.yaml|json> [options]',
+      '  node packages/forge-playground/scripts/encode-link.mjs --patch <patch.yaml|json> [options]',
+      '',
+      'Options:',
+      `  --base-url <url>        Playground base URL (default: $FORGE_PLAYGROUND_URL or ${DEFAULT_PLAYGROUND_URL})`,
+      '  --baseline <mode|url>   Baseline mode: none, cloudflare, inline, or custom spec URL (auto-detected by default)',
+      '  --plugin <id|name>      Target tab: 4|cli (cf CLI), 0|ts (TS SDK), 1|capnweb, 2|ir, 3|custom',
+      '  --view <mode>           Initial view: unified, split, after, before, try-cli, try-ts',
+      '  --file <path>           Initial generated file path to select',
+      '  --cmd <command>         Initial cf command when --view try-cli is used',
+      '  --spec-url <url>        Public raw URL fallback (?url=...) when #s= exceeds --max-url-length',
+      '  --before-url <url>      Public raw before URL fallback (?before=...&after=...) when #s= exceeds --max-url-length',
+      '  --after-url <url>       Public raw after URL fallback (?before=...&after=...) when #s= exceeds --max-url-length',
+      `  --max-url-length <n>    Max #s= URL length before falling back to query URLs (default: ${DEFAULT_MAX_URL_LENGTH})`,
+      '  --embed-out <dir>       Write a self-contained static preview directory (no URL length limit)',
+      '  -h, --help              Show this help message',
+      '',
+    ].join('\n'),
+  );
+}
+
 if (isMainModule()) {
   const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    printCliUsage(process.stdout);
+    process.exit(0);
+  }
+
   let beforeFile = '';
   let afterFile = '';
   let patchFile = '';
   let specFile = '';
   let embedOutDir = '';
+  let baselineMode;
+  let view;
+  let selectedFile = '';
+  let cmd = '';
+  let specUrl = '';
+  let beforeUrl = '';
+  let afterUrl = '';
+  let maxUrlLength = DEFAULT_MAX_URL_LENGTH;
   let pluginId;
-  let baseUrl = process.env.FORGE_PLAYGROUND_URL || 'http://127.0.0.1:8787/';
+  let baseUrl = process.env.FORGE_PLAYGROUND_URL || DEFAULT_PLAYGROUND_URL;
+
+  const requireArgValue = (flag, idx) => {
+    const val = args[idx + 1];
+    if (val === undefined || val === '') {
+      process.stderr.write(`Missing value for ${flag}.\n`);
+      printCliUsage(process.stderr);
+      process.exit(2);
+    }
+    return val;
+  };
 
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--before' && args[i + 1]) {
-      beforeFile = args[++i];
-    } else if (args[i] === '--after' && args[i + 1]) {
-      afterFile = args[++i];
-    } else if (args[i] === '--patch' && args[i + 1]) {
-      patchFile = args[++i];
-    } else if (args[i] === '--spec' && args[i + 1]) {
-      specFile = args[++i];
-    } else if (args[i] === '--embed-out' && args[i + 1]) {
-      embedOutDir = args[++i];
-    } else if (args[i] === '--plugin' && args[i + 1]) {
-      pluginId = Number(args[++i]);
-    } else if (args[i] === '--base-url' && args[i + 1]) {
-      baseUrl = args[++i];
+    const flag = args[i];
+    if (flag === '--before') {
+      beforeFile = requireArgValue(flag, i++);
+    } else if (flag === '--after') {
+      afterFile = requireArgValue(flag, i++);
+    } else if (flag === '--patch') {
+      patchFile = requireArgValue(flag, i++);
+    } else if (flag === '--spec') {
+      specFile = requireArgValue(flag, i++);
+    } else if (flag === '--embed-out') {
+      embedOutDir = requireArgValue(flag, i++);
+    } else if (flag === '--baseline') {
+      baselineMode = requireArgValue(flag, i++);
+    } else if (flag === '--view') {
+      const rawView = requireArgValue(flag, i++);
+      try {
+        view = parseViewArg(rawView);
+      } catch (err) {
+        process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+        process.exit(2);
+      }
+    } else if (flag === '--file') {
+      selectedFile = requireArgValue(flag, i++);
+    } else if (flag === '--cmd') {
+      cmd = requireArgValue(flag, i++);
+    } else if (flag === '--spec-url') {
+      specUrl = requireArgValue(flag, i++);
+    } else if (flag === '--before-url') {
+      beforeUrl = requireArgValue(flag, i++);
+    } else if (flag === '--after-url') {
+      afterUrl = requireArgValue(flag, i++);
+    } else if (flag === '--max-url-length') {
+      const rawLen = requireArgValue(flag, i++);
+      const parsedLen = Number(rawLen);
+      if (!Number.isFinite(parsedLen) || parsedLen < 0) {
+        process.stderr.write(`Invalid --max-url-length value "${rawLen}". Expected a non-negative integer.\n`);
+        process.exit(2);
+      }
+      maxUrlLength = parsedLen;
+    } else if (flag === '--plugin') {
+      const rawPlugin = requireArgValue(flag, i++);
+      try {
+        pluginId = parsePluginArg(rawPlugin);
+      } catch (err) {
+        process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+        process.exit(2);
+      }
+    } else if (flag === '--base-url') {
+      baseUrl = requireArgValue(flag, i++);
+    } else {
+      process.stderr.write(`Unknown argument "${flag}".\n`);
+      printCliUsage(process.stderr);
+      process.exit(2);
     }
   }
-
   const targetAfterFile = afterFile || (beforeFile && specFile ? specFile : '');
   const singleFile = patchFile || specFile || afterFile;
 
   let targetPatch = null;
+  let customBaselineJson;
+  let resolvedBaselineMode = baselineMode;
+
   if (beforeFile && targetAfterFile) {
     const beforeDoc = parseSpecText(readFileSync(beforeFile, 'utf8'));
     const afterDoc = parseSpecText(readFileSync(targetAfterFile, 'utf8'));
     const delta = computeMinimalPatch(beforeDoc, afterDoc);
-    targetPatch = hasPatchDelta(delta) ? delta : afterDoc;
+    if (
+      resolvedBaselineMode === 'inline' ||
+      (resolvedBaselineMode === undefined && isStandaloneOpenApiSpec(beforeDoc) && isStandaloneOpenApiSpec(afterDoc))
+    ) {
+      resolvedBaselineMode = 'inline';
+      customBaselineJson = JSON.stringify(beforeDoc);
+      const isIdentical =
+        !hasPatchDelta(delta) &&
+        JSON.stringify(canonicalizeJson(beforeDoc)) === JSON.stringify(canonicalizeJson(afterDoc));
+      targetPatch = hasPatchDelta(delta) ? delta : isIdentical ? '' : afterDoc;
+    } else {
+      targetPatch = hasPatchDelta(delta) ? delta : afterDoc;
+    }
   } else if (singleFile) {
-    targetPatch = parseSpecText(readFileSync(singleFile, 'utf8'));
+    const doc = parseSpecText(readFileSync(singleFile, 'utf8'));
+    targetPatch = doc;
+    if (resolvedBaselineMode === undefined && !patchFile && isStandaloneOpenApiSpec(doc)) {
+      resolvedBaselineMode = 'none';
+    }
   } else {
-    console.error(
-      'Usage: node packages/forge-playground/scripts/encode-link.mjs (--before <before.yaml|json> --after <after.yaml|json> | --spec <spec.yaml|json> | --patch <patch.yaml|json>) [--embed-out <dir>] [--base-url <url>]',
-    );
+    printCliUsage(process.stderr);
     process.exit(1);
   }
 
+  const sharedOpts = {
+    pluginId,
+    view,
+    baselineMode: resolvedBaselineMode,
+    customBaselineJson,
+    selectedFile: selectedFile || undefined,
+    cmd: cmd || undefined,
+  };
+
   if (embedOutDir) {
-    const { outDir } = writeEmbeddedPreview(targetPatch, embedOutDir, { pluginId });
+    const { outDir } = writeEmbeddedPreview(targetPatch, embedOutDir, sharedOpts);
     console.log(outDir);
   } else {
-    console.log(encodePlaygroundUrl(targetPatch, { baseUrl, pluginId }));
+    const url = encodePlaygroundUrl(targetPatch, {
+      ...sharedOpts,
+      baseUrl,
+      beforeUrl: beforeUrl || undefined,
+      afterUrl: afterUrl || specUrl || undefined,
+      specUrl: specUrl || undefined,
+      maxUrlLength,
+    });
+    if (maxUrlLength > 0 && url.includes('#s=') && !url.includes('?') && url.length > maxUrlLength) {
+      console.warn(
+        `[forge-playground] Warning: generated #s= URL is ${url.length.toLocaleString()} chars (> ${maxUrlLength.toLocaleString()}). Pass --spec-url / --before-url + --after-url for a short query link, or --embed-out <dir> for a static bundle.`,
+      );
+    }
+    console.log(url);
   }
 }

@@ -146,6 +146,7 @@ export function readBaselineCatalog(buffer: ArrayBufferLike, byteOffset: number,
     totalNodes,
     search(query: string, kindFilter: 'all' | 'group' | 'path' | 'schema', limit = 120): BaselineNodeItem[] {
       const q = query.trim().toLowerCase();
+      const qNorm = q.replace(/[-_]/g, '');
       const results: BaselineNodeItem[] = [];
       for (let i = 0; i < totalNodes; i++) {
         const b = 8 + i * 8;
@@ -155,11 +156,18 @@ export function readBaselineCatalog(buffer: ArrayBufferLike, byteOffset: number,
           continue;
         }
         const node = getNode(i);
+        const keyLower = node.key.toLowerCase();
+        const labelLower = node.label.toLowerCase();
+        const groupLower = node.group.toLowerCase();
         if (
           q === '' ||
-          node.key.toLowerCase().includes(q) ||
-          node.label.toLowerCase().includes(q) ||
-          node.group.toLowerCase().includes(q)
+          keyLower.includes(q) ||
+          labelLower.includes(q) ||
+          groupLower.includes(q) ||
+          (qNorm.length >= 2 &&
+            (keyLower.replace(/[-_]/g, '').includes(qNorm) ||
+              labelLower.replace(/[-_]/g, '').includes(qNorm) ||
+              groupLower.replace(/[-_]/g, '').includes(qNorm)))
         ) {
           results.push(node);
           if (results.length >= limit) {
@@ -358,11 +366,11 @@ export function transpileCustomPluginCode(source: string): string {
 
   // Transform `export const { generate } = definePlugin(...)` (and legacy `generateGroup` destructuring)
   code = code.replace(
-    /export\s+const\s+\{\s*(?:generate(?:\s*,\s*generateGroup)?|generateGroup(?:\s*,\s*generate)?)\s*\}\s*=/g,
+    /^[ \t]*export\s+const\s+\{\s*(?:generate(?:\s*,\s*generateGroup)?|generateGroup(?:\s*,\s*generate)?)\s*\}\s*=/gm,
     'const __exports =',
   );
-  code = code.replace(/export\s+default\s+/g, 'const __default = ');
-  code = code.replace(/export\s+(?=(?:const|let|var|function|class)\s+)/gm, '');
+  code = code.replace(/^[ \t]*export\s+default\s+/gm, 'const __default = ');
+  code = code.replace(/^[ \t]*export\s+(?=(?:const|let|var|function|class)\s+)/gm, '');
 
   // Strip common inline TypeScript return/parameter annotations in functions/methods
   // e.g. `function foo(x: Type, y: Model): string {` -> `function foo(x, y) {`
@@ -390,12 +398,26 @@ export function transpileCustomPluginCode(source: string): string {
   return code;
 }
 
+interface TsTranspileApi {
+  ScriptTarget: { ES2022: number };
+  ModuleKind: { CommonJS: number };
+  transpileModule(
+    input: string,
+    transpileOptions: {
+      compilerOptions?: Record<string, unknown>;
+      reportDiagnostics?: boolean;
+    },
+  ): {
+    outputText: string;
+    diagnostics?: Array<{ category: number; messageText: unknown; start?: number }>;
+  };
+  flattenDiagnosticMessageText?(diag: unknown, newLine: string): string;
+}
+
 /**
  * Executes a custom JS/TS plugin against a `ZeroCopyArenaView` and returns a `Map<path, content>`.
  */
 export function executeCustomPluginOnView(view: ZeroCopyArenaView, pluginCode: string): Map<string, string> {
-  const body = transpileCustomPluginCode(pluginCode);
-  const factory = new Function('__forgePlugin', '__forgeTs', body);
   const wrappedForgePlugin = {
     ...forgePlugin,
     definePlugin: (
@@ -419,18 +441,86 @@ export function executeCustomPluginOnView(view: ZeroCopyArenaView, pluginCode: s
           return files;
         },
       });
-      return Object.assign(defined, { __definedByForgePlugin: true });
+      Object.assign(defined.generate, { __definedByForgePlugin: true });
+      return Object.assign(defined, {
+        __definedByForgePlugin: true,
+        ...(typeof plugin.generateGroup === 'function' ? { generateGroup: plugin.generateGroup } : {}),
+      });
     },
   };
-  const rawExports = factory(wrappedForgePlugin, {
+  const wrappedForgeTs = {
     ...forgeTs,
     Module: forgeTs.module,
     p: (f: (...a: unknown[]) => void, ...args: unknown[]) => f(...args),
-  });
+  };
+
+  let rawExports: Record<string, unknown> | undefined;
+  const tsApi = (globalThis as Record<string, unknown>).__forgeTs as TsTranspileApi | undefined;
+  if (tsApi && typeof tsApi.transpileModule === 'function') {
+    const transpiled = tsApi.transpileModule(pluginCode, {
+      compilerOptions: {
+        target: tsApi.ScriptTarget.ES2022,
+        module: tsApi.ModuleKind.CommonJS,
+        removeComments: false,
+      },
+      reportDiagnostics: true,
+    });
+    const syntaxErr = transpiled.diagnostics?.find((d) => d.category === 1);
+    if (syntaxErr) {
+      const msg = tsApi.flattenDiagnosticMessageText
+        ? tsApi.flattenDiagnosticMessageText(syntaxErr.messageText, ' ')
+        : String(syntaxErr.messageText);
+      throw new SyntaxError(msg);
+    }
+    const modExports: Record<string, unknown> = {};
+    const mod: { exports: unknown } = { exports: modExports };
+    const customRequire = (specifier: string): unknown => {
+      if (specifier === '@cloudflare/forge/plugin') {
+        return wrappedForgePlugin;
+      }
+      if (specifier === '@cloudflare/forge/ts') {
+        return wrappedForgeTs;
+      }
+      throw new Error(`Unsupported import "${specifier}" in browser custom plugin`);
+    };
+    const runner = new Function('require', 'exports', 'module', transpiled.outputText);
+    runner(customRequire, modExports, mod);
+    const modVal = mod.exports && typeof mod.exports === 'object' ? (mod.exports as Record<string, unknown>) : {};
+    rawExports =
+      modVal.default && typeof modVal.default === 'object' ? (modVal.default as Record<string, unknown>) : modVal;
+  } else {
+    const body = transpileCustomPluginCode(pluginCode);
+    const factory = new Function('__forgePlugin', '__forgeTs', body);
+    rawExports = factory(wrappedForgePlugin, wrappedForgeTs) as Record<string, unknown> | undefined;
+  }
+
+  const rawGenVal = rawExports?.generate;
+  const nestedPluginObj =
+    rawGenVal && typeof rawGenVal === 'object' ? (rawGenVal as Record<string, unknown>) : undefined;
+  const resolvedExports: Record<string, unknown> | undefined =
+    nestedPluginObj &&
+    (typeof nestedPluginObj.generate === 'function' || typeof nestedPluginObj.generateGroup === 'function')
+      ? nestedPluginObj
+      : rawExports;
+  const rawGen = resolvedExports?.generate as
+    | (forgePlugin.Exports['generate'] & { __definedByForgePlugin?: boolean })
+    | undefined;
+  const rawGenGroup = resolvedExports?.generateGroup;
+  if (typeof rawGen !== 'function' && typeof rawGenGroup !== 'function') {
+    throw new Error(
+      'Custom plugin must export a `generate` or `generateGroup` function (or `export default definePlugin(...)`).',
+    );
+  }
   const exports: forgePlugin.Exports =
-    rawExports && rawExports.__definedByForgePlugin && typeof rawExports.generate === 'function'
-      ? rawExports
-      : wrappedForgePlugin.definePlugin(rawExports ?? {});
+    resolvedExports &&
+    ((resolvedExports.__definedByForgePlugin && typeof rawGen === 'function') ||
+      (typeof rawGen === 'function' && rawGen.__definedByForgePlugin))
+      ? ({ generate: rawGen } as forgePlugin.Exports)
+      : wrappedForgePlugin.definePlugin(
+          (resolvedExports ?? {}) as unknown as forgePlugin.Plugin & {
+            generateGroup?: (group: forgePlugin.Group) => Iterable<forgePlugin.File>;
+          },
+        );
   const out = new Map<string, string>();
   const decoder = new TextDecoder();
   const hostForge = view.toHostForge();

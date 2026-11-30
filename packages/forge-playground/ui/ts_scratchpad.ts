@@ -341,23 +341,25 @@ export class TsScratchpadService {
     if (norm === '/playground.ts' || norm === '/lib.d.ts') {
       return norm;
     }
-    if (this.sdkFiles.has(norm)) {
-      return norm;
-    }
-    if (norm.endsWith('.js')) {
-      const asTs = `${norm.slice(0, -3)}.ts`;
-      if (this.sdkFiles.has(asTs)) {
-        return asTs;
+    const candidates = [norm, `/src${norm}`];
+    for (const base of candidates) {
+      if (this.sdkFiles.has(base)) {
+        return base;
       }
-    }
-    const withSrc = `/src${norm}`;
-    if (this.sdkFiles.has(withSrc)) {
-      return withSrc;
-    }
-    if (withSrc.endsWith('.js')) {
-      const asTs = `${withSrc.slice(0, -3)}.ts`;
-      if (this.sdkFiles.has(asTs)) {
-        return asTs;
+      if (base.endsWith('.js')) {
+        const asTs = `${base.slice(0, -3)}.ts`;
+        if (this.sdkFiles.has(asTs)) {
+          return asTs;
+        }
+      } else if (!base.endsWith('.ts')) {
+        const asTs = `${base}.ts`;
+        if (this.sdkFiles.has(asTs)) {
+          return asTs;
+        }
+        const asIndex = `${base}/index.ts`;
+        if (this.sdkFiles.has(asIndex)) {
+          return asIndex;
+        }
       }
     }
     return norm;
@@ -375,6 +377,11 @@ export class TsScratchpadService {
 
   updateSdkFiles(files: Map<string, string>): void {
     this.sdkFiles.clear();
+    for (const key of this.snapshotCache.keys()) {
+      if (key !== '/playground.ts' && key !== '/lib.d.ts') {
+        this.snapshotCache.delete(key);
+      }
+    }
     for (const [rawPath, content] of files.entries()) {
       const norm = normalizeVirtualPath(rawPath);
       this.sdkFiles.set(norm, content);
@@ -539,56 +546,85 @@ export function buildDefaultScratchpadCode(
   const changedPaths = ctxOrMap instanceof Map ? new Set<string>() : (ctxOrMap.changedPaths ?? new Set());
 
   // Determine group directory from `selectedFilePath` or from the first changed TS SDK file
+  const isInternalDir = (dir: string): boolean => dir === '_' || dir.startsWith('_/') || dir === 'commands';
   let requestedDir = 'abuseReports';
+  let explicitlySelectedRoot = false;
   if (selectedFilePath) {
     const clean = selectedFilePath.replace(/^\/?(?:src\/)?/, '');
     const slashIdx = clean.lastIndexOf('/');
     if (slashIdx > 0) {
       const candidate = clean.slice(0, slashIdx);
-      if (candidate !== '_' && candidate !== 'commands') {
+      if (!isInternalDir(candidate)) {
         requestedDir = candidate;
       }
+    } else if (clean && !clean.startsWith('_')) {
+      explicitlySelectedRoot = true;
+      requestedDir = '';
     }
   }
 
   const normDirKey = (s: string): string => s.replace(/[_-]/g, '').toLowerCase();
   const targetNorm = normDirKey(requestedDir);
 
-  const findFile = (rel: string, map: Map<string, string> = tsFiles): string | undefined =>
-    map.get(rel) ?? map.get(`src/${rel}`) ?? map.get(`/${rel}`) ?? map.get(`/src/${rel}`);
-
+  const findFile = (rel: string, map: Map<string, string> = tsFiles): string | undefined => {
+    const cleanRel = rel.replace(/^\/+/, '');
+    return map.get(cleanRel) ?? map.get(`src/${cleanRel}`) ?? map.get(`/${cleanRel}`) ?? map.get(`/src/${cleanRel}`);
+  };
   let groupDir = requestedDir;
-  for (const key of tsFiles.keys()) {
-    const cleanKey = key.replace(/^\/?(?:src\/)?/, '');
-    const slash = cleanKey.lastIndexOf('/');
-    if (slash > 0) {
-      const dirPart = cleanKey.slice(0, slash);
-      if (normDirKey(dirPart) === targetNorm) {
-        groupDir = dirPart;
-        break;
+  if (!(explicitlySelectedRoot && (findFile('models.ts') || findFile('client.ts')))) {
+    for (const key of tsFiles.keys()) {
+      const cleanKey = key.replace(/^\/?(?:src\/)?/, '');
+      const slash = cleanKey.lastIndexOf('/');
+      if (slash > 0) {
+        const dirPart = cleanKey.slice(0, slash);
+        if (!isInternalDir(dirPart) && normDirKey(dirPart) === targetNorm) {
+          groupDir = dirPart;
+          break;
+        }
       }
     }
-  }
 
-  // If `groupDir/models.ts` has no interfaces or a child sub-group was actually modified, prefer the changed TS directory
-  if (!findFile(`${groupDir}/models.ts`) || !changedPaths.has(`${groupDir}/models.ts`)) {
-    for (const cp of changedPaths) {
-      const cleanCp = cp.replace(/^\/?(?:src\/)?/, '');
-      const slash = cleanCp.lastIndexOf('/');
-      if (slash > 0) {
-        const candDir = cleanCp.slice(0, slash);
-        if (normDirKey(candDir).startsWith(targetNorm) && findFile(`${candDir}/models.ts`)) {
-          groupDir = candDir;
-          break;
+    // If `groupDir/models.ts` has no interfaces or a child sub-group was actually modified, prefer the changed TS directory
+    if (!findFile(`${groupDir}/models.ts`) || !changedPaths.has(`${groupDir}/models.ts`)) {
+      for (const cp of changedPaths) {
+        const cleanCp = cp.replace(/^\/?(?:src\/)?/, '');
+        const slash = cleanCp.lastIndexOf('/');
+        if (slash > 0) {
+          const candDir = cleanCp.slice(0, slash);
+          if (
+            !isInternalDir(candDir) &&
+            normDirKey(candDir).startsWith(targetNorm) &&
+            findFile(`${candDir}/models.ts`)
+          ) {
+            groupDir = candDir;
+            break;
+          }
         }
       }
     }
   }
 
-  const modelsSource = findFile(`${groupDir}/models.ts`) ?? '';
-  const beforeModelsSource = findFile(`${groupDir}/models.ts`, beforeFiles) ?? '';
-  const clientSource = findFile(`${groupDir}/client.ts`) ?? '';
-
+  // Fallback for standalone / non-Cloudflare specs where default `abuseReports` does not exist: pick first real service group or root
+  const initPrefix = groupDir ? `${groupDir}/` : '';
+  if (!findFile(`${initPrefix}models.ts`) && !findFile(`${initPrefix}client.ts`)) {
+    let foundGroup = '';
+    for (const key of tsFiles.keys()) {
+      const cleanKey = key.replace(/^\/?(?:src\/)?/, '');
+      const slash = cleanKey.lastIndexOf('/');
+      if (slash > 0) {
+        const candDir = cleanKey.slice(0, slash);
+        if (!isInternalDir(candDir) && (findFile(`${candDir}/models.ts`) || findFile(`${candDir}/client.ts`))) {
+          foundGroup = candDir;
+          break;
+        }
+      }
+    }
+    groupDir = foundGroup;
+  }
+  const dirPrefix = groupDir ? `${groupDir}/` : '';
+  const modelsSource = findFile(`${dirPrefix}models.ts`) ?? '';
+  const beforeModelsSource = findFile(`${dirPrefix}models.ts`, beforeFiles) ?? '';
+  const clientSource = findFile(`${dirPrefix}client.ts`) ?? '';
   // Parse all `export interface <Name> { ... }` blocks and their properties in `<groupDir>/models.ts`
   const interfaces: ParsedInterfaceInfo[] = [];
   const ifaceRegex = /export\s+interface\s+([A-Za-z0-9_]+)\s*\{([\s\S]*?)\n\}/g;
@@ -597,16 +633,56 @@ export function buildDefaultScratchpadCode(
     const name = m[1]!;
     const body = m[2]!;
     const props: Array<{ name: string; typeText: string }> = [];
-    const propRegex = /^\s+(?:readonly\s+)?([A-Za-z0-9_]+)\??:\s*([^;\n]+);/gm;
-    let pm: RegExpExecArray | null;
-    while ((pm = propRegex.exec(body)) !== null) {
-      props.push({ name: pm[1]!, typeText: pm[2]!.trim() });
+    const bodyLines = body.split('\n');
+    let braceDepth = 0;
+    for (let li = 0; li < bodyLines.length; li++) {
+      const rawLine = bodyLines[li]!;
+      const trimmedLine = rawLine.trim();
+      if (braceDepth === 0) {
+        const singleLineMatch = /^(?:readonly\s+)?([A-Za-z0-9_]+)\??:\s*([^;\n]+);/.exec(trimmedLine);
+        if (singleLineMatch) {
+          props.push({ name: singleLineMatch[1]!, typeText: singleLineMatch[2]!.trim() });
+        } else {
+          const multiStartMatch = /^(?:readonly\s+)?([A-Za-z0-9_]+)\??:\s*(.+)$/.exec(trimmedLine);
+          if (multiStartMatch) {
+            let combined = multiStartMatch[2]!.trim();
+            let depth = 0;
+            for (const ch of combined) {
+              if (ch === '{') {
+                depth++;
+              } else if (ch === '}') {
+                depth--;
+              }
+            }
+            while (depth > 0 && li + 1 < bodyLines.length) {
+              li++;
+              const nextLine = bodyLines[li]!.trim();
+              combined += ` ${nextLine}`;
+              for (const ch of nextLine) {
+                if (ch === '{') {
+                  depth++;
+                } else if (ch === '}') {
+                  depth--;
+                }
+              }
+            }
+            props.push({ name: multiStartMatch[1]!, typeText: combined.replace(/;\s*$/, '').trim() });
+            continue;
+          }
+        }
+      }
+      for (const ch of trimmedLine) {
+        if (ch === '{') {
+          braceDepth++;
+        } else if (ch === '}') {
+          braceDepth = Math.max(0, braceDepth - 1);
+        }
+      }
     }
     const beforeMatch = new RegExp(`export\\s+interface\\s+${name}\\s*\\{([\\s\\S]*?)\\n\\}`).exec(beforeModelsSource);
     const isChanged = Boolean(beforeModelsSource && (!beforeMatch || beforeMatch[1] !== body));
     interfaces.push({ name, props, isChanged });
   }
-
   // Rank interfaces:
   // 1) Interfaces modified in the diff with >= 2 properties
   // 2) Domain resource interfaces with the most properties (deprioritizing generic ResultInfo / Error / Wrapper types)
@@ -648,49 +724,166 @@ export function buildDefaultScratchpadCode(
   const hasClient = clientSource.includes('export interface Client') || clientSource.includes('export class Client');
   const firstMethod = callableMethods[0];
 
-  const sampleValueForType = (t: string): string => {
-    const litMatch = /^'([^']+)'|"([^"]+)"/.exec(t);
-    if (litMatch) {
-      return `'${litMatch[1] ?? litMatch[2]}'`;
+  const splitTopLevelUnion = (typeText: string): string[] => {
+    const parts: string[] = [];
+    let current = '';
+    let depthBrace = 0;
+    let depthParen = 0;
+    let depthAngle = 0;
+    let depthBracket = 0;
+    let quote: "'" | '"' | null = null;
+    for (let i = 0; i < typeText.length; i++) {
+      const ch = typeText[i]!;
+      if (quote) {
+        current += ch;
+        if (ch === '\\' && i + 1 < typeText.length) {
+          current += typeText[++i]!;
+        } else if (ch === quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        quote = ch;
+        current += ch;
+      } else if (ch === '{') {
+        depthBrace++;
+        current += ch;
+      } else if (ch === '}') {
+        depthBrace = Math.max(0, depthBrace - 1);
+        current += ch;
+      } else if (ch === '(') {
+        depthParen++;
+        current += ch;
+      } else if (ch === ')') {
+        depthParen = Math.max(0, depthParen - 1);
+        current += ch;
+      } else if (ch === '<') {
+        depthAngle++;
+        current += ch;
+      } else if (ch === '>') {
+        depthAngle = Math.max(0, depthAngle - 1);
+        current += ch;
+      } else if (ch === '[') {
+        depthBracket++;
+        current += ch;
+      } else if (ch === ']') {
+        depthBracket = Math.max(0, depthBracket - 1);
+        current += ch;
+      } else if (ch === '|' && depthBrace === 0 && depthParen === 0 && depthAngle === 0 && depthBracket === 0) {
+        if (current.trim()) {
+          parts.push(current.trim());
+        }
+        current = '';
+      } else {
+        current += ch;
+      }
     }
-    if (t.includes('boolean')) {
-      return 'true';
+    if (current.trim()) {
+      parts.push(current.trim());
     }
-    if (t.includes('number')) {
-      return '1';
-    }
-    if (t.endsWith('[]')) {
-      return '[]';
-    }
-    if (t.includes('string')) {
-      return "'example'";
-    }
-    return 'undefined';
+    return parts;
   };
 
+  const sampleValueForType = (rawType: string): string | null => {
+    const cleaned = rawType.trim().replace(/;\s*$/, '');
+    const unionParts = splitTopLevelUnion(cleaned);
+    const nonNullable = unionParts.filter((p) => p !== 'undefined' && p !== 'null');
+    if (nonNullable.length === 0) {
+      return unionParts.includes('null') ? 'null' : 'undefined';
+    }
+    for (const part of nonNullable) {
+      let t = part.trim();
+      while (t.startsWith('(') && t.endsWith(')')) {
+        t = t.slice(1, -1).trim();
+      }
+      const litMatch = /^'([^']*)'$|^"([^"]*)"$/.exec(t);
+      if (litMatch) {
+        return `'${(litMatch[1] ?? litMatch[2] ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+      }
+      if (/^-?\d+(?:\.\d+)?$/.test(t)) {
+        return t;
+      }
+      if (t === 'true' || t === 'false') {
+        return t;
+      }
+      if (t === 'boolean') {
+        return 'true';
+      }
+      if (t === 'number') {
+        return '1';
+      }
+      if (t === 'string') {
+        return "'example'";
+      }
+      if (t === 'unknown' || t === 'any') {
+        return '{}';
+      }
+      if (t.endsWith('[]') || /^(?:readonly\s+)?(?:Array|ReadonlyArray)<[\s\S]+>$/.test(t)) {
+        return '[]';
+      }
+      if (/^Record<[\s\S]+>$/.test(t) || /^\{\s*\}$/.test(t)) {
+        return '{}';
+      }
+      if (t.startsWith('{') && t.endsWith('}')) {
+        const inner = t.slice(1, -1).trim();
+        if (!inner || /^(?:readonly\s+)?\[[^\]\n]+\]:\s*[^;]+;?$/.test(inner)) {
+          return '{}';
+        }
+        // Only emit `{}` for inline object literals when every top-level member is optional
+        const members = inner
+          .split(';')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (
+          members.length > 0 &&
+          members.every((mLine) =>
+            /^(?:readonly\s+)?(?:\[[^\]\n]+\]|[A-Za-z0-9_$]+\?|'[^']+'\?|"[^"]+"\?)\s*:/.test(mLine),
+          )
+        ) {
+          return '{}';
+        }
+      }
+    }
+    return null;
+  };
   const hasRootApiClient = findFile('client.ts') !== undefined;
-  const topSegment = groupDir.split('/')[0] ?? '';
+  const topSegment = groupDir ? (groupDir.split('/')[0] ?? '') : '';
+  const groupLabel = groupDir || 'root';
 
   const lines: string[] = [
-    `// Interactive TypeScript Sandbox (${groupDir}) -- Live Typecheck & Autocomplete`,
+    `// Interactive TypeScript Sandbox (${groupLabel}) -- Live Typecheck & Autocomplete`,
     '// • Type `api.`, `client.`, `model.`, `req.`, or `res.` below to explore the SDK.',
     '// • Inside `draft = { ... }`, press Ctrl+Space or change a property value to test typechecking.',
     '',
   ];
 
+  const hasSubgroupClient = Boolean(groupDir && hasClient);
+  const importedSymbols = new Set<string>();
   if (hasRootApiClient) {
-    lines.push("import type { Client as CloudflareApi } from './client.ts';");
+    const rootImports = ['Client as CloudflareApi'];
+    if (
+      !groupDir &&
+      firstMethod?.reqType &&
+      (clientSource.includes(`export interface ${firstMethod.reqType}`) ||
+        clientSource.includes(`export type ${firstMethod.reqType}`))
+    ) {
+      rootImports.push(firstMethod.reqType);
+      importedSymbols.add(firstMethod.reqType);
+    }
+    lines.push(`import type { ${rootImports.join(', ')} } from './client.ts';`);
   }
-  if (hasClient) {
+  if (hasSubgroupClient) {
     const clientImports = ['Client'];
     if (firstMethod?.reqType && clientSource.includes(`export interface ${firstMethod.reqType}`)) {
       clientImports.push(firstMethod.reqType);
+      importedSymbols.add(firstMethod.reqType);
     } else if (firstMethod?.reqType && clientSource.includes(`export type ${firstMethod.reqType}`)) {
       clientImports.push(firstMethod.reqType);
+      importedSymbols.add(firstMethod.reqType);
     }
-    lines.push(`import type { ${clientImports.join(', ')} } from './${groupDir}/client.ts';`);
+    lines.push(`import type { ${clientImports.join(', ')} } from './${dirPrefix}client.ts';`);
   }
-
   const modelImports: string[] = [];
   if (primaryInterface) {
     modelImports.push(primaryInterface.name);
@@ -704,7 +897,10 @@ export function buildDefaultScratchpadCode(
     }
   }
   if (modelImports.length > 0) {
-    lines.push(`import type { ${modelImports.join(', ')} } from './${groupDir}/models.ts';`);
+    for (const sym of modelImports) {
+      importedSymbols.add(sym);
+    }
+    lines.push(`import type { ${modelImports.join(', ')} } from './${dirPrefix}models.ts';`);
   }
   lines.push('');
 
@@ -718,8 +914,11 @@ export function buildDefaultScratchpadCode(
       `// 1. Inspect \`${primaryInterface.name}\` (${primaryInterface.props.length} properties: ${propListPreview}${primaryInterface.props.length > 8 ? ', ...' : ''}):`,
     );
     lines.push(`export const draft: Partial<${primaryInterface.name}> = {`);
-    for (const p of primaryInterface.props.slice(0, 3)) {
-      lines.push(`  ${p.name}: ${sampleValueForType(p.typeText)},`);
+    const sampleableProps = primaryInterface.props
+      .map((p) => ({ name: p.name, sample: sampleValueForType(p.typeText) }))
+      .filter((p): p is { name: string; sample: string } => p.sample !== null);
+    for (const p of sampleableProps.slice(0, 3)) {
+      lines.push(`  ${p.name}: ${p.sample},`);
     }
     lines.push('};');
     if (primaryInterface.props.length > 0) {
@@ -735,21 +934,28 @@ export function buildDefaultScratchpadCode(
     lines.push('declare const api: CloudflareApi;');
     const rootClientSource = findFile('client.ts') ?? '';
     if (topSegment && rootClientSource.includes(`readonly ${topSegment}:`)) {
-      lines.push(`// 2. Explore the full Cloudflare API root (\`api.\` has all 110+ top-level services):`);
+      const serviceCount = (rootClientSource.match(/readonly\s+[a-zA-Z0-9_]+\s*:/g) ?? []).length;
+      lines.push(
+        serviceCount >= 50
+          ? `// 2. Explore the full API root (\`api.\` exposes ${serviceCount} top-level services):`
+          : `// 2. Explore the API root (\`api.\` exposes ${serviceCount} top-level service${serviceCount === 1 ? '' : 's'}):`,
+      );
       lines.push(`export const apiService = api.${topSegment};`);
     } else {
-      lines.push('// 2. Explore the full Cloudflare API root (type `api.` below):');
+      lines.push('// 2. Explore the API root (type `api.` below):');
       lines.push('export const apiRoot = api;');
     }
     lines.push('');
   }
 
   if (hasClient) {
-    lines.push('declare const client: Client;');
+    lines.push(hasSubgroupClient ? 'declare const client: Client;' : 'declare const client: CloudflareApi;');
     if (firstMethod) {
       const allMethodNames = callableMethods.map((c) => c.name).join(', ');
-      lines.push(`// 3. Call \`${groupDir}\` Client method (methods: ${allMethodNames}):`);
-      if (firstMethod.reqType && lines.some((l) => l.includes(firstMethod.reqType!))) {
+      lines.push(`// 3. Call \`${groupLabel}\` Client method (methods: ${allMethodNames}):`);
+      if (!firstMethod.reqType) {
+        lines.push(`export const res = await client.${firstMethod.name}();`);
+      } else if (importedSymbols.has(firstMethod.reqType)) {
         lines.push(`declare const req: ${firstMethod.reqType};`);
         lines.push(`export const res = await client.${firstMethod.name}(req);`);
       } else {

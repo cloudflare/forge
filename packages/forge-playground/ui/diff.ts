@@ -9,6 +9,7 @@ export interface DiffLine {
   readonly hiddenCount?: number | undefined;
   readonly gapStart?: number | undefined;
   readonly gapEnd?: number | undefined;
+  readonly isTrailing?: boolean | undefined;
 }
 
 export interface SplitDiffRow {
@@ -17,6 +18,7 @@ export interface SplitDiffRow {
   readonly hiddenCount?: number | undefined;
   readonly gapStart?: number | undefined;
   readonly gapEnd?: number | undefined;
+  readonly isTrailing?: boolean | undefined;
   readonly leftLine?: number | undefined;
   readonly leftText?: string | undefined;
   readonly leftType?: 'context' | 'del' | 'empty' | undefined;
@@ -181,6 +183,7 @@ export function computeUnifiedDiff(
       hiddenCount,
       gapStart,
       gapEnd,
+      isTrailing: true,
     });
   }
   return out;
@@ -267,6 +270,7 @@ export function toSplitDiffRows(unified: DiffLine[]): SplitDiffRow[] {
         hiddenCount: line.hiddenCount,
         gapStart: line.gapStart,
         gapEnd: line.gapEnd,
+        isTrailing: line.isTrailing,
       });
       i++;
       continue;
@@ -319,6 +323,9 @@ export function formatUnifiedDiffText(path: string, beforeText: string, afterTex
   const lines = [`--- a/${path}`, `+++ b/${path}`];
   for (const h of hunks) {
     if (h.type === 'hunk') {
+      if (h.isTrailing) {
+        continue;
+      }
       lines.push(h.text);
     } else if (h.type === 'context') {
       lines.push(` ${h.text}`);
