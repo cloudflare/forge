@@ -5,8 +5,6 @@ Notable changes to `cloudflare-forge` (the Rust crate) and
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Pre-1.0,
 a breaking change bumps the minor and a non-breaking change bumps the patch.
 
-## [Unreleased]
-
 ## [0.4.0] - 2026-11-30
 
 ### Added
@@ -39,5 +37,4 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
 Earlier release notes live in the
 [GitHub release list](https://github.com/cloudflare/forge/releases?q=forge%40).
 
-[Unreleased]: https://github.com/cloudflare/forge/compare/forge@0.4.0...HEAD
 [0.4.0]: https://github.com/cloudflare/forge/compare/forge@0.3.0...forge@0.4.0
