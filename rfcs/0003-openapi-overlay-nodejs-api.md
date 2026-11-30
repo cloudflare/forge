@@ -26,10 +26,10 @@ Both leak the implementation into every caller. The right boundary is a Node.js 
 ## Non-goals
 
 - **Not a bundler.** This RFC covers `forge openapi overlay`. Other `openapi` subcommands (future `bundle`, `normalize` as a function) are out of scope but can live under the same subpath later.
-- **Not a file reader or writer.** The function does not open or create files on behalf of the caller beyond what the Rust overlay engine already reads for `extends` resolution, and only when the caller opted into that with a `Source.file(...)`. Writing the merged output to disk is the caller's job.
+- **Not a file reader or writer.** The function does not open or create files on behalf of the caller beyond what the Rust overlay engine already reads for `extends` resolution, and only when the caller opted into disk access with `io: 'fs'`. Writing the merged output to disk is the caller's job.
 - **No network I/O.** The overlay engine already refuses non-local URIs; this API inherits that rule.
 - **JSON output only.** `applyOverlay` returns the merged document as a parsed JavaScript value; the engine's native output path is JSON. Callers that need format-preserving YAML (comments, anchors, aliases) should keep using `forge openapi overlay --out …` on the CLI. A YAML round-trip in the API would need the engine to carry source formatting all the way through merge, which it does not today.
-- **No output validation.** `applyOverlay` returns whatever the overlay produced, even if the merged document is no longer valid OpenAPI. This matches the CLI. Callers that want validation should pipe the result into `forge inspect` (CLI) or `parse()` (library).
+- **No output validation.** `applyOverlay` returns whatever the overlay produced, even if the merged document is no longer valid OpenAPI. This matches the CLI. Callers that want validation should pipe the result into `forge inspect` (CLI) or `@cloudflare/forge`'s `parse()`.
 - **Browser bundles in v1.** `io: 'memory'` could in principle run in a browser since it never touches `node:fs`, and we think it should — in-browser overlay application is a real use case for spec editors and docs sites. The v1 wrapper is Node-shaped (dynamic `readFileSync` import, `node:url` for `fileURLToPath`), and the right browser story needs its own design pass (how the WASM asset is loaded, whether `io: 'fs'` is simply unavailable or swapped for a `FileSystemFileHandle`, bundler integration, Workers vs. browser-main-thread). A follow-up RFC covers it.
 
 ## API
@@ -50,11 +50,16 @@ type Content =
   | AsyncIterable<Uint8Array>
   | ReadableStream<Uint8Array>;
 
-export type Source =
-  | { readonly kind: 'file';    readonly path: string | URL }
-  | { readonly kind: 'inline';  readonly content: Content }
-  | { readonly kind: 'virtual'; readonly path: string | URL;
-                                readonly content: Content };
+type FileSource    = { readonly kind: 'file';    readonly path: string | URL };
+type InlineSource  = { readonly kind: 'inline';  readonly content: Content };
+type VirtualSource = {
+  readonly kind: 'virtual';
+  readonly path: string | URL;
+  readonly content: Content;
+};
+
+export type MemorySource = InlineSource | VirtualSource;
+export type Source       = FileSource | MemorySource;
 
 export const Source: {
   file(path: string | URL): Source;
@@ -65,9 +70,9 @@ export const Source: {
 
 `Source.file(path)` reads from the real filesystem when the overlay engine needs the content. `path` is either an absolute path string, a `file:` `URL`, or a relative path string — in the last case `applyOverlay` must be called with an explicit `cwd` option (see below), so the resolution anchor is never left to whichever directory the caller happened to be in. The common ESM "file next to this module" idiom is `Source.file(new URL('./openapi.yaml', import.meta.url))`, which needs no `cwd`.
 
-`Source.inline(content)` is in memory and has no path. Because it has no base URI, relative references inside it (`extends: '../spec.yaml'`, relative `$ref`) cannot resolve and the engine errors. Absolute references (`extends: 'file:/abs/path/openapi.yaml'`, or an absolute URI that another source in the same call owns) work fine: they go through the same host import as any other URI and land on disk or in the virtual map. Nothing else in the call can reference the inline source, since it has no URI to point at; the engine identifies it in errors by a generated `urn:forge:inline:<n>` URI, which tells the caller the source was passed inline.
+`Source.inline(content)` is in memory and has no path. It has no base URI, so relative references inside it (`extends: '../spec.yaml'`, relative `$ref`) cannot resolve and the engine errors. Under `io: 'fs'`, an absolute `file:` URI inside an inline body (`extends: 'file:/abs/path/openapi.yaml'`) works — it goes through the same host import as any other URI. Under `io: 'memory'` any `file:` URI is rejected regardless of which source emitted it. An absolute URI that another source in the same call owns always works. Nothing else in the call can reference the inline source itself since it has no caller-provided URI to point at; errors identify inline sources by human-readable labels (see "Error labelling" below).
 
-`Source.virtual(path, content)` is in memory with an explicit URI the engine uses for resolution. The path is a key only; the engine never reads it from disk. Absolute URIs (`file:/abs/path.yaml`, `urn:example:x`, a `URL` instance) are used as-is. A relative path is resolved against a synthetic base `urn:forge:virtual:/`, so `Source.virtual('overlay.yaml', ...)` has URI `urn:forge:virtual:/overlay.yaml` and a relative `extends: './spec.yaml'` inside that overlay resolves to `urn:forge:virtual:/spec.yaml` — which matches a sibling `Source.virtual('spec.yaml', ...)` in the same call. Two sources with the same resolved URI in one call throw at the top of `applyOverlay`; silent overwrites are the footgun not worth saving.
+`Source.virtual(path, content)` is in memory with an explicit URI the engine uses for resolution. The path is a key only; the engine never reads it from disk. Absolute URIs (`file:/abs/path.yaml`, a `URL` instance) are used as-is. A relative path is resolved against an internal base `virtual:///` (hierarchical URI scheme; see "Internal URI scheme" below), so `Source.virtual('overlay.yaml', ...)` has URI `virtual:///overlay.yaml` and a relative `extends: './spec.yaml'` inside that overlay resolves to `virtual:///spec.yaml` — which matches a sibling `Source.virtual('spec.yaml', ...)` in the same call. Two sources with the same resolved URI in one call throw at the top of `applyOverlay`; silent overwrites are the footgun not worth saving.
 
 `Content` is one of: a `string`, a `Uint8Array`, a plain object, an `AsyncIterable<Uint8Array>` (including Node's `Readable`), or a web `ReadableStream<Uint8Array>`. Strings and `Uint8Array`s pass through byte-identical. Objects are serialized to JSON. Async iterables and `ReadableStream`s are drained to a `Uint8Array` before the engine runs; the overlay engine needs every source fully in memory before the first `extends` can route anywhere, so a stream input is a DX convenience over `await new Response(stream).bytes()` rather than an incremental pipeline.
 
@@ -105,22 +110,22 @@ type ApplyOverlayOptions =
 export function applyOverlay(options: ApplyOverlayOptions): Promise<unknown>;
 ```
 
-Where `MemorySource = InlineSource | VirtualSource` and `Source = FileSource | MemorySource`. The `io` discriminant chooses whether disk I/O is permitted and narrows the source types accordingly:
+Where `MemorySource` and `Source` are the aliases defined with the discriminated union above. The `io` discriminant chooses whether disk I/O is permitted and narrows the source types accordingly:
 
-- **`io: 'memory'`**: only `Source.inline` and `Source.virtual` compile in `spec` and `overlays`. At runtime, any `file:` URI that appears via `extends`, `$ref`, or `$base` is rejected by the host import — the pipeline cannot touch disk, even accidentally.
+- **`io: 'memory'`**: only `Source.inline` and `Source.virtual` compile in `spec` and `overlays`. At runtime, any `file:` URI that appears via `extends` or `$ref` is rejected by the host import — the pipeline cannot touch disk, even accidentally.
 - **`io: 'fs'`**: any source kind is allowed. `file:` URIs go through `fs.readFileSync(fileURLToPath(uri))` after a virtual-map miss.
 
 The discriminant is required, so every call site documents its I/O policy at the top of the options object. `Source.file(...)` only compiles under `io: 'fs'`, so a reviewer skimming an `io: 'memory'` call knows the pipeline is pure in-memory without reading the overlay contents.
 
-**`signal`** is an optional `AbortSignal`. If it's already aborted, the call rejects with `AbortError` without touching the engine. If it fires mid-call, the returned promise rejects with `AbortError`; the in-flight WASM invocation runs to completion in the background (there is no safe way to kill a WASM call mid-execution from JS) and its result is discarded. The fresh-instance-per-call model keeps the discarded run from polluting the next one.
+**`signal`** is an optional `AbortSignal`. If it's already aborted, the call rejects with `AbortError` without touching the engine. If it fires mid-call, the returned promise rejects with `AbortError`; the in-flight WASM invocation runs to completion in the background (there is no safe way to kill a WASM call mid-execution from JS) and its result is discarded. The fresh-instance-per-call model keeps the discarded run from polluting the next one. Aggressively cancelled callers can therefore accumulate orphan WASM instances until each one finishes; a bounded-concurrency wrapper is out of scope for v1 and left as an open question.
 
 **`onDiagnostic`** is an optional callback invoked synchronously once per diagnostic the engine emits — equivalent to the CLI's non-error log output. Omit it to drop diagnostics entirely; this is the default because most pipeline callers don't want them.
 
-**`cwd`** (only under `io: 'fs'`) is the base that relative `Source.file(...)` paths resolve against. Omit it and any `Source.file('relative/path')` rejects the call at the top with a clear message; absolute paths and `URL` forms don't need it. Scoping the base to the whole call keeps CWD out of individual `Source.file` call sites and makes "did this call read from the right place?" a one-line question for reviewers.
+**`cwd`** (only under `io: 'fs'`) is the base that relative `Source.file(...)` paths resolve against. Omit it and any `Source.file('relative/path')` rejects the returned promise immediately with a message pointing at the offending source; absolute paths and `URL` forms don't need it. Scoping the base to the whole call keeps CWD out of individual `Source.file` call sites and makes "did this call read from the right place?" a one-line question for reviewers.
 
-Returns the merged spec as a parsed JavaScript value. Throws with the engine's own error message on failure, prefixed with the overlay URI when the engine omits it on apply-time errors.
+Returns the merged spec as a parsed JavaScript value. Rejects the returned promise with the engine's own error message on failure, prefixed with the overlay label when the engine omits it on apply-time errors.
 
-`spec` is optional so Mode A (a single overlay whose `extends` names the spec) works without a dummy entry:
+`spec` is optional so Mode A (a single overlay whose `extends` names the spec) works without a dummy entry. Mode A is enforced at the top of `applyOverlay`: with no `spec`, the `overlays` array must have length 1 and the lone overlay must carry an `extends`, otherwise the call rejects with a clear message.
 
 ```ts
 applyOverlay({
@@ -128,6 +133,8 @@ applyOverlay({
   overlays: [Source.file(new URL('./overlays/fix.yaml', import.meta.url))],
 });
 ```
+
+An empty `overlays` array always rejects at the top; "merge nothing" is almost always a caller mistake and silently returning the spec unchanged would hide it.
 
 ### Example call sites
 
@@ -170,32 +177,57 @@ applyOverlay({
 
 ### I/O policy
 
-`io` is the one place a caller controls whether `applyOverlay` can read from the real filesystem. It applies uniformly: to the content of each `Source`, to every URI `extends` or `$ref` or `$base` names, and to whatever a chain of those references eventually resolves to.
+`io` is the one place a caller controls whether `applyOverlay` can read from the real filesystem. It applies uniformly: to the content of each `Source`, to every URI `extends` or `$ref` names, and to whatever a chain of those references eventually resolves to.
 
-- **`io: 'memory'`**: the host import serves only from the virtual map. Any `file:` URI — whether it appears in a source's content, an `extends`, a `$ref`, or a `$base` — fails with a message that names the offending source and the URI it tried to reach. The TypeScript signature forbids `Source.file(...)` for `spec` and `overlays`, so the only way a `file:` URI can appear is from inside an inline or virtual body, and that's where the runtime check catches it.
+- **`io: 'memory'`**: the host import serves only from the virtual map. Any `file:` URI — whether it appears in a source's content, an `extends`, or a `$ref` — fails with a message that names the offending source and the URI it tried to reach. The TypeScript signature forbids `Source.file(...)` for `spec` and `overlays`, so the only way a `file:` URI can appear is from inside an inline or virtual body, and that's where the runtime check catches it.
 - **`io: 'fs'`**: the host import consults the virtual map first and falls back to `fs.readFileSync(fileURLToPath(uri))` for `file:` URIs. The virtual map always wins, so a caller can shadow a path if they want.
 
-Non-`file:` URIs that aren't in the virtual map always error, in either mode. `urn:forge:inline:<n>` URIs (the identifiers for inline sources) are never resolvable; they exist only to make error messages identifiable.
+Non-`file:` URIs that aren't in the virtual map always error, in either mode.
+
+### Internal URI scheme
+
+In-memory sources need URIs for the engine's RFC 3986 resolver, but those URIs are an implementation detail. The library uses the hierarchical scheme `virtual://`, which supports generic URI resolution cleanly:
+
+- A `Source.virtual(path, ...)` whose `path` is relative becomes `virtual:///<path>`.
+- A `Source.virtual(path, ...)` whose `path` is already a URI (`file:/...`, a `URL`) is used as-is.
+- Each `Source.inline(...)` gets a unique URI `virtual:///inline/<n>`, where `n` is the source's position in `[spec, ...overlays]` (spec is `inline/0` if inline, overlays are `inline/1`, `inline/2`, …). Inline URIs are never referenceable from other sources since nothing else in the call knows them.
+
+Callers never type these URIs themselves; the factories synthesize them. They show up in error messages only when the engine can't name a source any other way (see "Error labelling"). Choosing a standard hierarchical scheme avoids URN-specific quirks with relative resolution, and reserving `virtual://` to this one use avoids clashing with anything a caller might type in their own overlay bodies.
 
 ### Resolution
 
-`extends`, `$ref`, and `$base` resolve against the containing source's base URI, then go through the one `read-file(uri)` host import. Each source kind contributes its base URI:
+`extends` and `$ref` resolve against the containing source's base URI, then go through the one `read-file(uri)` host import. Each source kind contributes its base URI:
 
-- `Source.file(path)`: the file's absolute path as a `file:` URI.
-- `Source.virtual(path, content)`: the caller's `path`, taken as a URI reference.
-- `Source.inline(content)`: a generated `urn:forge:inline:<n>` URI. The source has no base URI, so relative references inside it don't resolve; absolute ones (`file:`, or a URI another source owns) do. Nothing else can reference the inline source itself.
+- `Source.file(path)`: the file's path converted to a `file:` URI. If `path` is relative, it is first resolved against the call's `cwd` option.
+- `Source.virtual(path, content)`: the caller's `path` if already absolute, else `virtual:///<path>` per the internal scheme above.
+- `Source.inline(content)`: `virtual:///inline/<n>`. The source has no caller-provided base URI, so relative references inside it don't resolve; absolute ones (`file:`, or a URI another source owns) do, subject to the `io` policy.
 
-Resolution routes through one host import: a `read-file(uri)` function the WASM module calls into. The host implementation checks the virtual map first, then — only when `io: 'fs'` — falls back to the real filesystem for `file:` URIs. It errors on `urn:forge:inline:` URIs and on any URI the policy forbids or doesn't recognise. The caller never implements this directly; it is how the library bridges the two source kinds and the two I/O modes under one engine.
+Resolution routes through one host import: a `read-file(uri)` function the WASM module calls into. The host implementation checks the virtual map first, then — only when `io: 'fs'` — falls back to the real filesystem for `file:` URIs. It errors on `virtual:///inline/*` URIs and on any URI the policy forbids or doesn't recognise. The caller never implements this directly; it is how the library bridges the two source kinds and the two I/O modes under one engine.
 
 Non-local URIs (`http`, `https`, non-local `file:` authorities) are rejected by the overlay engine, matching the CLI's security profile.
+
+### Error labelling
+
+Errors name sources by what the caller provided, not by the synthetic URI:
+
+- `Source.file(path)` is named by the original path (or URL) argument.
+- `Source.virtual(path, ...)` is named by the original `path` argument.
+- `Source.inline(...)` is named by its position: `inline spec`, `inline overlay[0]`, `inline overlay[1]`, …
+
+A fully-resolved URI appears in the error only as debugging context when a reference failed to resolve (for example: `inline overlay[1] tried to extend './missing.yaml' (virtual:///missing.yaml): no such source`).
+
+### Platform notes
+
+- **Case-sensitive virtual map.** The virtual map keys by exact string URI. On macOS or Windows, a `Source.virtual('file:/Foo')` does not match a lookup for `file:/foo` even though the real filesystem would treat them as the same file. Callers that build URIs programmatically should normalise case themselves.
+- **Windows path handling.** `fs.readFileSync(fileURLToPath(uri))` handles Windows drive letters and separators; callers who pass a `Windows\style\path` string to `Source.file` should convert via `pathToFileURL` or use `URL` form. The RFC does not try to accept raw Windows paths without that conversion.
 
 ### Order and composition
 
 The algorithm is independent of source kind. For each call:
 
-1. **Pick the base document.** If `spec` is passed, that document is the base (Mode B). If `spec` is omitted, there must be exactly one overlay and it must carry `extends`; the `extends` URI resolves through the host import to find the base (Mode A).
+1. **Pick the base document.** If `spec` is passed, that document is the base (Mode B). If `spec` is omitted, there must be exactly one overlay and it must carry `extends`; the `extends` URI resolves through the host import to find the base (Mode A). This is checked at the top of `applyOverlay` before the engine runs.
 2. **Apply overlays in array order.** For each overlay, every `action` runs in document order: its JSONPath selector matches nodes against the current document, then the `update` body is merged in or `remove` is applied. The next overlay sees the result.
-3. **Resolve `$ref` and `extends` through the host import.** The engine resolves any reference against its containing source's base URI, then calls `read-file(uri)` with the absolute result. The host looks the URI up in the virtual map first, then on disk for `file:` URIs, and errors otherwise. Whether the URI happens to land on a file, a virtual source, or nothing in particular is transparent to the merge.
+3. **Resolve `$ref` and `extends` through the host import.** The engine resolves any reference against its containing source's base URI, then calls `read-file(uri)` with the absolute result. The host looks the URI up in the virtual map first, then — only when `io: 'fs'` — on disk for `file:` URIs, and errors otherwise. Whether the URI happens to land on a file, a virtual source, or nothing in particular is transparent to the merge.
 
 Mixing kinds within one call is supported; an overlay's `extends` or `$ref` may point at a different kind than the overlay itself, and the host import handles both. `extends` on an overlay in Mode B (with `spec` already chosen) is ignored: the explicit `spec` wins, and the same overlay can be used in either mode without rewriting it.
 
@@ -205,15 +237,21 @@ A parsed JavaScript value — the engine's JSON output, parsed once by the wrapp
 
 ### Errors
 
-A rejected promise, with the engine's error message. The error message includes the URI of the offending source. When the engine omits the URI on apply-time errors, the wrapper prepends the overlay URI so the caller can tell which source failed. `AbortSignal` rejections throw `DOMException` with `name === 'AbortError'`, matching web and Node conventions. No additional error types beyond that; callers that care about structure can parse the message for now. A typed error hierarchy is a future addition if real callers ask for it.
+A rejected promise, with the engine's error message. The message names the offending source by its caller-provided label (see "Error labelling"). When the engine omits the label on apply-time errors, the wrapper prepends it so the caller can tell which source failed.
+
+- **`AbortSignal` rejections** throw `DOMException` with `name === 'AbortError'`, matching web and Node conventions.
+- **Stream drain failures.** If a `ReadableStream` or `AsyncIterable` passed as `Content` errors mid-drain, the returned promise rejects with that error (wrapped with the source label).
+- **Validation errors** (relative `Source.file` with no `cwd`, duplicate resolved URI, empty `overlays`, Mode A misuse) reject synchronously at the top of `applyOverlay`, before the engine is instantiated.
+
+No additional error types beyond `AbortError`; callers that care about structure can parse the message for now. A typed error hierarchy is a future addition if real callers ask for it.
 
 ## Implementation
 
 ### Rust
 
-The overlay engine is in `src/bin/forge/openapi/overlay/`, under the CLI binary. It moves to `src/openapi/overlay/` (library side) so it can be called from both the CLI and the WASM library. The move is byte-identical except for `use` paths; all existing Rust tests pass unchanged.
+The overlay engine lives under `src/bin/forge/openapi/overlay/` (current layout as of 0.4.0; PR 1 confirms before moving). It moves to `src/openapi/overlay/` (library side) so it can be called from both the CLI and the WASM library. The move is byte-identical except for `use` paths; all existing Rust tests pass unchanged.
 
-The one filesystem call (`fs::read` for `extends` resolution in the current `overlay.rs`) moves behind a trait:
+Every filesystem read the engine does for `extends` resolution moves behind a trait:
 
 ```rust
 pub trait FileProvider {
@@ -223,25 +261,39 @@ pub trait FileProvider {
 
 The CLI constructs a `RealFs` that calls `std::fs::read` and keeps today's behaviour. The library crate (the WASM target) constructs a `HostFs` that calls a WIT-imported `read-file` function; the JS side decides per call whether that import may fall through to `fs.readFileSync` based on the `io` discriminant.
 
+Diagnostics follow the same shape: a trait the engine calls into, with the CLI implementing today's logging and the library crate forwarding to a WIT host import.
+
 The library exposes:
 
 ```rust
 pub fn apply_overlay(
     provider: &dyn FileProvider,
+    diagnostics: &dyn DiagnosticSink,
     spec: Option<(Uri, Vec<u8>)>,
     overlays: Vec<(Uri, Vec<u8>)>,
 ) -> Result<Vec<u8>, String>;
 ```
 
-`None` for `spec` is Mode A. The function returns the merged spec as bytes; the JS wrapper parses them.
+`None` for `spec` is Mode A. The function returns the merged spec as bytes; the JS wrapper parses them. The `String` error type here matches the current engine; a typed error enum is in the open-questions list and would evolve both the library signature and the WIT return type together.
 
 ### WIT
 
-A new `overlay` interface in `plugin/forge.wit`, with a `read-file` import and an `apply` export:
+A new `overlay` interface in `plugin/forge.wit`, with two host imports (`read-file`, `emit-diagnostic`) and one export (`apply`):
 
 ```wit
 interface overlay {
+    enum severity { warn, info, debug }
+
+    record diagnostic {
+        severity: severity,
+        message: string,
+        source:   option<string>,
+        pointer:  option<string>,
+        selector: option<string>,
+    }
+
     read-file: func(uri: string) -> result<list<u8>, string>;
+    emit-diagnostic: func(d: diagnostic);
     apply: func(
         spec: option<tuple<string, list<u8>>>,
         overlays: list<tuple<string, list<u8>>>,
@@ -256,16 +308,16 @@ This addition bumps the WIT world version. Because it is additive and does not c
 `src/openapi.ts` becomes a small module that:
 
 - Exports `Source` (type + factory namespace) and `applyOverlay`.
-- Converts each `Source` to a `[uri, bytes]` tuple, generating `urn:forge:inline:<n>` for inline sources and resolving relative virtual paths against `urn:forge:virtual:/`. For stream `Content`, drains the `AsyncIterable` or `ReadableStream` to a `Uint8Array` first.
-- Rejects at the top of the call when two sources produce the same resolved URI.
-- Builds a lookup map of `uri -> bytes` for virtual and inline sources.
+- Converts each `Source` to a `[uri, bytes]` tuple, synthesizing `virtual:///inline/<n>` for inline sources and resolving relative virtual paths against `virtual:///`. For stream `Content`, drains the `AsyncIterable` or `ReadableStream` to a `Uint8Array` first; drain errors reject the outer promise with the source label attached.
+- Rejects at the top of the call on: duplicate resolved URI, empty `overlays`, Mode A misuse (no `spec` with zero or >1 overlays, or the lone overlay missing `extends`), relative `Source.file` path with no `cwd`.
+- Builds a lookup map of `uri -> bytes` for virtual and inline sources, keyed by exact string URI (case-sensitive; callers on case-insensitive filesystems should normalise).
 - Instantiates a fresh WASM instance per call. Concurrent calls get independent instances with no shared state; the `apply` export is therefore trivially reentrant from the caller's point of view. Instance pooling is possible later as a pure optimisation.
 - Wires the `AbortSignal` with a one-shot `addEventListener('abort', ...)` that rejects the outer promise; the in-flight WASM call is allowed to finish and its result is discarded, then the instance is dropped.
 - Implements the `read-file` host import: consults the lookup map first; when `io: 'fs'`, falls back to `readFileSync(fileURLToPath(uri))` for `file:` URIs; otherwise errors with a message naming the URI and the policy that rejected it.
-- Forwards engine diagnostics to `onDiagnostic` when provided; drops them otherwise.
+- Implements the `emit-diagnostic` host import: converts the WIT `diagnostic` record to the TS `Diagnostic` interface and calls `onDiagnostic` when provided; drops it otherwise.
 - Invokes the WASM `apply` function and parses its output.
 
-The module is maybe 120 lines, built by `scripts/build.mjs` the same way `src/index.ts` is. Targets currently-supported LTS Node.js; both `ReadableStream` and `AbortSignal` are global in every supported release.
+The module is maybe 150 lines, built by `scripts/build.mjs` the same way `src/index.ts` is. Targets currently-supported LTS Node.js; both `ReadableStream` and `AbortSignal` are global in every supported release.
 
 ## Delivery
 
@@ -273,8 +325,8 @@ Four PRs, each independently reviewable.
 
 1. **Relocate overlay to the library side.** Move `src/bin/forge/openapi/overlay/*` to `src/openapi/overlay/*`. CLI delegates to the new library module. No behaviour change; all Rust tests pass.
 2. **Introduce the `FileProvider` trait.** Add the trait, refactor the one filesystem call to use it, have the CLI construct a `RealFs`. Refactor only; no public API change.
-3. **Add the WIT interface, host import, and JS API.** `plugin/forge.wit` gains the `overlay` interface. Library crate gets `HostFs`. `src/openapi.ts` provides `applyOverlay` and `Source`, tested end-to-end in-process (file, inline, virtual, mixed, Mode A, both `io` modes, `AbortSignal`, `onDiagnostic`, duplicate-URI rejection). `packages/docs` gets a new page for `@cloudflare/forge/openapi` in the same PR, per the repo's "docs move with the code" rule in `AGENTS.md`.
-4. **Release.** Version bump, CHANGELOG, signed tag. The WIT bump is called out in the release notes per [RFC 0002](./0002-versioning-and-compatibility.md).
+3. **Add the WIT interface, host imports, and JS API.** `plugin/forge.wit` gains the `overlay` interface (`read-file` import, `emit-diagnostic` import, `apply` export). Library crate gets `HostFs` and a `DiagnosticSink` that calls the WIT import. `src/openapi.ts` provides `applyOverlay` and `Source`, tested end-to-end in-process (file, inline, virtual, mixed, Mode A, both `io` modes, `AbortSignal`, `onDiagnostic`, duplicate-URI rejection, empty-overlays rejection, stream drain errors). A new page under `packages/docs` for `@cloudflare/forge/openapi` lands in the same PR per the repo's "docs move with the code" rule in `AGENTS.md`; the exact path follows the docs site's convention for library pages.
+4. **Release as 0.5.0.** Version bump (new feature, pre-1.0 minor), CHANGELOG, signed tag. The WIT bump is called out in the release notes per [RFC 0002](./0002-versioning-and-compatibility.md).
 
 Each PR is small and self-contained; reviewers approve the parts they care about without a 2,000-line "add JS API" diff.
 
@@ -302,8 +354,9 @@ Each PR is small and self-contained; reviewers approve the parts they care about
 
 - **Zero-copy streams across the WASM boundary.** Today the JS wrapper drains `AsyncIterable`/`ReadableStream` to a `Uint8Array` before invoking the WIT `apply` export. WIT `stream<u8>` + jco would let the drain happen in Rust, saving one intermediate allocation on very large specs; the engine itself still can't act on partial bytes, so the user-visible behaviour is unchanged. Patch-level internal change, if ever worth it.
 - **Timing of the cf migration.** The companion PR on `cloudflare/cf` currently uses its own subprocess wrapper. It can either wait for `forge@0.5.0` and shrink to a one-liner calling `applyOverlay`, or land with the subprocess wrapper now and migrate afterwards. Not a decision this RFC needs to make.
-- **Typed errors.** This RFC throws plain `Error`s with the engine's message. If callers need to distinguish "unresolved extends" from "invalid JSONPath" from "apply conflict" programmatically, a typed error hierarchy is additive and can land later.
+- **Typed errors.** This RFC throws plain `Error`s with the engine's message. A typed error hierarchy would need both the Rust library's `Result<_, String>` and the WIT `result<_, string>` to evolve to a typed enum; both are additive and can land later.
 - **Custom I/O provider.** `io: 'custom'` + a caller-supplied `readFile(uri)` function would cover sandboxed environments, in-memory ZIPs, and registry-backed providers. Additive to the current discriminant; no caller change required unless they opt in. Defer until a real caller asks.
+- **Bounded concurrency.** Aggressively cancelled callers can accumulate orphan WASM instances (the in-flight work can't be killed). A small bound ("at most N in-flight instances; new calls reject with `TooManyOverlaysError` beyond that") would cap the damage. Defer until we see real pressure.
 
 ## Future work
 
