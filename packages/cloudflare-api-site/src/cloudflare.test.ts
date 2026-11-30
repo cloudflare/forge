@@ -647,3 +647,12 @@ test('formatIdentifier is acronym-aware and title-cases the rest', () => {
   assert.equal(cloudflareFormatIdentifier('acls'), 'ACLs');
   assert.equal(cloudflareFormatIdentifier('widgets'), 'Widgets');
 });
+
+test('formatIdentifier upper-cases product and section acronyms', () => {
+  assert.equal(cloudflareFormatIdentifier('acm'), 'ACM');
+  assert.equal(cloudflareFormatIdentifier('iam'), 'IAM');
+  assert.equal(cloudflareFormatIdentifier('workers-vpc'), 'Workers VPC');
+  assert.equal(cloudflareFormatIdentifier('custom-csrs'), 'Custom CSRs');
+  assert.equal(cloudflareFormatIdentifier('radar-as112'), 'Radar AS112');
+  assert.equal(cloudflareFormatIdentifier('post-quantum'), 'Post Quantum');
+});
