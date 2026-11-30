@@ -343,6 +343,7 @@ function productOwnsOperation(
 export interface DiscoverFernProductsOptions {
   /** Extensions whose operation projections participate in discovery. */
   extensions?: readonly FernExtensionDefinition[];
+  includeIgnoredOperations?: boolean;
 }
 
 /**
@@ -353,13 +354,22 @@ export function discoverFernProducts(
   source: OpenApiDocumentSchema,
   options: DiscoverFernProductsOptions = {},
 ): FernProductConfig[] {
-  return discoverFernProductsWithPrepared(source, prepareFernExtensions(options.extensions ?? [], source));
+  return discoverFernProductsWithPrepared(
+    source,
+    prepareFernExtensions(options.extensions ?? [], source),
+    options.includeIgnoredOperations,
+  );
+}
+
+function isIgnoredOperation(operation: OperationSchema, includeIgnored = false): boolean {
+  return !includeIgnored && operation['x-fern-ignore'] === true;
 }
 
 /** @internal Derives products with extension state shared by the enclosing build. */
 export function discoverFernProductsWithPrepared(
   source: OpenApiDocumentSchema,
   preparedExtensions: readonly PreparedFernExtension[],
+  includeIgnored = false,
 ): FernProductConfig[] {
   const products = new Map<string, Map<string, FernSectionConfig>>();
   /**
@@ -372,7 +382,7 @@ export function discoverFernProductsWithPrepared(
     if (!pathItem) continue;
     for (const method of HTTP_METHODS) {
       const operation = pathItem[method];
-      if (!operation || operation['x-fern-ignore'] === true) continue;
+      if (!operation || isIgnoredOperation(operation, includeIgnored)) continue;
       const operationId = fernOperationId(operation, method, path);
       if (!operationId) continue;
       const metadata = operationSdkMetadata({ document: source, path, method, operation }, preparedExtensions);
@@ -417,6 +427,7 @@ function toSnippetParam(node: SchemaNode): SnippetParam {
   if (node.sdkName) sp.sdkName = node.sdkName;
   if (node.enumValues) sp.enumValues = node.enumValues;
   if (node.default !== undefined) sp.default = node.default;
+  if (node.example !== undefined) sp.example = node.example;
   if (node.children) sp.children = node.children.map(toSnippetParam);
   if (node.items) sp.items = toSnippetParam(node.items);
   if (node.variants) sp.variants = node.variants.map(toSnippetParam);
@@ -430,6 +441,7 @@ function toSnippetOp(op: DocOperation): SnippetOperation {
         representations: op.requestBody.representations.map((representation) => ({
           mediaType: representation.mediaType,
           ...(representation.schema ? { schema: toSnippetParam(representation.schema) } : {}),
+          ...(representation.example !== undefined ? { example: representation.example } : {}),
         })),
       }
     : undefined;
@@ -475,6 +487,7 @@ export interface BuildOptions {
   snippetSnapshotIds?: string[];
   /** Consumer-owned visibility policy. Return true to omit an otherwise owned operation. */
   isOperationHidden?: (operation: OperationSchema) => boolean;
+  includeIgnoredOperations?: boolean;
   /** Secondary SDK collision preference applied only after extension routing priority. */
   operationRoutingPreference?: (context: FernOperationRoutingPreferenceContext) => number | undefined;
   /** Successful-response envelope key exposed to documentation renderers (e.g. "result"). */
@@ -533,6 +546,7 @@ export function buildDocsModelResult(
       section: DocSection;
       operation: DocOperation;
       priority: number;
+      ignored: boolean;
       preference: number;
     }>
   >();
@@ -551,7 +565,7 @@ export function buildDocsModelResult(
     if (!pathItem) continue;
     for (const method of HTTP_METHODS) {
       const op = pathItem[method];
-      if (!op || op['x-fern-ignore'] === true) continue;
+      if (!op || isIgnoredOperation(op, opts.includeIgnoredOperations)) continue;
       const operationId = fernOperationId(op, method, pathTemplate);
       if (!operationId) continue;
       const variants = operationSdkMetadata(
@@ -719,6 +733,7 @@ export function buildDocsModelResult(
             section,
             operation: docOp,
             priority,
+            ignored: op['x-fern-ignore'] === true,
             preference,
           });
           pendingPlacements.set(routeKey, pending);
@@ -735,7 +750,10 @@ export function buildDocsModelResult(
       continue;
     }
     const priority = Math.max(...candidates.map((candidate) => candidate.priority));
-    const prioritized = candidates.filter((candidate) => candidate.priority === priority);
+    const highest = candidates.filter((candidate) => candidate.priority === priority);
+    const prioritized = highest.some((candidate) => !candidate.ignored)
+      ? highest.filter((candidate) => !candidate.ignored)
+      : highest;
     const preference = Math.max(...prioritized.map((candidate) => candidate.preference));
     const preferred = prioritized.filter((candidate) => candidate.preference === preference);
     const winner = preferred.length === 1 ? preferred[0] : undefined;

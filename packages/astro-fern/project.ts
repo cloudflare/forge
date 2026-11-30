@@ -71,6 +71,7 @@ export interface FernProjectOptions {
   snippets?: SnippetProvider;
   /** Consumer-owned visibility policy. */
   isOperationHidden?: (operation: OperationSchema) => boolean;
+  includeIgnoredOperations?: boolean;
   /** Secondary SDK collision preference applied only after extension routing priority. */
   operationRoutingPreference?: (context: FernOperationRoutingPreferenceContext) => number | undefined;
   /** Response envelope key to unwrap, such as Cloudflare's `result`. */
@@ -234,10 +235,13 @@ function prepareSource(
   return { source: parsed, extensions: prepareFernExtensions(extensions, parsed, scopedLogger) };
 }
 
-function discoverProductsFromSources(sources: readonly PreparedSource[]): FernProductConfig[] {
+function discoverProductsFromSources(
+  sources: readonly PreparedSource[],
+  includeIgnored?: boolean,
+): FernProductConfig[] {
   const products = new Map<string, FernProductConfig>();
   for (const prepared of sources) {
-    for (const discovered of discoverFernProductsWithPrepared(prepared.source, prepared.extensions)) {
+    for (const discovered of discoverFernProductsWithPrepared(prepared.source, prepared.extensions, includeIgnored)) {
       const existing = products.get(discovered.id);
       if (!existing) {
         products.set(discovered.id, { ...discovered, sections: [...discovered.sections] });
@@ -281,7 +285,11 @@ export function buildFernContent(
   const manifest = defineFernManifest(
     typeof options.manifest === 'function'
       ? options.manifest(defaultGroup.prepared.source, {
-          discoverProducts: () => discoverProductsFromSources(groups.map((group) => group.prepared)),
+          discoverProducts: () =>
+            discoverProductsFromSources(
+              groups.map((group) => group.prepared),
+              options.includeIgnoredOperations,
+            ),
         })
       : options.manifest,
   );
@@ -301,6 +309,7 @@ export function buildFernContent(
         ...(options.snippets ? { snippets: options.snippets } : {}),
         ...(options.snippets ? { snippetSnapshotIds: [group.snapshot.id] } : {}),
         ...(options.isOperationHidden ? { isOperationHidden: options.isOperationHidden } : {}),
+        ...(options.includeIgnoredOperations ? { includeIgnoredOperations: true } : {}),
         ...(options.operationRoutingPreference
           ? { operationRoutingPreference: options.operationRoutingPreference }
           : {}),

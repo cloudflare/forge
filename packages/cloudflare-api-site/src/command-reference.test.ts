@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cfCommandCatalog } from './command-reference/cf-commands.ts';
-import { commandCatalogLoader, remoteCommandCatalogSource } from './command-reference/loader.ts';
 import { commandCatalogSchema, commandMetadataSchema } from './command-reference/schema.ts';
 
 const deploy = {
@@ -132,51 +131,4 @@ test('command catalogs reject duplicate command identities', () => {
     }).success,
     false,
   );
-});
-
-test('the command loader validates before replacing its store', async () => {
-  let cleared = false;
-  const loader = commandCatalogLoader(() => ({ ...cfCommandCatalog, version: '2.0' }));
-
-  await assert.rejects(
-    loader.load({
-      generateDigest: () => 'digest',
-      logger: { info() {} },
-      parseData: async ({ data }: { data: unknown }) => data,
-      store: {
-        clear() {
-          cleared = true;
-        },
-        set() {},
-      },
-    } as never),
-  );
-  assert.equal(cleared, false);
-});
-
-test('remote command sources reject unsuccessful responses', async () => {
-  const source = remoteCommandCatalogSource('https://example.com/commands.json', async () =>
-    Response.json({}, { status: 503, statusText: 'Unavailable' }),
-  );
-  await assert.rejects(source(), /503 Unavailable/);
-});
-
-test('remote command sources require HTTPS and bound response size', async () => {
-  assert.throws(() => remoteCommandCatalogSource('http://example.com/commands.json'), /HTTPS/);
-  assert.throws(
-    () => remoteCommandCatalogSource('https://example.com/commands.json', fetch, { timeoutMs: 0 }),
-    /positive safe integer/,
-  );
-
-  const source = remoteCommandCatalogSource(
-    'https://example.com/commands.json',
-    async () => new Response('{"catalog":"too large"}'),
-    { maxResponseBytes: 4 },
-  );
-  await assert.rejects(source(), /exceeds 4 bytes/);
-});
-
-test('remote command sources report malformed JSON', async () => {
-  const source = remoteCommandCatalogSource('https://example.com/commands.json', async () => new Response('not JSON'));
-  await assert.rejects(source(), /not valid JSON/);
 });

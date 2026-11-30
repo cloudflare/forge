@@ -1,7 +1,9 @@
 import { defineCollection } from 'astro:content';
+import { withNimbusMarkdown } from '@cloudflare/nimbus-docs/content';
 import { cfCommandCatalog } from './command-reference/cf-commands.ts';
-import { commandCatalogLoader } from './command-reference/loader.ts';
+import { directoryCommands } from './command-reference/products.ts';
+import { toolingLoader } from './command-reference/tooling-loader.ts';
 
 export const collections = {
-  cfCommands: defineCollection({ loader: commandCatalogLoader(() => cfCommandCatalog) }),
+  tooling: defineCollection({ loader: withNimbusMarkdown(toolingLoader(() => cfCommandCatalog, directoryCommands)) }),
 };

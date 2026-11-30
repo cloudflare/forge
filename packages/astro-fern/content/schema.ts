@@ -99,6 +99,7 @@ export const renderedSchemaNodeSchema = z.object({
   enumValues: z.array(enumScalarSchema).optional(),
   enumValueMetadata: z.array(renderedEnumValueMetadataSchema).optional(),
   default: z.union([z.string(), z.number(), z.boolean()]).optional(),
+  example: jsonValueSchema.optional(),
   deprecated: z.boolean().optional(),
   get children() {
     return z.array(renderedSchemaNodeSchema).optional();
@@ -118,6 +119,7 @@ export type RenderedSchemaNodeSchema = z.infer<typeof renderedSchemaNodeSchema>;
 export const renderedRequestRepresentationSchema = z.object({
   mediaType: z.string().min(1),
   schema: renderedSchemaNodeSchema.nullable(),
+  example: jsonValueSchema.optional(),
 });
 /** Renderer-facing request media-type representation. */
 export type RenderedRequestRepresentationSchema = z.infer<typeof renderedRequestRepresentationSchema>;
