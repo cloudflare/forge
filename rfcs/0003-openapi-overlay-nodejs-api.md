@@ -40,7 +40,12 @@ Both leak the implementation into every caller. The right boundary is a Node.js 
 Each spec and each overlay is a `Source`. A `Source` is one of three kinds, and every kind is constructed through a factory so the kind is visible at the call site:
 
 ```ts
-type Content = string | Uint8Array | object;
+type Content =
+  | string
+  | Uint8Array
+  | object
+  | AsyncIterable<Uint8Array>
+  | ReadableStream<Uint8Array>;
 
 export type Source =
   | { readonly kind: 'file';    readonly path: string }
@@ -61,7 +66,7 @@ export const Source: {
 
 `Source.virtual(path, content)` is in memory with an explicit URI the engine uses for resolution. The path is a key only; the engine never reads it from disk. This is how a caller fetches an overlay over the network and still lets its `extends: '../openapi.yaml'` resolve against a real spec on disk, or against another virtual source in the same call.
 
-`Content` is `string | Uint8Array | object`. A string or `Uint8Array` is passed through byte-identical. An object is serialized to JSON before the engine sees it. Streams are not accepted; the engine needs every source available before it starts because `extends` can route it to any of them.
+`Content` is one of: a `string`, a `Uint8Array`, a plain object, an `AsyncIterable<Uint8Array>` (including Node's `Readable`), or a web `ReadableStream<Uint8Array>`. Strings and `Uint8Array`s pass through byte-identical. Objects are serialized to JSON. Async iterables and `ReadableStream`s are drained to a `Uint8Array` before the engine runs; the overlay engine needs every source fully in memory before the first `extends` can route anywhere, so a stream input is a DX convenience over `await new Response(stream).bytes()` rather than an incremental pipeline.
 
 The three factories are the only entry points. Plain-data records (`{ kind: 'file', path }`, etc.) are the runtime shape but are not the documented construction path; the factories keep the call site readable and give the Rust side a stable discriminator to pattern-match on.
 
@@ -225,7 +230,7 @@ This addition bumps the WIT world version. Because it is additive and does not c
 `src/openapi.ts` becomes a small module that:
 
 - Exports `Source` (type + factory namespace) and `applyOverlay`.
-- Converts each `Source` to a `[uri, bytes]` tuple, generating `urn:forge:inline:<n>` for inline sources.
+- Converts each `Source` to a `[uri, bytes]` tuple, generating `urn:forge:inline:<n>` for inline sources. For stream `Content`, drains the `AsyncIterable` or `ReadableStream` to a `Uint8Array` first.
 - Builds a lookup map of `uri -> bytes` for virtual and inline sources.
 - Implements the `read-file` host import: consults the lookup map first; when `io: 'fs'`, falls back to `readFileSync(fileURLToPath(uri))` for `file:` URIs; otherwise errors with a message naming the URI and the policy that rejected it.
 - Invokes the WASM `apply` function and parses its output.
@@ -265,7 +270,7 @@ Each PR is small and self-contained; reviewers approve the parts they care about
 
 ## Open questions
 
-- **Streams.** WIT has `stream<u8>` and jco can bridge it to `ReadableStream`, so bytes can technically cross the WASM boundary as a stream in both directions. The engine can't benefit: JSONPath evaluation and overlay merge need the full document in memory, so Rust would just `collect()` the stream into a `Vec<u8>` before parsing. v1 accepts `string | Uint8Array | object` only; a caller with a `ReadableStream` does `await new Response(stream).bytes()` first. If real callers find that friction worth removing, `AsyncIterable<Uint8Array>` can be added to `Content` as a drain-then-pass convenience — additive, non-breaking, no WASM-ABI change.
+- **Zero-copy streams across the WASM boundary.** Today the JS wrapper drains `AsyncIterable`/`ReadableStream` to a `Uint8Array` before invoking the WIT `apply` export. WIT `stream<u8>` + jco would let the drain happen in Rust, saving one intermediate allocation on very large specs; the engine itself still can't act on partial bytes, so the user-visible behaviour is unchanged. Patch-level internal change, if ever worth it.
 - **Timing of the cf migration.** The companion PR on `cloudflare/cf` currently uses its own subprocess wrapper. It can either wait for `forge@0.5.0` and shrink to a one-liner calling `applyOverlay`, or land with the subprocess wrapper now and migrate afterwards. Not a decision this RFC needs to make.
 - **Typed errors.** This RFC throws plain `Error`s with the engine's message. If callers need to distinguish "unresolved extends" from "invalid JSONPath" from "apply conflict" programmatically, a typed error hierarchy is additive and can land later.
 - **Custom I/O provider.** `io: 'custom'` + a caller-supplied `readFile(uri)` function would cover sandboxed environments, in-memory ZIPs, and registry-backed providers. Additive to the current discriminant; no caller change required unless they opt in. Defer until a real caller asks.
