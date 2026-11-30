@@ -93,10 +93,12 @@ approved zone mapping.
   and 301s the retired Stainless site's URLs.
 - `src/stainless-redirects.ts` plans the Stainless redirects and resolves them
   per request.
-- `src/command-reference/`, `src/command-sidebar.ts`, `src/pages/tooling/`, and
-  `src/pages/[product]/tooling/` own the `cf` command pages. They render on
-  request, inside `CommandPage.astro`, with the same API sidebar as the API
-  pages (`ApiNavigation.astro`), opened at the overview or the command's product.
+- `src/command-reference/`, `src/command-sidebar.ts` and `src/pages/tooling/` own
+  the `cf` command pages: a `tooling` page collection, so Nimbus serves their
+  Markdown versions, `llms.txt` and sitemap entries. Every command is at
+  `/tooling/<command path>/`. They render on request, inside `CommandPage.astro`,
+  with the same API sidebar as the API pages (`ApiNavigation.astro`), opened at
+  the overview or the command's product.
   The catalog in `src/command-reference/_generated/` is copied from
   `cloudflare/cf`; replace it to refresh the commands.
 - `src/components/ui/` holds the Nimbus starter components the site owns,

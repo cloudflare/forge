@@ -1,9 +1,14 @@
 import { stripBase } from '@cloudflare/nimbus-docs/runtime';
 import type { SidebarItem } from '@cloudflare/nimbus-docs/types';
-import products from '../.forge/products.json';
-import { type CommandProductRoute, type CommandRouter, commandTitle } from './command-reference/routing.ts';
+import { commandProducts } from './command-reference/products.ts';
+import {
+  type CommandProductRoute,
+  commandHref,
+  commandTitle,
+  TOOLING_DIRECTORY_HREF,
+} from './command-reference/routing.ts';
 import type { CommandMetadata } from './command-reference/schema.ts';
-import { getCommandRouter } from './command-reference/server.ts';
+import { getToolingCatalog } from './command-reference/tooling.ts';
 
 type Item = { label: string; link: string } | { label: string; items: Item[]; collapsed: boolean };
 
@@ -12,8 +17,6 @@ interface Node {
   command?: CommandMetadata;
   children: Map<string, Node>;
 }
-
-export const commandProducts: readonly (CommandProductRoute & { title: string })[] = products;
 
 function tree(commands: readonly CommandMetadata[]): Map<string, Node> {
   const roots = new Map<string, Node>();
@@ -32,54 +35,42 @@ function tree(commands: readonly CommandMetadata[]): Map<string, Node> {
   return roots;
 }
 
-function render(router: CommandRouter, node: Node, product?: CommandProductRoute): Item {
-  const children = [...node.children.values()].map((child) => render(router, child, product));
+function render(node: Node): Item {
+  const children = [...node.children.values()].map(render);
   if (node.command && children.length === 0) {
-    return { label: commandTitle(node.command), link: router.commandHref(node.command, product) };
+    return { label: commandTitle(node.command), link: commandHref(node.command) };
   }
   return {
     label: commandTitle(node),
     collapsed: true,
-    items: [
-      ...(node.command ? [{ label: 'Overview', link: router.commandHref(node.command, product) }] : []),
-      ...children,
-    ],
+    items: [...(node.command ? [{ label: 'Overview', link: commandHref(node.command) }] : []), ...children],
   };
 }
 
 interface CommandGroups {
-  /** Non-product commands, after an Overview link to the directory. */
   global: Item[];
-  /** Each product's commands, by product. */
   products: Map<CommandProductRoute & { title: string }, Item[]>;
 }
 
-function commandGroups(router: CommandRouter): CommandGroups {
+function commandGroups(commands: readonly CommandMetadata[]): CommandGroups {
   const byId = new Map(commandProducts.map((product) => [product.id, product]));
-  const global: Item[] = [{ label: 'Overview', link: router.directoryHref }];
+  const global: Item[] = [{ label: 'Overview', link: TOOLING_DIRECTORY_HREF }];
   const products = new Map<CommandProductRoute & { title: string }, Item[]>();
-  for (const root of tree(router.commands).values()) {
+  for (const root of tree(commands).values()) {
     const product = byId.get(root.name);
     if (!product) {
-      global.push(render(router, root));
+      global.push(render(root));
       continue;
     }
-    products.set(
-      product,
-      [render(router, root, product)].flatMap((item) => ('items' in item ? item.items : [item])),
-    );
+    const item = render(root);
+    products.set(product, 'items' in item ? item.items : [item]);
   }
   return { global, products };
 }
 
-function currentPath(pathname: string): string {
-  return pathname.replace(/\/+$/, '') || '/';
-}
-
 function toSidebarItem(item: Item, current: string, order: number): SidebarItem {
   if ('link' in item) {
-    const href = stripBase(item.link, import.meta.env.BASE_URL);
-    return { type: 'link', label: item.label, href, isCurrent: item.link.replace(/\/+$/, '') === current, order };
+    return { type: 'link', label: item.label, href: item.link, isCurrent: item.link === current, order };
   }
   return {
     type: 'group',
@@ -91,16 +82,17 @@ function toSidebarItem(item: Item, current: string, order: number): SidebarItem 
 }
 
 export interface ToolingSidebar {
-  /** The site-wide "Developer Tooling" group. */
   global: SidebarItem[];
-  /** A product's "Developer Tooling" group, by the product's section path (`/d1/`). */
   products: Map<string, SidebarItem[]>;
 }
 
-/** The command groups the API sidebar lists beside the spec's sections. */
+let groups: CommandGroups | undefined;
+
 export async function getToolingSidebar(url: URL): Promise<ToolingSidebar> {
-  const { global, products } = commandGroups(await getCommandRouter());
-  const current = currentPath(url.pathname);
+  groups ??= commandGroups((await getToolingCatalog()).commands);
+  const { global, products } = groups;
+  const path = stripBase(url.pathname, import.meta.env.BASE_URL);
+  const current = path.endsWith('/') ? path : `${path}/`;
   const toItems = (items: Item[]) => items.map((item, order) => toSidebarItem(item, current, order));
   return {
     global: toItems(global),
