@@ -35,8 +35,9 @@
           <span class="spinner"></span> Initializing WASM baseline...
         </button>
         <label
+          id="upload-json-label"
           class="btn standalone-only"
-          title="Upload any OpenAPI JSON or YAML (auto-detects full OpenAPI spec, service bundle with x-public-prefix, path item, operation, or schema)"
+          title="Upload or drop any OpenAPI JSON or YAML (auto-detects full OpenAPI spec, service bundle with x-public-prefix, path item, operation, or schema)"
         >
           Choose / Drop JSON or YAML
           <input
@@ -287,12 +288,13 @@
                   <button class="view-mode-btn" data-mode="split" type="button">Split</button>
                   <button class="view-mode-btn" data-mode="after" type="button">Code</button>
                   <button
-                    class="view-mode-btn"
-                    data-mode="try-ts"
+                    id="btn-try-mode"
+                    class="view-mode-btn try-mode-btn"
+                    data-mode="try-cli"
                     type="button"
-                    title="Open an interactive TypeScript scratchpad with live typechecking and autocomplete against the generated SDK types"
+                    title="Interactive dry-run simulator for cf CLI commands (flags, --help, and synthesized HTTP request)"
                   >
-                    ⚡ Try in TS
+                    &#9889; Try cf CLI
                   </button>
                 </div>
               </div>

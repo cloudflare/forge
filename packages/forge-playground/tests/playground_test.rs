@@ -1,9 +1,13 @@
+use std::sync::Mutex;
+
 use forge_web_wasm::{
     arena::{ARENA_MAGIC, DiffStatus},
-    forge_extract_node, forge_load_baseline, forge_nodes_len, forge_result_len, forge_result_ptr, forge_run_with_patch,
-    forge_text_len, forge_text_ptr,
-    plugins::{PLUGIN_CAPNWEB, PLUGIN_INSPECTOR, PLUGIN_TS},
+    forge_extract_baseline_for_patch, forge_extract_node, forge_load_baseline, forge_nodes_len, forge_result_len,
+    forge_result_ptr, forge_run_with_patch, forge_text_len, forge_text_ptr,
+    plugins::{PLUGIN_CAPNWEB, PLUGIN_CF_CLI, PLUGIN_INSPECTOR, PLUGIN_TS},
 };
+
+static ENGINE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 const SAMPLE_BASELINE: &str = r##"{
   "openapi": "3.0.3",
@@ -92,6 +96,7 @@ const SAMPLE_BASELINE: &str = r##"{
 
 #[test]
 fn test_baseline_load_and_replacement_node_patch_and_diff() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ok = unsafe { forge_load_baseline(SAMPLE_BASELINE.as_ptr(), SAMPLE_BASELINE.len(), PLUGIN_TS, 5) };
     assert_eq!(ok, 1);
     assert!(forge_result_len() > 188);
@@ -237,4 +242,465 @@ fn test_baseline_load_and_replacement_node_patch_and_diff() {
         )
     };
     assert_eq!(ok, 1);
+
+    // Clear baseline -> Standalone Mode (baseline_state = None)
+    let cleared = unsafe { forge_load_baseline(std::ptr::null(), 0, PLUGIN_TS, 0) };
+    assert_eq!(cleared, 1);
+
+    // Verify standalone OpenAPI spec using standard `operationId` (zero `x-forge-*` extensions)
+    // surfaces identical structured ArenaDiagnostics with exact JSON pointers.
+    let broken_standalone = r##"{
+      "openapi": "3.0.3",
+      "info": { "title": "Broken Standalone API", "version": "1.0.0" },
+      "paths": {
+        "/v1/items": {
+          "get": {
+            "operationId": "items.list_all",
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": { "$ref": "#/components/schemas/MissingItem" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "/v2/items": {
+          "get": {
+            "operationId": "items.listAll",
+            "responses": { "200": { "description": "ok" } }
+          }
+        },
+        "/v3/orphan": {
+          "post": {
+            "x-forge-group-name": ["items"],
+            "responses": { "200": { "description": "ok" } }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "ItemModel": {
+            "type": "object",
+            "properties": {
+              "created_at": { "type": "string" },
+              "createdAt": { "type": "string" }
+            }
+          }
+        }
+      }
+    }"##;
+
+    let standalone_ok = unsafe {
+        forge_run_with_patch(
+            broken_standalone.as_ptr(),
+            broken_standalone.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    assert_eq!(standalone_ok, 0);
+    let arena_bytes = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let arena_str = String::from_utf8_lossy(arena_bytes);
+    assert!(
+        arena_str.contains("UNRESOLVED_SCHEMA_REF")
+            && arena_str.contains("/paths/~1v1~1items/get/responses/200/content/application~1json/schema/$ref"),
+        "Expected structured UNRESOLVED_SCHEMA_REF pointer in standalone arena, got: {arena_str}"
+    );
+    assert!(
+        arena_str.contains("SDK_METHOD_CONFLICT")
+            && arena_str.contains("/paths/~1v2~1items/get/operationId"),
+        "Expected operationId SDK_METHOD_CONFLICT pointer in standalone arena, got: {arena_str}"
+    );
+    assert!(
+        arena_str.contains("INCOMPLETE_SDK_EXTENSION")
+            && arena_str.contains("/paths/~1v3~1orphan/post/x-forge-group-name"),
+        "Expected INCOMPLETE_SDK_EXTENSION pointer in standalone arena, got: {arena_str}"
+    );
+    assert!(
+        arena_str.contains("PROPERTY_NAME_CONFLICT")
+            && arena_str.contains("/components/schemas/ItemModel/properties/created_at"),
+        "Expected PROPERTY_NAME_CONFLICT pointer in standalone arena, got: {arena_str}"
+    );
+}
+
+#[test]
+fn test_round8_cli_escaping_rfc6901_capnweb_isolation_and_single_node_counterpart() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    // 1. CLI codegen edge cases: optional requestBody, JS string escaping, root spacing, hidden-only group
+    let cli_spec = r##"{
+      "openapi": "3.1.0",
+      "info": { "title": "CLI Codegen Edge Cases", "version": "1.0.0" },
+      "servers": [{ "url": "https://api.example.com/v1" }],
+      "paths": {
+        "/ping": {
+          "get": {
+            "operationId": "ping",
+            "summary": "Ping with backslash C:\\path\\",
+            "responses": { "200": { "description": "ok" } }
+          }
+        },
+        "/items/{id}": {
+          "patch": {
+            "operationId": "items.update",
+            "summary": "Update 'item'",
+            "x-forge-require-confirmation": "Line1\nLine2 with C:\\dir\\",
+            "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+            "requestBody": {
+              "required": false,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": ["name"],
+                    "properties": {
+                      "name": { "type": "string", "description": "Path C:\\foo\\" },
+                      "note": { "type": "string" }
+                    }
+                  }
+                }
+              }
+            },
+            "responses": { "200": { "description": "ok" } }
+          }
+        },
+        "/secret-only": {
+          "get": {
+            "operationId": "hiddengroup.check",
+            "x-forge-hidden": true,
+            "responses": { "200": { "description": "ok" } }
+          }
+        }
+      }
+    }"##;
+    assert_eq!(unsafe { forge_load_baseline(std::ptr::null(), 0, PLUGIN_CF_CLI, 0) }, 1);
+    assert_eq!(
+        unsafe { forge_run_with_patch(cli_spec.as_ptr(), cli_spec.len(), std::ptr::null(), 0, PLUGIN_CF_CLI, 0) },
+        1
+    );
+    let cli_arena = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    assert!(
+        cli_arena.contains("$ cf ping [options]") && !cli_arena.contains("$ cf  ping"),
+        "Expected single-space root command usage, got: {cli_arena}"
+    );
+    assert!(
+        !cli_arena.contains("command: 'hiddengroup'"),
+        "Hidden-only group should be omitted from root catalog: {cli_arena}"
+    );
+    assert!(
+        cli_arena.contains("describe: 'Ping with backslash C:\\\\path\\\\'"),
+        "Expected escaped backslashes in summary: {cli_arena}"
+    );
+    assert!(
+        cli_arena.contains("await client.confirm('Line1\\nLine2 with C:\\\\dir\\\\')"),
+        "Expected escaped newline and backslashes in confirmation prompt: {cli_arena}"
+    );
+    assert!(
+        !cli_arena.contains(".option('name', { type: 'string', demandOption: true"),
+        "Optional requestBody fields must not set demandOption: true: {cli_arena}"
+    );
+
+    // 2. RFC 6901 ~1/~0 escaped $ref in components.schemas must not trigger UNRESOLVED_SCHEMA_REF
+    let rfc6901_spec = r##"{
+      "openapi": "3.1.0",
+      "info": { "title": "RFC6901", "version": "1.0.0" },
+      "servers": [{ "url": "https://api.example.com/v1" }],
+      "paths": {
+        "/widgets": {
+          "get": {
+            "operationId": "widgets.list",
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": { "$ref": "#/components/schemas/v1~1Widget" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "v1/Widget": {
+            "type": "object",
+            "properties": { "id": { "type": "string" } }
+          }
+        }
+      }
+    }"##;
+    assert_eq!(
+        unsafe { forge_run_with_patch(rfc6901_spec.as_ptr(), rfc6901_spec.len(), std::ptr::null(), 0, PLUGIN_TS, 0) },
+        1
+    );
+    let rfc_arena = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    assert!(
+        !rfc_arena.contains("UNRESOLVED_SCHEMA_REF"),
+        "RFC 6901 ~1 schema ref should resolve without false positive: {rfc_arena}"
+    );
+
+    // 3. Plugin-specific error on Cap'n Web (reserved method `then`) must not leak when switching to TS
+    assert_eq!(
+        unsafe { forge_load_baseline(SAMPLE_BASELINE.as_ptr(), SAMPLE_BASELINE.len(), PLUGIN_TS, 0) },
+        1
+    );
+    let capn_patch = r##"{
+      "paths": {
+        "/accounts/{account_id}/custom-then": {
+          "get": {
+            "operationId": "custom.then",
+            "parameters": [{ "name": "account_id", "in": "path", "required": true, "schema": { "type": "string" } }],
+            "responses": { "200": { "description": "ok" } }
+          }
+        }
+      }
+    }"##;
+    let _ = unsafe {
+        forge_run_with_patch(capn_patch.as_ptr(), capn_patch.len(), std::ptr::null(), 0, PLUGIN_CAPNWEB, 0)
+    };
+    let capn_arena = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    assert!(
+        capn_arena.contains("reserves the name"),
+        "Expected Cap'n Web reserved-name error: {capn_arena}"
+    );
+    assert_eq!(
+        unsafe { forge_run_with_patch(capn_patch.as_ptr(), capn_patch.len(), std::ptr::null(), 0, PLUGIN_TS, 0) },
+        1
+    );
+    let ts_arena = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    assert!(
+        !ts_arena.contains("reserves the name") && !ts_arena.contains("FORGE_LINK_ERROR"),
+        "Cap'n Web error must not leak into TypeScript SDK diagnostics: {ts_arena}"
+    );
+
+    // 4. Single-node counterpart extraction without targetHint for Operation, Path Item, and Schema
+    let single_op = r##"{
+      "operationId": "audit_logs_get",
+      "summary": "Patched single op",
+      "responses": { "200": { "description": "ok" } }
+    }"##;
+    let ok_op = unsafe {
+        forge_extract_baseline_for_patch(single_op.as_ptr(), single_op.len(), std::ptr::null(), 0)
+    };
+    assert_eq!(ok_op, 1, "Single Operation without hint should extract baseline counterpart");
+    let op_base = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_text_ptr(), forge_text_len()) });
+    assert!(op_base.contains("Get account audit logs"), "Unexpected op counterpart: {op_base}");
+
+    let single_schema = r##"{
+      "title": "aaa_audit_logs_response_collection",
+      "type": "object",
+      "properties": { "id": { "type": "string" } }
+    }"##;
+    let ok_schema = unsafe {
+        forge_extract_baseline_for_patch(single_schema.as_ptr(), single_schema.len(), std::ptr::null(), 0)
+    };
+    assert_eq!(ok_schema, 1, "Single Schema without hint should extract baseline counterpart");
+}
+
+#[test]
+fn test_round10_extract_node_json_and_rfc6901_schema_refs() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    let spec = r##"{
+      "openapi": "3.1.0",
+      "info": { "title": "Round 10 Extract Test", "version": "1.0.0" },
+      "x-forge-commands": {
+        "abuse_reports.appeals": { "description": "Appeals commands" }
+      },
+      "paths": {
+        "/accounts/{account_id}/abuse-reports/appeals": {
+          "get": {
+            "x-forge-group-name": ["abuse_reports", "appeals"],
+            "x-forge-method-name": "list",
+            "parameters": [{ "name": "account_id", "in": "path", "required": true, "schema": { "type": "string" } }],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": { "$ref": "#/components/schemas/v1~1Appeal" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "v1/Appeal": {
+            "type": "object",
+            "properties": {
+              "status": { "$ref": "#/components/schemas/v1~0Status" }
+            }
+          },
+          "v1~Status": {
+            "type": "string",
+            "enum": ["open", "closed"]
+          }
+        }
+      }
+    }"##;
+
+    let loaded = unsafe { forge_load_baseline(spec.as_ptr(), spec.len(), PLUGIN_TS, 0) };
+    assert_eq!(loaded, 1);
+
+    // 1. Unknown group must return 0 (None) instead of empty `{ "paths": {} }`
+    let bad_key = "group:does_not_exist";
+    let bad_ok = unsafe { forge_extract_node(bad_key.as_ptr(), bad_key.len()) };
+    assert_eq!(bad_ok, 0, "Unknown group key must return 0");
+
+    // 2. CLI-style `file:src/abuse_reports/appeals/cli.ts` resolves group, preserves exact command key,
+    //    and transitively collects RFC 6901 escaped schema refs (`v1/Appeal` -> `v1~Status`).
+    let cli_key = "file:src/abuse_reports/appeals/cli.ts";
+    let cli_ok = unsafe { forge_extract_node(cli_key.as_ptr(), cli_key.len()) };
+    assert_eq!(cli_ok, 1, "CLI snake_case file:src/... path must resolve baseline group");
+    let extracted = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_text_ptr(), forge_text_len()) });
+    assert!(extracted.contains("/accounts/{account_id}/abuse-reports/appeals"), "Missing path: {extracted}");
+    assert!(extracted.contains("\"abuse_reports.appeals\""), "Expected preserved x-forge-commands key: {extracted}");
+    assert!(extracted.contains("\"v1/Appeal\""), "Expected RFC 6901 unescaped v1/Appeal schema: {extracted}");
+    assert!(extracted.contains("\"v1~Status\""), "Expected transitive RFC 6901 unescaped v1~Status schema: {extracted}");
+}
+
+#[test]
+fn test_round11_cf_cli_root_catalog_and_choices() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let spec = r##"{
+      "openapi": "3.1.0",
+      "info": { "title": "Root CLI Spec", "version": "1.0.0" },
+      "servers": [{ "url": "https://api.example.com/v1" }],
+      "paths": {
+        "/items/{id}": {
+          "get": {
+            "operationId": "getItem",
+            "summary": "Get an item",
+            "parameters": [
+              { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "enum": ["alpha", "beta"] } },
+              { "name": "tags", "in": "query", "schema": { "type": "array", "items": { "type": "string", "enum": ["red", "blue"] } } }
+            ],
+            "responses": { "200": { "description": "ok" } }
+          }
+        }
+      }
+    }"##;
+
+    let cleared = unsafe { forge_load_baseline(std::ptr::null(), 0, PLUGIN_CF_CLI, 0) };
+    assert_eq!(cleared, 1);
+    let ok = unsafe { forge_run_with_patch(spec.as_ptr(), spec.len(), std::ptr::null(), 0, PLUGIN_CF_CLI, 0) };
+    assert_eq!(ok, 1);
+    let arena_bytes = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let arena_str = String::from_utf8_lossy(arena_bytes);
+    assert!(
+        arena_str.contains("command: 'get-item'"),
+        "Expected root-level command in src/cli.ts cfCommands catalog"
+    );
+    assert!(
+        arena_str.contains(".positional('id', { type: 'string', choices: ['alpha', 'beta'] as const"),
+        "Expected enum choices on .positional('id', ...)"
+    );
+    assert!(
+        arena_str.contains(".option('tags', { type: 'array', choices: ['red', 'blue'] as const"),
+        "Expected item enum choices preserved on array .option('tags', ...)"
+    );
+}
+
+#[test]
+fn test_round12_rfc6901_schema_ref_rewrites() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let base_spec = r##"{
+        "openapi": "3.1.0",
+        "info": { "title": "Escaped Ref Base", "version": "1.0.0" },
+        "paths": {
+            "/appeals": {
+                "get": {
+                    "operationId": "getAppeal",
+                    "x-forge-group-name": ["appeals"],
+                    "x-forge-method-name": "get",
+                    "responses": {
+                        "200": {
+                            "description": "ok",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/svc_v1~1Appeal" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "components": {
+            "schemas": {
+                "svc_v1/Appeal": {
+                    "type": "object",
+                    "properties": { "id": { "type": "string" } }
+                }
+            }
+        }
+    }"##;
+
+    let loaded = unsafe { forge_load_baseline(base_spec.as_ptr(), base_spec.len(), PLUGIN_TS, 0) };
+    assert_eq!(loaded, 1);
+
+    // 1. Service bundle with unprefixed `v1/Appeal` and `$ref: "#/components/schemas/v1~1Appeal"`
+    let bundle_patch = r##"{
+        "openapi": "3.1.0",
+        "info": { "title": "Svc Bundle", "version": "1.0.0", "x-public-prefix": "svc" },
+        "paths": {
+            "/appeals/new": {
+                "post": {
+                    "operationId": "createAppeal",
+                    "x-forge-group-name": ["appeals"],
+                    "x-forge-method-name": "create",
+                    "responses": {
+                        "200": {
+                            "description": "ok",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/v1~1Appeal" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }"##;
+    let ok1 = unsafe { forge_run_with_patch(bundle_patch.as_ptr(), bundle_patch.len(), std::ptr::null(), 0, PLUGIN_TS, 0) };
+    assert_eq!(ok1, 1);
+    let arena1 = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let arena1_str = String::from_utf8_lossy(arena1);
+    assert!(
+        !arena1_str.contains("UNRESOLVED_SCHEMA_REF"),
+        "Expected service bundle RFC 6901 $ref rewrite to resolve svc_v1/Appeal without UNRESOLVED_SCHEMA_REF"
+    );
+
+    // 2. Schema rename via x-forge-replace-schemas on RFC 6901 key with `/` and `~`
+    let rename_patch = r##"{
+        "x-forge-replace-schemas": { "svc_v1/Appeal": "svc_v2~Appeal" },
+        "components": {
+            "schemas": {
+                "svc_v2~Appeal": {
+                    "type": "object",
+                    "properties": { "id": { "type": "string" }, "status": { "type": "string" } }
+                }
+            }
+        }
+    }"##;
+    let ok2 = unsafe { forge_run_with_patch(rename_patch.as_ptr(), rename_patch.len(), std::ptr::null(), 0, PLUGIN_TS, 0) };
+    assert_eq!(ok2, 1);
+    let arena2 = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let arena2_str = String::from_utf8_lossy(arena2);
+    assert!(
+        !arena2_str.contains("UNRESOLVED_SCHEMA_REF") && !arena2_str.contains("FORGE_LINK_ERR"),
+        "Expected rewrite_doc_schema_ref to rewrite #/components/schemas/svc_v1~1Appeal to svc_v2~0Appeal cleanly"
+    );
 }

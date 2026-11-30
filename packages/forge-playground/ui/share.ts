@@ -18,10 +18,12 @@ export interface ShareableState {
   c?: string | undefined;
   /** Selected file path */
   f?: string | undefined;
-  /** Viewer mode: 'unified' | 'split' | 'after' | 'before' | 'try-ts' */
-  v?: 'unified' | 'split' | 'after' | 'before' | 'try-ts' | undefined;
+  /** Viewer mode: 'unified' | 'split' | 'after' | 'before' | 'try-ts' | 'try-cli' */
+  v?: 'unified' | 'split' | 'after' | 'before' | 'try-ts' | 'try-cli' | undefined;
   /** Changed files only filter */
   d?: boolean | undefined;
+  /** Optional `cf` CLI dry-run command when sharing `try-cli` view */
+  cmd?: string | undefined;
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -95,6 +97,15 @@ const PLUGIN_NAMES: Record<number, string> = {
   3: 'Custom TypeScript Plugin (`@cloudflare/forge/plugin`)',
   4: '`cf` CLI Commands (`@cloudflare/forge`)',
 };
+function markdownFence(content: string): string {
+  let maxRun = 0;
+  for (const m of content.matchAll(/`+/g)) {
+    if (m[0].length > maxRun) {
+      maxRun = m[0].length;
+    }
+  }
+  return '`'.repeat(Math.max(3, maxRun + 1));
+}
 
 export function formatGitHubMarkdown(opts: {
   shareUrl: string;
@@ -148,13 +159,14 @@ export function formatGitHubMarkdown(opts: {
         diffText.length > 12_000
           ? `${diffText.slice(0, 12_000)}\n... (truncated in comment -- view full diff in Playground)`
           : diffText;
+      const fence = markdownFence(truncated);
       lines.push(
         `<details open><summary><code>${selectedFile.path}</code> (<code>+${selectedFile.addedLines} -${selectedFile.removedLines}</code>)</summary>`,
       );
       lines.push('');
-      lines.push('```diff');
+      lines.push(`${fence}diff`);
       lines.push(truncated);
-      lines.push('```');
+      lines.push(fence);
       lines.push('</details>');
     } else {
       const content = selectedFile.status === 'deleted' ? selectedFile.getBeforeContent() : selectedFile.getContent();
@@ -162,12 +174,19 @@ export function formatGitHubMarkdown(opts: {
         content.length > 10_000
           ? `${content.slice(0, 10_000)}\n// ... (truncated in comment -- view full file in Playground)`
           : content;
-      const ext = selectedFile.path.endsWith('.md') ? 'markdown' : 'ts';
+      const ext = selectedFile.path.endsWith('.md')
+        ? 'markdown'
+        : selectedFile.path.endsWith('.json')
+          ? 'json'
+          : selectedFile.path.endsWith('.js')
+            ? 'js'
+            : 'ts';
+      const fence = markdownFence(truncated);
       lines.push(`<details open><summary><code>${selectedFile.path}</code> (${selectedFile.status})</summary>`);
       lines.push('');
-      lines.push(`\`\`\`${ext}`);
+      lines.push(`${fence}${ext}`);
       lines.push(truncated);
-      lines.push('```');
+      lines.push(fence);
       lines.push('</details>');
     }
   }

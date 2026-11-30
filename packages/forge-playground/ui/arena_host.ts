@@ -486,8 +486,9 @@ export class ZeroCopyArenaView {
         }
       }
       case 1: {
-        const start = w[b + 1]!;
-        const len = w[b + 2]!;
+        // `arena.rs` encodes Enum as `[1, 0, start, len, 0, 0]`.
+        const start = w[b + 2]!;
+        const len = w[b + 3]!;
         const evBase = this.tableOff(9);
         const vals: witHost.EnumValue[] = [];
         for (let i = 0; i < len; i++) {
@@ -588,9 +589,10 @@ export class ZeroCopyArenaView {
         };
       }
       case 6: {
+        // `arena.rs` encodes Model as `[6, 0, model_id, 0, 0, 0]`.
         return {
           tag: 'model',
-          val: w[b + 1]!,
+          val: w[b + 2]!,
         };
       }
       default:

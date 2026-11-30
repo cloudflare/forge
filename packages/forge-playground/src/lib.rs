@@ -14,10 +14,10 @@ use crate::arena::{
     FLAG_PATCHED_INTO_BASELINE, FLAG_PLUGIN_OK, build_flat_arena, build_nodes_arena,
 };
 use forge::Forge;
-use patch::{
-    BaselineState, NODE_KIND_FULL_SPEC, NODE_KIND_NONE, apply_replacement_patch, detect_model_scope_shifts,
-    extract_baseline_counterpart_json,
-};
+  use patch::{
+      BaselineState, NODE_KIND_FULL_SPEC, NODE_KIND_NONE, apply_replacement_patch,
+      collect_standalone_diagnostics, detect_model_scope_shifts, extract_baseline_counterpart_json,
+  };
 use plugins::{PLUGIN_CUSTOM_JS, compute_diff_files, run_builtin_plugin};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
@@ -294,6 +294,9 @@ pub unsafe extern "C" fn forge_load_baseline(
         engine.baseline_raw = raw_input.to_owned();
         match forge_res {
             Ok(forge) => {
+                // Cache plugin-agnostic baseline diagnostics before running a specific plugin
+                // so plugin-specific errors (e.g. Cap'n Web reserved names) never leak across tabs.
+                engine.baseline_diagnostics = diags.clone();
                 let mut flags = FLAG_BASELINE_LOADED | FLAG_OK_FORGE;
                 let mut arena_files = Vec::new();
                 if plugin_id == PLUGIN_CUSTOM_JS {
@@ -311,7 +314,6 @@ pub unsafe extern "C" fn forge_load_baseline(
                     }
                 }
 
-                engine.baseline_diagnostics = diags.clone();
                 engine.result_arena = build_flat_arena(ArenaBuildInput {
                     forge: Some(&forge),
                     files: &arena_files,
@@ -577,6 +579,9 @@ pub unsafe extern "C" fn forge_run_with_patch(
                     if let Some(state) = &engine.baseline_state {
                         detect_model_scope_shifts(state, &patched_forge, &mut diags);
                     }
+                    // Cache plugin-agnostic patch diagnostics before running a specific plugin
+                    // so plugin-specific errors (e.g. Cap'n Web reserved names) never leak across tabs.
+                    let base_patch_diags = diags.clone();
                     let mut flags = FLAG_BASELINE_LOADED | FLAG_PATCHED_INTO_BASELINE | FLAG_OK_FORGE;
                     let mut arena_files = Vec::new();
 
@@ -606,7 +611,7 @@ pub unsafe extern "C" fn forge_run_with_patch(
                         generate_ms: 0,
                         source_bytes_len,
                     });
-                    engine.cached_patch_diags = diags;
+                    engine.cached_patch_diags = base_patch_diags;
                     engine.cached_patch_kind = detected_kind;
                     engine.cached_patch_summary = summary;
                     engine.cached_patch_source_len = source_bytes_len;
@@ -644,6 +649,7 @@ pub unsafe extern "C" fn forge_run_with_patch(
         } else {
             // Case 3: No baseline loaded -> run directly on `patch_str` as a standalone OpenAPI doc
             let mut diags = Vec::new();
+            collect_standalone_diagnostics(patch_str, &mut diags);
             match normalize::parse_forge_json(patch_str) {
                 Ok(forge) => {
                     let mut flags = FLAG_OK_FORGE;
