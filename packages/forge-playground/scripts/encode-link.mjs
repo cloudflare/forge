@@ -10,7 +10,9 @@
 // Can also be imported programmatically by CI pipelines (e.g. GitHub Actions or GitLab CI)
 // to post 1-click "Open in Forge Playground" links on pull/merge requests.
 
-export const DEFAULT_PLAYGROUND_URL = 'https://forge-playground.cf-forge.workers.dev/';
+// Default workers.dev deployment until a custom domain is configured; override
+// with --base-url or FORGE_PLAYGROUND_URL.
+export const DEFAULT_PLAYGROUND_URL = 'https://forge-playground.cf-api-docs.workers.dev/';
 export const DEFAULT_MAX_URL_LENGTH = 8_000;
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
