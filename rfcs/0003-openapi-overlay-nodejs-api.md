@@ -196,11 +196,13 @@ Callers never type these URIs themselves; the factories synthesize them. They sh
 
 ### Resolution
 
-`extends` and `$ref` resolve against the containing source's base URI, then go through the one `read-file(uri)` host import. Each source kind contributes its base URI:
+`extends` and `$ref` resolve against the containing source's base URI, then go through the one `read-file(uri)` host import. Each source kind contributes its *initial* base URI:
 
 - `Source.file(path)`: the file's path converted to a `file:` URI. If `path` is relative, it is first resolved against the call's `cwd` option.
 - `Source.virtual(path, content)`: the caller's `path` if already absolute, else `virtual:///<path>` per the internal scheme above.
-- `Source.inline(content)`: `virtual:///inline/<n>`. The source has no caller-provided base URI, so relative references inside it don't resolve; absolute ones (`file:`, or a URI another source owns) do, subject to the `io` policy.
+- `Source.inline(content)`: `virtual:///inline/<n>`. The source has no caller-provided base URI, so relative references inside it don't resolve against one of these; absolute references (`file:`, or a URI another source owns) do, subject to the `io` policy.
+
+A document can override its base URI with the usual JSON Schema / OpenAPI keywords (`$self`, `$id`) wherever the engine recognises them. Nothing in this API overrides that: whatever base the engine computes for a resource becomes the base against which relative references in that resource resolve, and the resolved absolute URI then goes through `read-file` like any other.
 
 Resolution routes through one host import: a `read-file(uri)` function the WASM module calls into. The host implementation checks the virtual map first, then — only when `io: 'fs'` — falls back to the real filesystem for `file:` URIs. It errors on `virtual:///inline/*` URIs and on any URI the policy forbids or doesn't recognise. The caller never implements this directly; it is how the library bridges the two source kinds and the two I/O modes under one engine.
 
