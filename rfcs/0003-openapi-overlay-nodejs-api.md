@@ -56,7 +56,7 @@ export const Source: {
 
 `Source.file(path)` reads from the real filesystem when the overlay engine needs the content. The path is both the content source and the base URI for anything that resolves against it.
 
-`Source.inline(content)` is in memory and self-contained. It has no path: nothing else can reference it, and it cannot use `extends` or relative `$ref`. If something tries, the engine reports the inline source by a generated `urn:forge:inline:<n>` URI in the error, which tells the caller the source was passed inline.
+`Source.inline(content)` is in memory and has no path. Because it has no base URI, relative references inside it (`extends: '../spec.yaml'`, relative `$ref`) cannot resolve and the engine errors. Absolute references (`extends: 'file:/abs/path/openapi.yaml'`, or an absolute URI that another source in the same call owns) work fine: they go through the same host import as any other URI and land on disk or in the virtual map. Nothing else in the call can reference the inline source, since it has no URI to point at; the engine identifies it in errors by a generated `urn:forge:inline:<n>` URI, which tells the caller the source was passed inline.
 
 `Source.virtual(path, content)` is in memory with an explicit URI the engine uses for resolution. The path is a key only; the engine never reads it from disk. This is how a caller fetches an overlay over the network and still lets its `extends: '../openapi.yaml'` resolve against a real spec on disk, or against another virtual source in the same call.
 
@@ -122,7 +122,7 @@ applyOverlay({
 
 - `Source.file(path)`: the file's absolute path as a `file:` URI.
 - `Source.virtual(path, content)`: the caller's `path`, taken as a URI reference.
-- `Source.inline(content)`: a generated `urn:forge:inline:<n>` URI. References to it never succeed.
+- `Source.inline(content)`: a generated `urn:forge:inline:<n>` URI. The source has no base URI, so relative references inside it don't resolve; absolute ones (`file:`, or a URI another source owns) do. Nothing else can reference the inline source itself.
 
 Resolution routes through one host import: a `read-file(uri)` function the WASM module calls into. The host implementation checks the virtual map first, then falls back to the real filesystem for `file:` URIs, and errors on `urn:forge:inline:` URIs or any URI not in the virtual map and not a readable `file:` URI. The caller never implements this directly; it is how the library bridges the two source kinds under one engine.
 
