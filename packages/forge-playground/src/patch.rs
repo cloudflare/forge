@@ -100,222 +100,218 @@ fn norm_words(s: &str) -> String {
     Name::new(s).words().join(" ")
 }
 
-  fn norm_group(v: &Value) -> Option<(String, String)> {
-      match v {
-          Value::String(s) => {
-              if s.is_empty() {
-                  return Some((String::new(), String::new()));
-              }
-              let parts: Vec<String> = s.split('.').map(norm_words).collect();
-              if parts.is_empty() || parts.iter().any(|p| p.is_empty()) {
-                  None
-              } else {
-                  Some((parts.join("."), s.clone()))
-              }
-          }
-          Value::Array(arr) => {
-              if arr.is_empty() {
-                  return Some((String::new(), String::new()));
-              }
-              let mut norm_parts = Vec::with_capacity(arr.len());
-              let mut disp_parts = Vec::with_capacity(arr.len());
-              for item in arr {
-                  let s = item.as_str()?;
-                  let nw = norm_words(s);
-                  if nw.is_empty() {
-                      return None;
-                  }
-                  norm_parts.push(nw);
-                  disp_parts.push(s.to_owned());
-              }
-              Some((norm_parts.join("."), disp_parts.join(".")))
-          }
-          _ => None,
-      }
-  }
+fn norm_group(v: &Value) -> Option<(String, String)> {
+    match v {
+        Value::String(s) => {
+            if s.is_empty() {
+                return Some((String::new(), String::new()));
+            }
+            let parts: Vec<String> = s.split('.').map(norm_words).collect();
+            if parts.is_empty() || parts.iter().any(|p| p.is_empty()) {
+                None
+            } else {
+                Some((parts.join("."), s.clone()))
+            }
+        }
+        Value::Array(arr) => {
+            if arr.is_empty() {
+                return Some((String::new(), String::new()));
+            }
+            let mut norm_parts = Vec::with_capacity(arr.len());
+            let mut disp_parts = Vec::with_capacity(arr.len());
+            for item in arr {
+                let s = item.as_str()?;
+                let nw = norm_words(s);
+                if nw.is_empty() {
+                    return None;
+                }
+                norm_parts.push(nw);
+                disp_parts.push(s.to_owned());
+            }
+            Some((norm_parts.join("."), disp_parts.join(".")))
+        }
+        _ => None,
+    }
+}
 
-  struct ResolvedOpRoute {
-      group_norm: String,
-      group_display: String,
-      method_raw: String,
-      method_norm: String,
-      method_ptr_suffix: &'static str,
-  }
+struct ResolvedOpRoute {
+    group_norm: String,
+    group_display: String,
+    method_raw: String,
+    method_norm: String,
+    method_ptr_suffix: &'static str,
+}
 
-  fn format_sdk_method_label(group_display: &str, method_raw: &str) -> String {
-      if group_display.is_empty() {
-          method_raw.to_owned()
-      } else {
-          format!("{group_display}.{method_raw}")
-      }
-  }
+fn format_sdk_method_label(group_display: &str, method_raw: &str) -> String {
+    if group_display.is_empty() {
+        method_raw.to_owned()
+    } else {
+        format!("{group_display}.{method_raw}")
+    }
+}
 
-  /// Resolves an OpenAPI operation's SDK `(group, method)` route using Forge's exact
-  /// `src/link.rs` precedence:
-  /// 1. Non-empty `x-forge-method-name` (or `x-fern-sdk-method-name`), paired with optional
-  ///    `x-forge-group-name` (or `x-fern-sdk-group-name`; omitted/empty means root group).
-  /// 2. Fallback to `operationId` (`rsplit_once('.')` into `(groups, method)`, or root `method`).
-  fn resolve_operation_sdk_route(
-      op_obj: &Map<String, Value>,
-      http_method: &str,
-      path_key: &str,
-      op_ptr: &str,
-      mut diagnostics: Option<&mut Vec<ArenaDiagnostic>>,
-  ) -> Option<ResolvedOpRoute> {
-      let (raw_group, group_key) = if let Some(v) = op_obj.get("x-forge-group-name") {
-          (Some(v), "x-forge-group-name")
-      } else if let Some(v) = op_obj.get("x-fern-sdk-group-name") {
-          (Some(v), "x-fern-sdk-group-name")
-      } else {
-          (None, "x-forge-group-name")
-      };
+/// Resolves an OpenAPI operation's SDK `(group, method)` route using Forge's exact
+/// `src/link.rs` precedence:
+/// 1. Non-empty `x-forge-method-name` (or `x-fern-sdk-method-name`), paired with optional
+///    `x-forge-group-name` (or `x-fern-sdk-group-name`; omitted/empty means root group).
+/// 2. Fallback to `operationId` (`rsplit_once('.')` into `(groups, method)`, or root `method`).
+fn resolve_operation_sdk_route(
+    op_obj: &Map<String, Value>,
+    http_method: &str,
+    path_key: &str,
+    op_ptr: &str,
+    mut diagnostics: Option<&mut Vec<ArenaDiagnostic>>,
+) -> Option<ResolvedOpRoute> {
+    let (raw_group, group_key) = if let Some(v) = op_obj.get("x-forge-group-name") {
+        (Some(v), "x-forge-group-name")
+    } else if let Some(v) = op_obj.get("x-fern-sdk-group-name") {
+        (Some(v), "x-fern-sdk-group-name")
+    } else {
+        (None, "x-forge-group-name")
+    };
 
-      let (raw_method, method_key) = if let Some(v) = op_obj.get("x-forge-method-name") {
-          (v.as_str(), "x-forge-method-name")
-      } else if let Some(v) = op_obj.get("x-fern-sdk-method-name") {
-          (v.as_str(), "x-fern-sdk-method-name")
-      } else {
-          (None, "x-forge-method-name")
-      };
+    let (raw_method, method_key) = if let Some(v) = op_obj.get("x-forge-method-name") {
+        (v.as_str(), "x-forge-method-name")
+    } else if let Some(v) = op_obj.get("x-fern-sdk-method-name") {
+        (v.as_str(), "x-fern-sdk-method-name")
+    } else {
+        (None, "x-forge-method-name")
+    };
 
-      if let Some(m_str) = raw_method
-          && !m_str.is_empty()
-      {
-          let (group_norm, group_display) = match raw_group {
-              None | Some(Value::Null) => (String::new(), String::new()),
-              Some(g_val) => {
-                  let Some(pair) = norm_group(g_val) else {
-                      if let Some(diags) = diagnostics.as_deref_mut() {
-                          diags.push(ArenaDiagnostic {
-                              severity: DiagnosticSeverity::Error,
-                              code: "INVALID_SDK_GROUP_NAME".to_owned(),
-                              message: format!(
-                                  "{} {}: `{group_key}` has a segment with no letters or digits.",
-                                  http_method.to_uppercase(),
-                                  path_key
-                              ),
-                              json_pointer: format!("{op_ptr}/{group_key}"),
-                              related_pointer: String::new(),
-                          });
-                      }
-                      return None;
-                  };
-                  pair
-              }
-          };
-          let method_norm = norm_words(m_str);
-          if method_norm.is_empty() {
-              if let Some(diags) = diagnostics.as_deref_mut() {
-                  diags.push(ArenaDiagnostic {
-                      severity: DiagnosticSeverity::Error,
-                      code: "INVALID_SDK_METHOD_NAME".to_owned(),
-                      message: format!(
-                          "{} {}: `{method_key}` ('{m_str}') has no letters or digits.",
-                          http_method.to_uppercase(),
-                          path_key
-                      ),
-                      json_pointer: format!("{op_ptr}/{method_key}"),
-                      related_pointer: String::new(),
-                  });
-              }
-              return None;
-          }
-          return Some(ResolvedOpRoute {
-              group_norm,
-              group_display,
-              method_raw: m_str.to_owned(),
-              method_norm,
-              method_ptr_suffix: method_key,
-          });
-      }
+    if let Some(m_str) = raw_method
+        && !m_str.is_empty()
+    {
+        let (group_norm, group_display) = match raw_group {
+            None | Some(Value::Null) => (String::new(), String::new()),
+            Some(g_val) => {
+                let Some(pair) = norm_group(g_val) else {
+                    if let Some(diags) = diagnostics.as_deref_mut() {
+                        diags.push(ArenaDiagnostic {
+                            severity: DiagnosticSeverity::Error,
+                            code: "INVALID_SDK_GROUP_NAME".to_owned(),
+                            message: format!(
+                                "{} {}: `{group_key}` has a segment with no letters or digits.",
+                                http_method.to_uppercase(),
+                                path_key
+                            ),
+                            json_pointer: format!("{op_ptr}/{group_key}"),
+                            related_pointer: String::new(),
+                        });
+                    }
+                    return None;
+                };
+                pair
+            }
+        };
+        let method_norm = norm_words(m_str);
+        if method_norm.is_empty() {
+            if let Some(diags) = diagnostics.as_deref_mut() {
+                diags.push(ArenaDiagnostic {
+                    severity: DiagnosticSeverity::Error,
+                    code: "INVALID_SDK_METHOD_NAME".to_owned(),
+                    message: format!(
+                        "{} {}: `{method_key}` ('{m_str}') has no letters or digits.",
+                        http_method.to_uppercase(),
+                        path_key
+                    ),
+                    json_pointer: format!("{op_ptr}/{method_key}"),
+                    related_pointer: String::new(),
+                });
+            }
+            return None;
+        }
+        return Some(ResolvedOpRoute {
+            group_norm,
+            group_display,
+            method_raw: m_str.to_owned(),
+            method_norm,
+            method_ptr_suffix: method_key,
+        });
+    }
 
-      let has_non_empty_group_ext = match raw_group {
-          None | Some(Value::Null) => false,
-          Some(Value::String(s)) => !s.is_empty(),
-          Some(Value::Array(arr)) => !arr.is_empty(),
-          Some(_) => true,
-      };
-      let op_id = op_obj.get("operationId").and_then(Value::as_str).unwrap_or("");
+    let has_non_empty_group_ext = match raw_group {
+        None | Some(Value::Null) => false,
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(arr)) => !arr.is_empty(),
+        Some(_) => true,
+    };
+    let op_id = op_obj.get("operationId").and_then(Value::as_str).unwrap_or("");
 
-      if has_non_empty_group_ext
-          && let Some(diags) = diagnostics.as_deref_mut()
-      {
-          let msg = if op_id.is_empty() {
-              format!(
-                  "{} {}: `{group_key}` is set without `x-forge-method-name` or `operationId`; operation will not generate an SDK method.",
-                  http_method.to_uppercase(),
-                  path_key
-              )
-          } else {
-              format!(
-                  "{} {}: `{group_key}` is ignored when `x-forge-method-name` is omitted; Forge falls back to `operationId` ('{op_id}').",
-                  http_method.to_uppercase(),
-                  path_key
-              )
-          };
-          diags.push(ArenaDiagnostic {
-              severity: DiagnosticSeverity::Warning,
-              code: "INCOMPLETE_SDK_EXTENSION".to_owned(),
-              message: msg,
-              json_pointer: format!("{op_ptr}/{group_key}"),
-              related_pointer: String::new(),
-          });
-      }
+    if has_non_empty_group_ext && let Some(diags) = diagnostics.as_deref_mut() {
+        let msg = if op_id.is_empty() {
+            format!(
+                "{} {}: `{group_key}` is set without `x-forge-method-name` or `operationId`; operation will not generate an SDK method.",
+                http_method.to_uppercase(),
+                path_key
+            )
+        } else {
+            format!(
+                "{} {}: `{group_key}` is ignored when `x-forge-method-name` is omitted; Forge falls back to `operationId` ('{op_id}').",
+                http_method.to_uppercase(),
+                path_key
+            )
+        };
+        diags.push(ArenaDiagnostic {
+            severity: DiagnosticSeverity::Warning,
+            code: "INCOMPLETE_SDK_EXTENSION".to_owned(),
+            message: msg,
+            json_pointer: format!("{op_ptr}/{group_key}"),
+            related_pointer: String::new(),
+        });
+    }
 
-      if !op_id.is_empty() {
-          let (group_norm, group_display, method_raw) = match op_id.rsplit_once('.') {
-              Some((groups_str, name_str)) => {
-                  let parts: Vec<String> = groups_str.split('.').map(norm_words).collect();
-                  if parts.is_empty() || parts.iter().any(|p| p.is_empty()) {
-                      if let Some(diags) = diagnostics.as_deref_mut() {
-                          diags.push(ArenaDiagnostic {
-                              severity: DiagnosticSeverity::Error,
-                              code: "INVALID_SDK_GROUP_NAME".to_owned(),
-                              message: format!(
-                                  "{} {}: `operationId` ('{op_id}') has a group segment with no letters or digits.",
-                                  http_method.to_uppercase(),
-                                  path_key
-                              ),
-                              json_pointer: format!("{op_ptr}/operationId"),
-                              related_pointer: String::new(),
-                          });
-                      }
-                      return None;
-                  }
-                  (parts.join("."), groups_str.to_owned(), name_str.to_owned())
-              }
-              None => (String::new(), String::new(), op_id.to_owned()),
-          };
-          let method_norm = norm_words(&method_raw);
-          if method_norm.is_empty() {
-              if let Some(diags) = diagnostics.as_deref_mut() {
-                  diags.push(ArenaDiagnostic {
-                      severity: DiagnosticSeverity::Error,
-                      code: "INVALID_SDK_METHOD_NAME".to_owned(),
-                      message: format!(
-                          "{} {}: `operationId` ('{op_id}') has a method name with no letters or digits.",
-                          http_method.to_uppercase(),
-                          path_key
-                      ),
-                      json_pointer: format!("{op_ptr}/operationId"),
-                      related_pointer: String::new(),
-                  });
-              }
-              return None;
-          }
-          return Some(ResolvedOpRoute {
-              group_norm,
-              group_display,
-              method_raw,
-              method_norm,
-              method_ptr_suffix: "operationId",
-          });
-      }
+    if !op_id.is_empty() {
+        let (group_norm, group_display, method_raw) = match op_id.rsplit_once('.') {
+            Some((groups_str, name_str)) => {
+                let parts: Vec<String> = groups_str.split('.').map(norm_words).collect();
+                if parts.is_empty() || parts.iter().any(|p| p.is_empty()) {
+                    if let Some(diags) = diagnostics.as_deref_mut() {
+                        diags.push(ArenaDiagnostic {
+                            severity: DiagnosticSeverity::Error,
+                            code: "INVALID_SDK_GROUP_NAME".to_owned(),
+                            message: format!(
+                                "{} {}: `operationId` ('{op_id}') has a group segment with no letters or digits.",
+                                http_method.to_uppercase(),
+                                path_key
+                            ),
+                            json_pointer: format!("{op_ptr}/operationId"),
+                            related_pointer: String::new(),
+                        });
+                    }
+                    return None;
+                }
+                (parts.join("."), groups_str.to_owned(), name_str.to_owned())
+            }
+            None => (String::new(), String::new(), op_id.to_owned()),
+        };
+        let method_norm = norm_words(&method_raw);
+        if method_norm.is_empty() {
+            if let Some(diags) = diagnostics.as_deref_mut() {
+                diags.push(ArenaDiagnostic {
+                    severity: DiagnosticSeverity::Error,
+                    code: "INVALID_SDK_METHOD_NAME".to_owned(),
+                    message: format!(
+                        "{} {}: `operationId` ('{op_id}') has a method name with no letters or digits.",
+                        http_method.to_uppercase(),
+                        path_key
+                    ),
+                    json_pointer: format!("{op_ptr}/operationId"),
+                    related_pointer: String::new(),
+                });
+            }
+            return None;
+        }
+        return Some(ResolvedOpRoute {
+            group_norm,
+            group_display,
+            method_raw,
+            method_norm,
+            method_ptr_suffix: "operationId",
+        });
+    }
 
-      if !has_non_empty_group_ext
-          && let Some(diags) = diagnostics
-      {
-          diags.push(ArenaDiagnostic {
+    if !has_non_empty_group_ext && let Some(diags) = diagnostics {
+        diags.push(ArenaDiagnostic {
               severity: DiagnosticSeverity::Warning,
               code: "INCOMPLETE_SDK_EXTENSION".to_owned(),
               message: format!(
@@ -326,9 +322,9 @@ fn norm_words(s: &str) -> String {
               json_pointer: op_ptr.to_owned(),
               related_pointer: String::new(),
           });
-      }
-      None
-  }
+    }
+    None
+}
 fn twin_route_info(path: &str) -> Option<(bool, &str)> {
     if path == "/accounts/{account_id}" {
         Some((false, ""))
@@ -395,63 +391,63 @@ impl BaselineState {
                     .or_else(|| op_obj.get("x-fern-ignore"))
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
-                  let resolved = resolve_operation_sdk_route(op_obj, m, path_key, "", None);
-                  let (group_norm, group_display, method_raw, method_norm) = match resolved {
-                      Some(r) => (r.group_norm, r.group_display, r.method_raw, r.method_norm),
-                      None => (String::new(), String::new(), String::new(), String::new()),
-                  };
-                  if primary_group.is_empty() && !group_display.is_empty() {
-                      primary_group = group_display.clone();
-                  }
+                let resolved = resolve_operation_sdk_route(op_obj, m, path_key, "", None);
+                let (group_norm, group_display, method_raw, method_norm) = match resolved {
+                    Some(r) => (r.group_norm, r.group_display, r.method_raw, r.method_norm),
+                    None => (String::new(), String::new(), String::new(), String::new()),
+                };
+                if primary_group.is_empty() && !group_display.is_empty() {
+                    primary_group = group_display.clone();
+                }
 
-                  if !group_display.is_empty() {
-                      let parts: Vec<&str> = group_display.split('.').collect();
-                      let top_group = parts[0].to_owned();
-                      let entry = group_op_counts
-                          .entry(top_group.clone())
-                          .or_insert_with(|| (top_group.clone(), 0));
-                      entry.1 += 1;
+                if !group_display.is_empty() {
+                    let parts: Vec<&str> = group_display.split('.').collect();
+                    let top_group = parts[0].to_owned();
+                    let entry = group_op_counts
+                        .entry(top_group.clone())
+                        .or_insert_with(|| (top_group.clone(), 0));
+                    entry.1 += 1;
 
-                      // Index under raw top_group, dot-joined, and camelCase slash-joined prefixes
-                      // so clicking any SDK file (e.g. `accounts/logs/audit/client.ts` or `abuseReports/appeals/models.ts`)
-                      // can extract its exact OpenAPI source.
-                      let mut keys_to_index = vec![top_group, group_display.clone()];
-                      let mut camel_parts = Vec::with_capacity(parts.len());
-                      for p in &parts {
-                          camel_parts.push(Name::new(p).camel());
-                          keys_to_index.push(camel_parts.join("/"));
-                      }
-                      for gk in keys_to_index {
-                          let gp = paths_by_group.entry(gk).or_default();
-                          if gp.last().map(String::as_str) != Some(path_key.as_str()) {
-                              gp.push(path_key.clone());
-                          }
-                      }
-                  }
+                    // Index under raw top_group, dot-joined, and camelCase slash-joined prefixes
+                    // so clicking any SDK file (e.g. `accounts/logs/audit/client.ts` or `abuseReports/appeals/models.ts`)
+                    // can extract its exact OpenAPI source.
+                    let mut keys_to_index = vec![top_group, group_display.clone()];
+                    let mut camel_parts = Vec::with_capacity(parts.len());
+                    for p in &parts {
+                        camel_parts.push(Name::new(p).camel());
+                        keys_to_index.push(camel_parts.join("/"));
+                    }
+                    for gk in keys_to_index {
+                        let gp = paths_by_group.entry(gk).or_default();
+                        if gp.last().map(String::as_str) != Some(path_key.as_str()) {
+                            gp.push(path_key.clone());
+                        }
+                    }
+                }
 
-                  let operation_id = op_obj
-                      .get("operationId")
-                      .and_then(Value::as_str)
-                      .unwrap_or("")
-                      .to_owned();
-                  let idx = operations.len();
-                  operations.push(OperationMeta {
-                      path: path_key.clone(),
-                      method: m.to_owned(),
-                      group_norm: group_norm.clone(),
-                      group_display: group_display.clone(),
-                      method_raw: method_raw.clone(),
-                      method_norm: method_norm.clone(),
-                      operation_id,
-                      ignored,
-                  });
+                let operation_id = op_obj
+                    .get("operationId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let idx = operations.len();
+                operations.push(OperationMeta {
+                    path: path_key.clone(),
+                    method: m.to_owned(),
+                    group_norm: group_norm.clone(),
+                    group_display: group_display.clone(),
+                    method_raw: method_raw.clone(),
+                    method_norm: method_norm.clone(),
+                    operation_id,
+                    ignored,
+                });
 
-                  if !ignored && !method_norm.is_empty() {
-                      ops_by_group_method
-                          .entry((group_norm, method_norm))
-                          .or_default()
-                          .push(idx);
-                  }
+                if !ignored && !method_norm.is_empty() {
+                    ops_by_group_method
+                        .entry((group_norm, method_norm))
+                        .or_default()
+                        .push(idx);
+                }
             }
 
             nodes.push(BaselineNodeEntry {
@@ -882,7 +878,7 @@ pub fn apply_replacement_patch(
         detected_kind = NODE_KIND_FULL_SPEC;
         target_summary = "Full OpenAPI Spec Replacement".to_owned();
         let patched_json = serde_json::to_string(&patch_val).map_err(|e| format!("Serialize error: {e}"))?;
-          collect_full_spec_diagnostics(&patch_val, &patched_json, &mut diagnostics);
+        collect_full_spec_diagnostics(&patch_val, &patched_json, &mut diagnostics);
         return Ok(PatchOutcome {
             detected_kind,
             target_summary,
@@ -1548,13 +1544,13 @@ fn check_patch_diagnostics(
             if ignored {
                 continue;
             }
-              if let Some(route) = resolve_operation_sdk_route(op_obj, m, path_key, &op_ptr, Some(diagnostics)) {
-                  let method_label = format_sdk_method_label(&route.group_display, &route.method_raw);
-                  let key = (route.group_norm.clone(), route.method_norm.clone());
-                  // Check against other operations in the same patch / standalone spec
-                  if let Some((prev_path, prev_m)) = seen_patch_methods.get(&key) {
-                      let is_twin = is_account_zone_twin_pair(m, path_key, prev_m, prev_path);
-                      diagnostics.push(ArenaDiagnostic {
+            if let Some(route) = resolve_operation_sdk_route(op_obj, m, path_key, &op_ptr, Some(diagnostics)) {
+                let method_label = format_sdk_method_label(&route.group_display, &route.method_raw);
+                let key = (route.group_norm.clone(), route.method_norm.clone());
+                // Check against other operations in the same patch / standalone spec
+                if let Some((prev_path, prev_m)) = seen_patch_methods.get(&key) {
+                    let is_twin = is_account_zone_twin_pair(m, path_key, prev_m, prev_path);
+                    diagnostics.push(ArenaDiagnostic {
                           severity: if is_twin {
                               DiagnosticSeverity::Info
                           } else {
@@ -1585,22 +1581,22 @@ fn check_patch_diagnostics(
                               prev_m
                           ),
                       });
-                  } else {
-                      seen_patch_methods.insert(key.clone(), (path_key.clone(), m.to_owned()));
-                  }
+                } else {
+                    seen_patch_methods.insert(key.clone(), (path_key.clone(), m.to_owned()));
+                }
 
-                  // Check against untouched baseline operations
-                  if let Some(existing_indices) = baseline.ops_by_group_method.get(&key) {
-                      for &idx in existing_indices {
-                          let existing = &baseline.operations[idx];
-                          if patched_path_set.contains(existing.path.as_str())
-                              || removed_paths.contains(existing.path.as_str())
-                          {
-                              continue;
-                          }
-                          let existing_label = format_sdk_method_label(&existing.group_display, &existing.method_raw);
-                          let is_twin = is_account_zone_twin_pair(m, path_key, &existing.method, &existing.path);
-                          diagnostics.push(ArenaDiagnostic {
+                // Check against untouched baseline operations
+                if let Some(existing_indices) = baseline.ops_by_group_method.get(&key) {
+                    for &idx in existing_indices {
+                        let existing = &baseline.operations[idx];
+                        if patched_path_set.contains(existing.path.as_str())
+                            || removed_paths.contains(existing.path.as_str())
+                        {
+                            continue;
+                        }
+                        let existing_label = format_sdk_method_label(&existing.group_display, &existing.method_raw);
+                        let is_twin = is_account_zone_twin_pair(m, path_key, &existing.method, &existing.path);
+                        diagnostics.push(ArenaDiagnostic {
                               severity: if is_twin {
                                   DiagnosticSeverity::Info
                               } else {
@@ -1631,9 +1627,9 @@ fn check_patch_diagnostics(
                                   existing.method
                               ),
                           });
-                      }
-                  }
-              }
+                    }
+                }
+            }
 
             // Check parameter name collisions on this operation. Operation-level parameters
             // override path-level ones with the same `(in, name)` pair before grouping.
@@ -1891,67 +1887,63 @@ fn check_object_property_conflicts(val: &Value, ptr: &str, owner_label: &str, di
             diagnostics,
         );
     }
-  }
+}
 
-  fn collect_full_spec_diagnostics(
-      spec_val: &Value,
-      spec_json: &str,
-      diagnostics: &mut Vec<ArenaDiagnostic>,
-  ) {
-      let full_paths: Vec<(String, Value)> = spec_val
-          .get("paths")
-          .and_then(Value::as_object)
-          .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-          .unwrap_or_default();
-      let full_schemas: Vec<(String, Value)> = spec_val
-          .get("components")
-          .and_then(Value::as_object)
-          .and_then(|c| c.get("schemas"))
-          .and_then(Value::as_object)
-          .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
-          .unwrap_or_default();
-      let empty_baseline = BaselineState {
-          raw_doc: FastOpenApiDoc::default(),
-          nodes: Vec::new(),
-          operations: Vec::new(),
-          ops_by_group_method: HashMap::new(),
-          schemas_by_norm: HashMap::new(),
-          paths_by_group: HashMap::new(),
-          model_groups: HashMap::new(),
-          schema_props: Vec::new(),
-          parse_ms: 0,
-      };
-      check_patch_diagnostics(
-          &empty_baseline,
-          &full_paths,
-          &full_schemas,
-          &HashSet::new(),
-          &HashSet::new(),
-          diagnostics,
-      );
-      if let Ok(full_doc) = serde_json::from_str::<FastOpenApiDoc>(spec_json) {
-          for (k, v) in &full_paths {
-              check_unresolved_refs(v, &full_doc, &format!("/paths/{}", escape_ptr(k)), diagnostics);
-          }
-          for (k, v) in &full_schemas {
-              check_unresolved_refs(
-                  v,
-                  &full_doc,
-                  &format!("/components/schemas/{}", escape_ptr(k)),
-                  diagnostics,
-              );
-          }
-      }
-  }
+fn collect_full_spec_diagnostics(spec_val: &Value, spec_json: &str, diagnostics: &mut Vec<ArenaDiagnostic>) {
+    let full_paths: Vec<(String, Value)> = spec_val
+        .get("paths")
+        .and_then(Value::as_object)
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    let full_schemas: Vec<(String, Value)> = spec_val
+        .get("components")
+        .and_then(Value::as_object)
+        .and_then(|c| c.get("schemas"))
+        .and_then(Value::as_object)
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    let empty_baseline = BaselineState {
+        raw_doc: FastOpenApiDoc::default(),
+        nodes: Vec::new(),
+        operations: Vec::new(),
+        ops_by_group_method: HashMap::new(),
+        schemas_by_norm: HashMap::new(),
+        paths_by_group: HashMap::new(),
+        model_groups: HashMap::new(),
+        schema_props: Vec::new(),
+        parse_ms: 0,
+    };
+    check_patch_diagnostics(
+        &empty_baseline,
+        &full_paths,
+        &full_schemas,
+        &HashSet::new(),
+        &HashSet::new(),
+        diagnostics,
+    );
+    if let Ok(full_doc) = serde_json::from_str::<FastOpenApiDoc>(spec_json) {
+        for (k, v) in &full_paths {
+            check_unresolved_refs(v, &full_doc, &format!("/paths/{}", escape_ptr(k)), diagnostics);
+        }
+        for (k, v) in &full_schemas {
+            check_unresolved_refs(
+                v,
+                &full_doc,
+                &format!("/components/schemas/{}", escape_ptr(k)),
+                diagnostics,
+            );
+        }
+    }
+}
 
-  /// Runs structured conflict, unresolved `$ref`, and SDK extension lint checks directly on a
-  /// standalone OpenAPI document (`baselineMode === 'none'`) so Standalone Mode produces the exact
-  /// same JSON-pointer diagnostics as Baseline Mode.
-  pub fn collect_standalone_diagnostics(spec_json: &str, diagnostics: &mut Vec<ArenaDiagnostic>) {
-      if let Ok(spec_val) = serde_json::from_str::<Value>(spec_json) {
-          collect_full_spec_diagnostics(&spec_val, spec_json, diagnostics);
-      }
-  }
+/// Runs structured conflict, unresolved `$ref`, and SDK extension lint checks directly on a
+/// standalone OpenAPI document (`baselineMode === 'none'`) so Standalone Mode produces the exact
+/// same JSON-pointer diagnostics as Baseline Mode.
+pub fn collect_standalone_diagnostics(spec_json: &str, diagnostics: &mut Vec<ArenaDiagnostic>) {
+    if let Ok(spec_val) = serde_json::from_str::<Value>(spec_json) {
+        collect_full_spec_diagnostics(&spec_val, spec_json, diagnostics);
+    }
+}
 
 /// Compares model placement in the patched `Forge` AST against the baseline's model placement,
 /// emitting `Info` diagnostics when a patch causes a model to hoist to root `models.ts` or

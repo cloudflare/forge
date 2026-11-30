@@ -313,8 +313,7 @@ fn test_baseline_load_and_replacement_node_patch_and_diff() {
         "Expected structured UNRESOLVED_SCHEMA_REF pointer in standalone arena, got: {arena_str}"
     );
     assert!(
-        arena_str.contains("SDK_METHOD_CONFLICT")
-            && arena_str.contains("/paths/~1v2~1items/get/operationId"),
+        arena_str.contains("SDK_METHOD_CONFLICT") && arena_str.contains("/paths/~1v2~1items/get/operationId"),
         "Expected operationId SDK_METHOD_CONFLICT pointer in standalone arena, got: {arena_str}"
     );
     assert!(
@@ -384,7 +383,8 @@ fn test_round8_cli_escaping_rfc6901_capnweb_isolation_and_single_node_counterpar
         unsafe { forge_run_with_patch(cli_spec.as_ptr(), cli_spec.len(), std::ptr::null(), 0, PLUGIN_CF_CLI, 0) },
         1
     );
-    let cli_arena = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    let cli_arena =
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
     assert!(
         cli_arena.contains("$ cf ping [options]") && !cli_arena.contains("$ cf  ping"),
         "Expected single-space root command usage, got: {cli_arena}"
@@ -438,10 +438,20 @@ fn test_round8_cli_escaping_rfc6901_capnweb_isolation_and_single_node_counterpar
       }
     }"##;
     assert_eq!(
-        unsafe { forge_run_with_patch(rfc6901_spec.as_ptr(), rfc6901_spec.len(), std::ptr::null(), 0, PLUGIN_TS, 0) },
+        unsafe {
+            forge_run_with_patch(
+                rfc6901_spec.as_ptr(),
+                rfc6901_spec.len(),
+                std::ptr::null(),
+                0,
+                PLUGIN_TS,
+                0,
+            )
+        },
         1
     );
-    let rfc_arena = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    let rfc_arena =
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
     assert!(
         !rfc_arena.contains("UNRESOLVED_SCHEMA_REF"),
         "RFC 6901 ~1 schema ref should resolve without false positive: {rfc_arena}"
@@ -464,9 +474,17 @@ fn test_round8_cli_escaping_rfc6901_capnweb_isolation_and_single_node_counterpar
       }
     }"##;
     let _ = unsafe {
-        forge_run_with_patch(capn_patch.as_ptr(), capn_patch.len(), std::ptr::null(), 0, PLUGIN_CAPNWEB, 0)
+        forge_run_with_patch(
+            capn_patch.as_ptr(),
+            capn_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_CAPNWEB,
+            0,
+        )
     };
-    let capn_arena = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    let capn_arena =
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
     assert!(
         capn_arena.contains("reserves the name"),
         "Expected Cap'n Web reserved-name error: {capn_arena}"
@@ -475,7 +493,8 @@ fn test_round8_cli_escaping_rfc6901_capnweb_isolation_and_single_node_counterpar
         unsafe { forge_run_with_patch(capn_patch.as_ptr(), capn_patch.len(), std::ptr::null(), 0, PLUGIN_TS, 0) },
         1
     );
-    let ts_arena = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    let ts_arena =
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
     assert!(
         !ts_arena.contains("reserves the name") && !ts_arena.contains("FORGE_LINK_ERROR"),
         "Cap'n Web error must not leak into TypeScript SDK diagnostics: {ts_arena}"
@@ -487,22 +506,28 @@ fn test_round8_cli_escaping_rfc6901_capnweb_isolation_and_single_node_counterpar
       "summary": "Patched single op",
       "responses": { "200": { "description": "ok" } }
     }"##;
-    let ok_op = unsafe {
-        forge_extract_baseline_for_patch(single_op.as_ptr(), single_op.len(), std::ptr::null(), 0)
-    };
-    assert_eq!(ok_op, 1, "Single Operation without hint should extract baseline counterpart");
+    let ok_op = unsafe { forge_extract_baseline_for_patch(single_op.as_ptr(), single_op.len(), std::ptr::null(), 0) };
+    assert_eq!(
+        ok_op, 1,
+        "Single Operation without hint should extract baseline counterpart"
+    );
     let op_base = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_text_ptr(), forge_text_len()) });
-    assert!(op_base.contains("Get account audit logs"), "Unexpected op counterpart: {op_base}");
+    assert!(
+        op_base.contains("Get account audit logs"),
+        "Unexpected op counterpart: {op_base}"
+    );
 
     let single_schema = r##"{
       "title": "aaa_audit_logs_response_collection",
       "type": "object",
       "properties": { "id": { "type": "string" } }
     }"##;
-    let ok_schema = unsafe {
-        forge_extract_baseline_for_patch(single_schema.as_ptr(), single_schema.len(), std::ptr::null(), 0)
-    };
-    assert_eq!(ok_schema, 1, "Single Schema without hint should extract baseline counterpart");
+    let ok_schema =
+        unsafe { forge_extract_baseline_for_patch(single_schema.as_ptr(), single_schema.len(), std::ptr::null(), 0) };
+    assert_eq!(
+        ok_schema, 1,
+        "Single Schema without hint should extract baseline counterpart"
+    );
 }
 
 #[test]
@@ -562,12 +587,27 @@ fn test_round10_extract_node_json_and_rfc6901_schema_refs() {
     //    and transitively collects RFC 6901 escaped schema refs (`v1/Appeal` -> `v1~Status`).
     let cli_key = "file:src/abuse_reports/appeals/cli.ts";
     let cli_ok = unsafe { forge_extract_node(cli_key.as_ptr(), cli_key.len()) };
-    assert_eq!(cli_ok, 1, "CLI snake_case file:src/... path must resolve baseline group");
+    assert_eq!(
+        cli_ok, 1,
+        "CLI snake_case file:src/... path must resolve baseline group"
+    );
     let extracted = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_text_ptr(), forge_text_len()) });
-    assert!(extracted.contains("/accounts/{account_id}/abuse-reports/appeals"), "Missing path: {extracted}");
-    assert!(extracted.contains("\"abuse_reports.appeals\""), "Expected preserved x-forge-commands key: {extracted}");
-    assert!(extracted.contains("\"v1/Appeal\""), "Expected RFC 6901 unescaped v1/Appeal schema: {extracted}");
-    assert!(extracted.contains("\"v1~Status\""), "Expected transitive RFC 6901 unescaped v1~Status schema: {extracted}");
+    assert!(
+        extracted.contains("/accounts/{account_id}/abuse-reports/appeals"),
+        "Missing path: {extracted}"
+    );
+    assert!(
+        extracted.contains("\"abuse_reports.appeals\""),
+        "Expected preserved x-forge-commands key: {extracted}"
+    );
+    assert!(
+        extracted.contains("\"v1/Appeal\""),
+        "Expected RFC 6901 unescaped v1/Appeal schema: {extracted}"
+    );
+    assert!(
+        extracted.contains("\"v1~Status\""),
+        "Expected transitive RFC 6901 unescaped v1~Status schema: {extracted}"
+    );
 }
 
 #[test]
@@ -674,7 +714,16 @@ fn test_round12_rfc6901_schema_ref_rewrites() {
             }
         }
     }"##;
-    let ok1 = unsafe { forge_run_with_patch(bundle_patch.as_ptr(), bundle_patch.len(), std::ptr::null(), 0, PLUGIN_TS, 0) };
+    let ok1 = unsafe {
+        forge_run_with_patch(
+            bundle_patch.as_ptr(),
+            bundle_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
     assert_eq!(ok1, 1);
     let arena1 = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
     let arena1_str = String::from_utf8_lossy(arena1);
@@ -695,7 +744,16 @@ fn test_round12_rfc6901_schema_ref_rewrites() {
             }
         }
     }"##;
-    let ok2 = unsafe { forge_run_with_patch(rename_patch.as_ptr(), rename_patch.len(), std::ptr::null(), 0, PLUGIN_TS, 0) };
+    let ok2 = unsafe {
+        forge_run_with_patch(
+            rename_patch.as_ptr(),
+            rename_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
     assert_eq!(ok2, 1);
     let arena2 = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
     let arena2_str = String::from_utf8_lossy(arena2);

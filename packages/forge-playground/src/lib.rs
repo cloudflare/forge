@@ -14,10 +14,10 @@ use crate::arena::{
     FLAG_PATCHED_INTO_BASELINE, FLAG_PLUGIN_OK, build_flat_arena, build_nodes_arena,
 };
 use forge::Forge;
-  use patch::{
-      BaselineState, NODE_KIND_FULL_SPEC, NODE_KIND_NONE, apply_replacement_patch,
-      collect_standalone_diagnostics, detect_model_scope_shifts, extract_baseline_counterpart_json,
-  };
+use patch::{
+    BaselineState, NODE_KIND_FULL_SPEC, NODE_KIND_NONE, apply_replacement_patch, collect_standalone_diagnostics,
+    detect_model_scope_shifts, extract_baseline_counterpart_json,
+};
 use plugins::{PLUGIN_CUSTOM_JS, compute_diff_files, run_builtin_plugin};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;

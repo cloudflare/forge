@@ -541,7 +541,11 @@ impl PlaygroundPlugin for CfCliPlugin {
                     continue;
                 }
                 let cmd = m.name().kebab();
-                let raw_desc = if m.summary().is_empty() { m.description() } else { m.summary() };
+                let raw_desc = if m.summary().is_empty() {
+                    m.description()
+                } else {
+                    m.summary()
+                };
                 let desc = escape_js_single_quoted(&cli_first_line(raw_desc));
                 out.push_str(&format!("  {{ command: '{cmd}', describe: '{desc}' }},\n"));
             }
