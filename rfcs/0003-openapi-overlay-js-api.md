@@ -337,6 +337,8 @@ Under the hood the engine is trait-based (`FileProvider`, implicit diagnostic si
 
 Rust callers who want to plug in their own storage (a KV store, an archive, a mock in tests) use `Io::Custom`. This is first-class in Rust from day one; the JS side gets the same escape hatch later as a separate `io: 'custom'` discriminant (see open questions) — the Rust library doesn't need to change when that happens.
 
+The native binary (CLI and direct Rust consumers) uses `std::fs::read` through `RealFs` — no shim, no WASI, same syscalls the CLI runs today. The WASM target has no filesystem syscalls at all (WebAssembly is sandboxed); it uses `Io::Custom(host_fs)` where `host_fs` is a tiny `FileProvider` that calls the WIT `read-file` import. That import is implemented in our JS wrapper in roughly five lines — the virtual map wins first, then `fs.readFileSync(fileURLToPath(uri))` on miss under `io: 'fs'`. We deliberately do not import `wasi:filesystem/*` on the WASM boundary, keeping bundle size and runtime coupling at zero for `io: 'memory'` use.
+
 ### CLI
 
 `forge openapi overlay` continues to work as it does today. Under the covers it constructs `ApplyOverlayOptions { io: Io::Fs { cwd: Some(env::current_dir()?) }, ... }` and calls `openapi::apply_overlay` directly, no WASM involved. All existing CLI tests pass; the one change is that the engine it reaches lives at a new path.
