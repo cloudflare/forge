@@ -16,7 +16,9 @@ API documentation site for Forge OpenAPI specs, built on Astro.
 - **Prepared OpenAPI boundary**: `forge generate`, `forge inspect`, the Rust `Forge` parser, and `@cloudflare/forge`'s `parse()` accept a prepared, self-contained OpenAPI document and do no filesystem or network resolution. OpenAPI-to-OpenAPI transforms (`forge normalize`, `forge openapi overlay`, and future transforms such as bundling) live as separate commands and functions that compose upstream (for example, piped into `forge generate -`).
 - **Docs move with the code**: Before finishing any change, check `packages/docs` for every page it affects and update them in the same change. That includes the CLI, the model and its Rust, TypeScript and WIT APIs, OpenAPI rules, extensions, error messages, the built-in targets, and `forge-plugin`. Examples and output on the pages are real, so rerun them rather than editing by hand. `packages/docs/AGENTS.md` has the rules for writing pages.
 - **Open Source Separation**: Generic packages (`astro-fern`, `fern-forge`) must remain free of Cloudflare-specific dependencies.
-- **Formatting & Linting**: `oxfmt` and `oxlint`, configured only at the root (`.oxfmtrc.json`, `.oxlintrc.json`). `pnpm check` verifies; `pnpm format` rewrites.
+- **Formatting & Linting**: Always run before committing or pushing.
+  - `oxfmt` / `oxlint` (`.oxfmtrc.json`, `.oxlintrc.json`): run `pnpm format` / `pnpm check` after any non-Rust edit, including Markdown (`rfcs/*.md`, `README.md`), JSON, YAML, and TOML.
+  - Rust (`rustfmt.toml`, `clippy.toml`): run `just fmt` / `just fmt-check` and `just lint` after any Rust edit.
 - **Type Checking**: Strict TypeScript compiler settings across all packages via `pnpm typecheck`.
 - **Tests**: Node-native test runner via `pnpm test` (or `pnpm -r run test`).
 - **Inline Test Data**: JSON written inline in Rust tests (OpenAPI documents and schemas in raw strings) is formatted as if by hand, for readability. Keep new and edited test data in the same shape:
@@ -39,8 +41,13 @@ Never publish links to Cloudflare-internal systems (anything behind Cloudflare's
 # Install dependencies
 pnpm install
 
-# Run lint and format checks
+# Format and check non-Rust files
+pnpm format
 pnpm check
+
+# Format and lint Rust crates
+just fmt
+just lint
 
 # Typecheck all packages
 pnpm typecheck
