@@ -34,6 +34,20 @@ Both leak the implementation into every caller. The right boundary is a web-stan
 - **No output validation.** `applyOverlay` returns whatever the overlay produced, even if the merged document is no longer valid OpenAPI. This matches the CLI. Callers that want validation should pipe the result into `forge inspect` (CLI) or `@cloudflare/forge`'s `parse()`.
 - **Not an exhaustive test matrix.** Runtime coverage (see "Runtime support") is a design-time commitment to web standards, not a per-runtime CI matrix. Node, Bun, and Deno run in CI; browser and edge coverage comes from the standards the code is built on, not per-runtime tests.
 
+## Surface parity
+
+Forge aims to expose the same functionality across three surfaces — CLI, Rust library, JavaScript library — with the same concepts spelled idiomatically in each. A user picks the surface that fits their runtime and ergonomics; they don't pick a surface for lack of features.
+
+For this feature that means:
+
+- **CLI**: `forge openapi overlay` (exists; shaped by RFC 0002 and PR 116).
+- **Rust library**: `cloudflare_forge::openapi::apply_overlay` with a public `Source` enum, `ApplyOverlayOptions` struct, `Io` enum, `Diagnostic` struct, and typed error. Rust callers import it directly — no WASM, no CLI subprocess.
+- **JavaScript library**: `applyOverlay` from `@cloudflare/forge/openapi` as described in this RFC. Under the hood it's a WASM-mediated wrapper around the Rust library; the shape and concepts are the same.
+
+The CLI, the Rust `apply_overlay`, and the JS `applyOverlay` present the same `Source` kinds, the same `Io` policy (`memory` / `fs` / future `custom`), the same `Diagnostic` shape, the same `cwd` semantics, the same Mode A/B behaviour, the same duplicate-URI rejection, and the same error labelling. The JS surface uses web standards for its runtime types (`AbortSignal`, `ReadableStream`, `URL`); the Rust surface uses Rust idioms (`PathBuf`, `Vec<u8>`, `impl FnMut`). Shape, not runtime particulars, is what stays the same.
+
+Features that make sense only on one surface (a CLI flag's output path; a Rust trait object for custom providers; a JS stream input) live on that surface. The principle is *parity where the concept applies*, not identical signatures across three languages.
+
 ## API
 
 ### The subpath
@@ -270,38 +284,66 @@ No additional error types beyond `AbortError`; callers that care about structure
 
 ## Implementation
 
-### Rust
+### Rust library
 
-The overlay engine lives under `src/bin/forge/openapi/overlay/` (current layout as of 0.4.0; PR 1 confirms before moving). It moves to `src/openapi/overlay/` (library side) so it can be called from both the CLI and the WASM library. The move is byte-identical except for `use` paths; all existing Rust tests pass unchanged.
+The Rust library is a first-class public API, not plumbing for the WASM wrapper. CLI users, Rust users, and JS users all end up calling the same function; each surface is adapted to its runtime.
 
-Every filesystem read the engine does for `extends` resolution moves behind a trait:
+The overlay engine lives under `src/bin/forge/openapi/overlay/` (current layout as of 0.4.0; PR 1 confirms before moving). It moves to `src/openapi/overlay/` on the library side and gains a public surface:
 
 ```rust
-pub trait FileProvider {
-    fn read(&self, uri: &Uri) -> Result<Vec<u8>, String>;
+pub mod openapi {
+    pub enum Source {
+        File   { path: std::path::PathBuf },
+        Inline { content: Content },
+        Virtual { uri: Uri, content: Content },
+    }
+
+    impl Source {
+        pub fn file(path: impl Into<std::path::PathBuf>) -> Self;
+        pub fn inline(content: impl Into<Content>) -> Self;
+        pub fn virtual_(uri: impl AsRef<str>, content: impl Into<Content>) -> Self;
+    }
+
+    pub enum Io {
+        Memory,
+        #[cfg(not(target_arch = "wasm32"))]
+        Fs { cwd: Option<std::path::PathBuf> },
+        Custom(Box<dyn FileProvider>),
+    }
+
+    pub struct ApplyOverlayOptions {
+        pub io: Io,
+        pub spec: Option<Source>,
+        pub overlays: Vec<Source>,
+        pub on_diagnostic: Option<Box<dyn FnMut(Diagnostic)>>,
+    }
+
+    pub fn apply_overlay(options: ApplyOverlayOptions)
+        -> Result<Vec<u8>, OverlayError>;
+
+    pub trait FileProvider: Send + Sync {
+        fn read(&self, uri: &Uri) -> Result<Vec<u8>, String>;
+    }
 }
 ```
 
-The CLI constructs a `RealFs` that calls `std::fs::read` and keeps today's behaviour. The library crate (the WASM target) constructs a `HostFs` that calls a WIT-imported `read-file` function; the JS side decides per call whether that import may fall through to `fs.readFileSync` based on the `io` discriminant.
+`OverlayError` is a typed enum (variants for `RelativeFileWithoutCwd`, `DuplicateUri`, `EmptyOverlays`, `ModeAMisuse`, `IoNotSupported`, `ResolutionFailed { source, uri }`, `ParseFailed { source, message }`, `ApplyFailed { source, message }`), each carrying the caller-provided source label. Rust callers get a real error type they can match on; the JS wrapper maps it to a message string plus (future) typed errors.
 
-Diagnostics follow the same shape: a trait the engine calls into, with the CLI implementing today's logging and the library crate forwarding to a WIT host import.
+Under the hood the engine is trait-based (`FileProvider`, implicit diagnostic sink via the `on_diagnostic` closure); the high-level `apply_overlay` constructs the right provider from the `Io` enum:
 
-The library exposes:
+- `Io::Memory` → an in-memory `VirtualMapFs` built from the sources' virtual/inline bytes.
+- `Io::Fs { cwd }` → `VirtualMapFs` with a `RealFs { cwd }` fall-through. Only compiled on non-WASM targets.
+- `Io::Custom(p)` → `VirtualMapFs` with `p` as fall-through.
 
-```rust
-pub fn apply_overlay(
-    provider: &dyn FileProvider,
-    diagnostics: &dyn DiagnosticSink,
-    spec: Option<(Uri, Vec<u8>)>,
-    overlays: Vec<(Uri, Vec<u8>)>,
-) -> Result<Vec<u8>, String>;
-```
+Rust callers who want to plug in their own storage (a KV store, an archive, a mock in tests) use `Io::Custom`. This is first-class in Rust from day one; the JS side gets the same escape hatch later as a separate `io: 'custom'` discriminant (see open questions) — the Rust library doesn't need to change when that happens.
 
-`None` for `spec` is Mode A. The function returns the merged spec as bytes; the JS wrapper parses them. The `String` error type here matches the current engine; a typed error enum is in the open-questions list and would evolve both the library signature and the WIT return type together.
+### CLI
+
+`forge openapi overlay` continues to work as it does today. Under the covers it constructs `ApplyOverlayOptions { io: Io::Fs { cwd: Some(env::current_dir()?) }, ... }` and calls `openapi::apply_overlay` directly, no WASM involved. All existing CLI tests pass; the one change is that the engine it reaches lives at a new path.
 
 ### WIT
 
-A new `overlay` interface in `plugin/forge.wit`, with two host imports (`read-file`, `emit-diagnostic`) and one export (`apply`):
+The WASM component is a thin adapter: WIT imports for `read-file` and `emit-diagnostic`, one WIT export `apply`. The library crate's WASM target constructs `Io::Custom(host_fs)`, where `host_fs` is a tiny `FileProvider` impl that calls the WIT `read-file` import. Diagnostics flow the same way: the `on_diagnostic` closure calls the WIT `emit-diagnostic` import.
 
 ```wit
 interface overlay {
@@ -323,6 +365,8 @@ interface overlay {
     ) -> result<list<u8>, string>;
 }
 ```
+
+Because the WASM component is a wrapper, the error vocabulary on the WIT boundary stays `result<_, string>` for now. Typed errors in WIT (variant-returning `result`) can land alongside the typed-errors pass on the Rust side without the component model needing special work.
 
 This addition bumps the WIT world version. Because it is additive and does not change existing plugin exports, it is a minor WIT bump; previously-built plugins continue to run.
 
@@ -351,11 +395,13 @@ The module is maybe 150 lines, built by `scripts/build.mjs` the same way `src/in
 Four PRs, each independently reviewable.
 
 1. **Relocate overlay to the library side.** Move `src/bin/forge/openapi/overlay/*` to `src/openapi/overlay/*`. CLI delegates to the new library module. No behaviour change; all Rust tests pass.
-2. **Introduce the `FileProvider` trait.** Add the trait, refactor the one filesystem call to use it, have the CLI construct a `RealFs`. Refactor only; no public API change.
-3. **Add the WIT interface, host imports, and JS API.** `plugin/forge.wit` gains the `overlay` interface (`read-file` import, `emit-diagnostic` import, `apply` export). Library crate gets `HostFs` and a `DiagnosticSink` that calls the WIT import. `src/openapi.ts` provides `applyOverlay` and `Source`, tested end-to-end in-process (file, inline, virtual, mixed, Mode A, both `io` modes, `AbortSignal`, `onDiagnostic`, duplicate-URI rejection, empty-overlays rejection, stream drain errors). A new page under `packages/docs` for `@cloudflare/forge/openapi` lands in the same PR per the repo's "docs move with the code" rule in `AGENTS.md`; the exact path follows the docs site's convention for library pages.
+2. **Shape the Rust public API.** Add the public `Source`, `Io`, `ApplyOverlayOptions`, `OverlayError`, `FileProvider`, `Diagnostic` types and the `apply_overlay` function. Introduce `VirtualMapFs`, `RealFs`, and the composite provider. CLI switches from calling the engine directly to constructing `ApplyOverlayOptions { io: Io::Fs { cwd: Some(env::current_dir()?) }, ... }`. Rust-side tests cover `Io::Memory`, `Io::Fs`, `Io::Custom`, Mode A/B, duplicate-URI rejection, empty overlays, each `OverlayError` variant.
+3. **Add the WIT interface, host imports, and JS API.** `plugin/forge.wit` gains the `overlay` interface (`read-file` import, `emit-diagnostic` import, `apply` export). The library crate's WASM target constructs `Io::Custom(host_fs)` and routes diagnostics through a closure that calls the WIT import. `src/openapi.ts` provides `applyOverlay` and `Source`, tested end-to-end in-process (file, inline, virtual, mixed, Mode A, both `io` modes, `AbortSignal`, `onDiagnostic`, duplicate-URI rejection, empty-overlays rejection, stream drain errors). A new page under `packages/docs` for `@cloudflare/forge/openapi` lands in the same PR per the repo's "docs move with the code" rule in `AGENTS.md`; the Rust library's public API gets its own page in the same pass. The exact paths follow the docs site's convention for library pages.
 
    When `applyOverlay` is declared, write the `outputFormat`-shaped overload before the general one — TypeScript picks the first matching overload, so the narrower `{ outputFormat: 'yaml' }` signature returning `Promise<string>` must precede the general signature returning `Promise<unknown>`. The future YAML path adds its overload at the top of the list; reversing the order silently falls through to `Promise<unknown>` for every call.
-4. **Release as 0.5.0.** Version bump (new feature, pre-1.0 minor), CHANGELOG, signed tag. The WIT bump is called out in the release notes per [RFC 0002](./0002-versioning-and-compatibility.md).
+4. **Release as 0.5.0.** Version bump (new feature, pre-1.0 minor), CHANGELOG entry covering the CLI (unchanged), Rust library (new public API), and JS library (new subpath export); signed tag. The WIT bump is called out in the release notes per [RFC 0002](./0002-versioning-and-compatibility.md).
+
+Each PR is small and self-contained; reviewers approve the parts they care about without a 2,000-line "add JS API" diff.
 
 Each PR is small and self-contained; reviewers approve the parts they care about without a 2,000-line "add JS API" diff.
 
@@ -383,6 +429,6 @@ Each PR is small and self-contained; reviewers approve the parts they care about
 
 - **Zero-copy streams across the WASM boundary.** Today the JS wrapper drains `AsyncIterable`/`ReadableStream` to a `Uint8Array` before invoking the WIT `apply` export. WIT `stream<u8>` + jco would let the drain happen in Rust, saving one intermediate allocation on very large specs; the engine itself still can't act on partial bytes, so the user-visible behaviour is unchanged. Patch-level internal change, if ever worth it.
 - **Timing of the cf migration.** The companion PR on `cloudflare/cf` currently uses its own subprocess wrapper. It can either wait for `forge@0.5.0` and shrink to a one-liner calling `applyOverlay`, or land with the subprocess wrapper now and migrate afterwards. Not a decision this RFC needs to make.
-- **Typed errors.** This RFC throws plain `Error`s with the engine's message. A typed error hierarchy would need both the Rust library's `Result<_, String>` and the WIT `result<_, string>` to evolve to a typed enum; both are additive and can land later.
-- **Custom I/O provider.** `io: 'custom'` + a caller-supplied `readFile(uri)` function would cover sandboxed environments, in-memory ZIPs, and registry-backed providers. Additive to the current discriminant; no caller change required unless they opt in. Defer until a real caller asks.
+- **Typed errors on the JS surface.** Rust callers get typed `OverlayError` variants from day one. The WIT boundary currently flattens them to a `result<_, string>`; evolving that to a WIT `variant` and surfacing the variants as discriminated JS errors (`UnresolvedExtendsError`, `ApplyConflictError`, …) would give JS callers the same discrimination Rust has. Additive to both sides.
+- **Custom I/O provider in JS.** Rust callers get `Io::Custom(Box<dyn FileProvider>)` day one (see the Rust library section). The JS surface needs `io: 'custom'` + a caller-supplied `readFile(uri)` function to match — useful for sandboxed environments, in-memory ZIPs, OPFS in browsers, KV stores on edges. Additive to the current discriminant; the Rust library doesn't change when this lands.
 - **Bounded concurrency.** Aggressively cancelled callers can accumulate orphan WASM instances (the in-flight work can't be killed). A small bound ("at most N in-flight instances; new calls reject with `TooManyOverlaysError` beyond that") would cap the damage. Defer until we see real pressure.
