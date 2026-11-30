@@ -47,6 +47,7 @@ jobs:
         shell: bash
         run: pnpm --filter forge-playground run deploy:preview | tee "$RUNNER_TEMP/playground-preview.log"
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Comment preview URL
