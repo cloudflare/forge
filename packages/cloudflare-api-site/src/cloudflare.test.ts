@@ -346,49 +346,60 @@ test("curl: an option's own empty example is sent as written, not filled with it
   assert.equal(payload, '{}');
 });
 
-test("curl: a body with no required fields shows its first option's fields, not {}", () => {
-  const input: SnippetInput = {
-    ...createInput,
-    op: op({
-      method: 'post',
-      requestBody: {
-        required: true,
-        representations: [
-          {
-            mediaType: 'application/json',
-            schema: {
-              name: '',
-              required: true,
-              type: 'object',
-              variants: [
-                {
-                  name: 'A Record',
-                  required: false,
-                  type: 'object',
-                  children: [
-                    { name: 'name', required: false, type: 'string', apiFieldPath: ['name'] },
-                    { name: 'type', required: false, type: 'string', apiFieldPath: ['type'], enumValues: ['A'] },
-                    { name: 'ttl', required: false, type: 'number', apiFieldPath: ['ttl'] },
-                    {
-                      name: 'flatten_cname',
-                      required: false,
-                      type: 'boolean',
-                      apiFieldPath: ['settings', 'flatten_cname'],
-                    },
-                  ],
-                },
-              ],
+test('curl: a body with no required fields sends only fields the spec gives an example for, else {}', () => {
+  const body = (ttlExample?: number): unknown => {
+    const input: SnippetInput = {
+      ...createInput,
+      op: op({
+        method: 'patch',
+        requestBody: {
+          required: true,
+          representations: [
+            {
+              mediaType: 'application/json',
+              schema: {
+                name: '',
+                required: true,
+                type: 'object',
+                variants: [
+                  {
+                    name: 'Settings',
+                    required: false,
+                    type: 'object',
+                    children: [
+                      { name: 'enforce_dns_only', required: false, type: 'boolean', apiFieldPath: ['enforce_dns_only'] },
+                      { name: 'type', required: false, type: 'string', apiFieldPath: ['type'], enumValues: ['A'] },
+                      {
+                        name: 'ttl',
+                        required: false,
+                        type: 'number',
+                        apiFieldPath: ['ttl'],
+                        ...(ttlExample === undefined ? {} : { example: ttlExample }),
+                      },
+                      {
+                        name: 'flatten_cname',
+                        required: false,
+                        type: 'boolean',
+                        apiFieldPath: ['settings', 'flatten_cname'],
+                        example: true,
+                      },
+                    ],
+                  },
+                ],
+              },
             },
-          },
-        ],
-      },
-    }),
+          ],
+        },
+      }),
+    };
+    const payload = cloudflareSnippetsByTarget(input)
+      .get('curl')
+      ?.match(/-d '(.+)'/)?.[1];
+    assert.ok(payload);
+    return JSON.parse(payload);
   };
-  const payload = cloudflareSnippetsByTarget(input)
-    .get('curl')
-    ?.match(/-d '(.+)'/)?.[1];
-  assert.ok(payload);
-  assert.deepEqual(JSON.parse(payload), { name: '<name>', type: 'A', ttl: 0 });
+  assert.deepEqual(body(3600), { ttl: 3600 });
+  assert.deepEqual(body(), {});
 });
 
 test('optional request bodies remain present in examples when the endpoint declares one', () => {

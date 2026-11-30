@@ -141,11 +141,6 @@ function isEmptyObject(value: unknown): boolean {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.keys(value).length === 0;
 }
 
-/**
- * The JSON a sample sends: the body's required fields, or, when the spec marks
- * none (as for many create and update bodies), the first option's top-level
- * fields, so the sample shows the body's shape instead of `{}`.
- */
 function hasAuthoredExample(schema: SnippetParam | undefined): boolean {
   for (let shape = schema; shape; shape = shape.children?.length ? undefined : shape.variants?.[0]) {
     if (shape.example !== undefined) return true;
@@ -153,14 +148,20 @@ function hasAuthoredExample(schema: SnippetParam | undefined): boolean {
   return false;
 }
 
+/**
+ * The JSON a sample sends: the body's required fields, or, when the spec marks
+ * none (as for many create and update bodies), the first option's top-level
+ * fields that have a spec example, else `{}`.
+ */
 function sampleBody(schema: SnippetParam): unknown {
   const required = placeholderValue(schema);
   if (!isEmptyObject(required) || hasAuthoredExample(schema)) return required;
   let shape = schema;
   while (!shape.children?.length && shape.variants?.[0]) shape = shape.variants[0];
-  const fields = (shape.children ?? []).filter((field) => (field.apiFieldPath?.length ?? 1) <= 1);
-  if (fields.length === 0) return required;
-  return Object.fromEntries(fields.map((field) => [field.name, placeholderValue(field)]));
+  const fields = (shape.children ?? []).filter(
+    (field) => (field.apiFieldPath?.length ?? 1) <= 1 && field.example !== undefined,
+  );
+  return Object.fromEntries(fields.map((field) => [field.name, field.example]));
 }
 
 /** Headers a curl sample already sends, or that the token it shows stands in for. */
