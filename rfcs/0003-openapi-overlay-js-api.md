@@ -1,8 +1,10 @@
-# RFC 0003: OpenAPI overlay as a Node.js API
+# RFC 0003: OpenAPI overlay as a JavaScript API
 
 ## Summary
 
-Expose `forge openapi overlay` as a Node.js function on `@cloudflare/forge/openapi`, backed by the `@cloudflare/forge` WebAssembly library the way `parse()` already is. Callers pass sources that are either on disk or in memory and the function returns the merged spec as a parsed object. No subprocess, no tempfiles.
+Expose `forge openapi overlay` as a JavaScript library function on `@cloudflare/forge/openapi`, backed by the `@cloudflare/forge` WebAssembly library the way `parse()` already is. The surface is built on web standards (`AbortSignal`, `ReadableStream`, `URL`, `Uint8Array`, `TextEncoder`/`Decoder`, `WebAssembly`), so the same import runs in Node.js, Bun, Deno, Cloudflare Workers, and modern browsers — one build, no runtime-specific entry points. The one place that reaches past web standards is `io: 'fs'`, which dynamically imports `node:fs`; it works wherever `node:fs` is available and rejects cleanly where it isn't.
+
+Callers pass sources that are either on disk or in memory and the function returns the merged spec as a parsed object. No subprocess, no tempfiles.
 
 ```ts
 import { applyOverlay, Source } from '@cloudflare/forge/openapi';
@@ -16,12 +18,12 @@ const merged = await applyOverlay({
 
 ## Motivation
 
-The current overlay subcommand is CLI-only. Downstream Node.js tools that want to apply an overlay as part of a generation pipeline have two choices:
+The current overlay subcommand is CLI-only. Downstream tools that want to apply an overlay as part of a generation pipeline have two choices:
 
 1. **Pull in `@redocly/openapi-core`** as a second overlay engine. The result is two implementations in the same pipeline, with different error wording, different `$ref` behaviour and a different interpretation of edge cases.
-2. **Shell out to the `forge` binary** themselves. This works, but every caller writes the same `createRequire` + `require.resolve('@cloudflare/forge/package.json')` + `bin/forge.cjs` dance, picks a `maxBuffer`, parses stderr by hand, and wraps the subprocess error with the overlay path forge omits from apply-time errors.
+2. **Shell out to the `forge` binary** themselves. This works in Node, but every caller writes the same `createRequire` + `require.resolve('@cloudflare/forge/package.json')` + `bin/forge.cjs` dance, picks a `maxBuffer`, parses stderr by hand, and wraps the subprocess error with the overlay path forge omits from apply-time errors. It doesn't work at all in environments without subprocess support (Workers, browsers, Deno Deploy).
 
-Both leak the implementation into every caller. The right boundary is a Node.js function in `@cloudflare/forge` with a small, explicit API, backed by the same Rust that the CLI runs.
+Both leak the implementation into every caller. The right boundary is a web-standard JavaScript function in `@cloudflare/forge` with a small, explicit API, backed by the same Rust that the CLI runs.
 
 ## Non-goals
 
@@ -30,13 +32,32 @@ Both leak the implementation into every caller. The right boundary is a Node.js 
 - **No network I/O.** The overlay engine already refuses non-local URIs; this API inherits that rule.
 - **JSON output only.** `applyOverlay` returns the merged document as a parsed JavaScript value; the engine's native output path is JSON. Callers that need format-preserving YAML (comments, anchors, aliases) should keep using `forge openapi overlay --out …` on the CLI. A YAML round-trip in the API would need the engine to carry source formatting all the way through merge, which it does not today. When it does, the surface for asking for it is already reserved: a future `outputFormat: 'yaml'` option will return `Promise<string>` via a new TypeScript overload. Callers who never pass `outputFormat` (today's default is `'object'`) keep `Promise<unknown>` unchanged, so this is strictly additive. No other feature may claim the `outputFormat` key in the meantime.
 - **No output validation.** `applyOverlay` returns whatever the overlay produced, even if the merged document is no longer valid OpenAPI. This matches the CLI. Callers that want validation should pipe the result into `forge inspect` (CLI) or `@cloudflare/forge`'s `parse()`.
-- **Browser bundles in v1.** `io: 'memory'` could in principle run in a browser since it never touches `node:fs`, and we think it should — in-browser overlay application is a real use case for spec editors and docs sites. The v1 wrapper is Node-shaped (dynamic `readFileSync` import, `node:url` for `fileURLToPath`), and the right browser story needs its own design pass (how the WASM asset is loaded, whether `io: 'fs'` is simply unavailable or swapped for a `FileSystemFileHandle`, bundler integration, Workers vs. browser-main-thread). A follow-up RFC covers it.
+- **Not an exhaustive test matrix.** Runtime coverage (see "Runtime support") is a design-time commitment to web standards, not a per-runtime CI matrix. Node, Bun, and Deno run in CI; browser and edge coverage comes from the standards the code is built on, not per-runtime tests.
 
 ## API
 
 ### The subpath
 
 `@cloudflare/forge/openapi`, a new subpath export on the existing `@cloudflare/forge` package. The subpath is scoped to `openapi` so additional OpenAPI-to-OpenAPI transforms can slot in without another export or renaming.
+
+### Runtime support
+
+The library targets web standards and ships one build that runs in every JavaScript runtime we care about:
+
+| Runtime | `io: 'memory'` | `io: 'fs'` |
+|---|---|---|
+| Node.js (LTS) | ✓ | ✓ |
+| Bun | ✓ | ✓ |
+| Deno | ✓ | ✓ |
+| Cloudflare Workers | ✓ | ✓ with `nodejs_compat` |
+| Deno Deploy / other edges | ✓ | ✗ (rejects cleanly) |
+| Modern browsers | ✓ | ✗ (rejects cleanly) |
+
+The core API — factories, `applyOverlay`, the WASM engine, every type on the surface — reaches only for web standards (`AbortSignal`, `ReadableStream`, `URL`, `Uint8Array`, `TextEncoder`/`Decoder`, `WebAssembly`) and the WASM blob jco emits. No `node:*` import, no `globalThis.process` check, no runtime sniffing at module scope.
+
+`io: 'fs'` is the one escape hatch: when selected, the wrapper *dynamically* imports `node:fs` and `node:url`. In runtimes where those imports fail, the call rejects at the top with a clear `"io: 'fs' not supported in this runtime"` message, leaving the module usable for `io: 'memory'`. A future custom I/O provider (see "Open questions") would let callers bridge `io: 'fs'` to storage that isn't `node:fs` — OPFS in browsers, KV in some edges.
+
+Runtime coverage is a design-time commitment to web standards, not a per-runtime CI matrix (see non-goals). Node, Bun, and Deno run in CI; coverage for the rest comes from building on standards they all implement.
 
 ### `Source`
 
@@ -315,11 +336,15 @@ This addition bumps the WIT world version. Because it is additive and does not c
 - Builds a lookup map of `uri -> bytes` for virtual and inline sources, keyed by exact string URI (case-sensitive; callers on case-insensitive filesystems should normalise).
 - Instantiates a fresh WASM instance per call. Concurrent calls get independent instances with no shared state; the `apply` export is therefore trivially reentrant from the caller's point of view. Instance pooling is possible later as a pure optimisation.
 - Wires the `AbortSignal` with a one-shot `addEventListener('abort', ...)` that rejects the outer promise; the in-flight WASM call is allowed to finish and its result is discarded, then the instance is dropped.
-- Implements the `read-file` host import: consults the lookup map first; when `io: 'fs'`, falls back to `readFileSync(fileURLToPath(uri))` for `file:` URIs; otherwise errors with a message naming the URI and the policy that rejected it.
+- Implements the `read-file` host import: consults the lookup map first; when `io: 'fs'`, falls back to the dynamically-imported `fs.readFileSync(fileURLToPath(uri))` for `file:` URIs; otherwise errors with a message naming the URI and the policy that rejected it.
 - Implements the `emit-diagnostic` host import: converts the WIT `diagnostic` record to the TS `Diagnostic` interface and calls `onDiagnostic` when provided; drops it otherwise.
 - Invokes the WASM `apply` function and parses its output.
 
-The module is maybe 150 lines, built by `scripts/build.mjs` the same way `src/index.ts` is. Targets currently-supported LTS Node.js; both `ReadableStream` and `AbortSignal` are global in every supported release.
+Nothing at module scope reaches for a `node:*` module, `process`, `globalThis.Buffer`, or any runtime-specific global; the module is identical in Node, Deno, Bun, Workers, and browsers. The one Node-coupled branch is inside `io: 'fs'`, and it lives behind a dynamic `await import('node:fs')` / `await import('node:url')` inside the call path, so loading the module in a runtime without those imports is fine — only picking `io: 'fs'` fails, with the message above.
+
+The WASM blob is embedded as base64 in the JS so there's one asset to load (no `fetch('/forge.wasm')` or bundler-specific `.wasm` import to configure). Size cost is acceptable for a library of this shape; a side-car `.wasm` file is a possible future optimisation but adds per-runtime bundler coordination this RFC is trying to avoid.
+
+The module is maybe 150 lines, built by `scripts/build.mjs` the same way `src/index.ts` is. Targets currently-supported LTS Node.js on the CI matrix; because the module uses only web standards, running in Deno, Bun, Workers, and modern browsers follows from the standards themselves, not from per-runtime shims.
 
 ## Delivery
 
@@ -361,7 +386,3 @@ Each PR is small and self-contained; reviewers approve the parts they care about
 - **Typed errors.** This RFC throws plain `Error`s with the engine's message. A typed error hierarchy would need both the Rust library's `Result<_, String>` and the WIT `result<_, string>` to evolve to a typed enum; both are additive and can land later.
 - **Custom I/O provider.** `io: 'custom'` + a caller-supplied `readFile(uri)` function would cover sandboxed environments, in-memory ZIPs, and registry-backed providers. Additive to the current discriminant; no caller change required unless they opt in. Defer until a real caller asks.
 - **Bounded concurrency.** Aggressively cancelled callers can accumulate orphan WASM instances (the in-flight work can't be killed). A small bound ("at most N in-flight instances; new calls reject with `TooManyOverlaysError` beyond that") would cap the damage. Defer until we see real pressure.
-
-## Future work
-
-- **Browser support.** Running `applyOverlay` in a browser bundle is a real goal — in-browser spec editors, docs sites with live overlay preview, Workers-based pipelines all want it. The v1 wrapper is Node-shaped; browser support needs its own design pass (WASM asset loading, whether `io: 'fs'` becomes `io: 'opfs'` via `FileSystemFileHandle`, bundler integration across Vite/webpack/esbuild/Rollup, Workers vs. main-thread). A follow-up RFC will cover it. The current `io` discriminant is forward-compatible: a browser build can simply refuse `io: 'fs'` at the type level by shipping a different `.d.ts`, with no API change for Node callers.
