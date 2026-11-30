@@ -7,7 +7,7 @@ members = ["packages/forge/library"]
 
 [package]
 name = "cloudflare-forge"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 description = "Schema-first OpenAPI code generation and surface tooling."
 license = "Apache-2.0"
@@ -26,6 +26,7 @@ include = [
   "/src/bin/forge/ts/lib/src/**",
   "/Cargo.toml",
   "/README.md",
+  "/packages/forge/CHANGELOG.md",
   "/LICENSE",
 ]
 
