@@ -367,7 +367,12 @@ test('curl: a body with no required fields sends only fields the spec gives an e
                     required: false,
                     type: 'object',
                     children: [
-                      { name: 'enforce_dns_only', required: false, type: 'boolean', apiFieldPath: ['enforce_dns_only'] },
+                      {
+                        name: 'enforce_dns_only',
+                        required: false,
+                        type: 'boolean',
+                        apiFieldPath: ['enforce_dns_only'],
+                      },
                       { name: 'type', required: false, type: 'string', apiFieldPath: ['type'], enumValues: ['A'] },
                       {
                         name: 'ttl',
