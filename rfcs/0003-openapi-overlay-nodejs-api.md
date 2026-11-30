@@ -57,13 +57,13 @@ export type Source =
                                 readonly content: Content };
 
 export const Source: {
-  file(path: string | URL, options?: { cwd?: string | URL }): Source;
+  file(path: string | URL): Source;
   inline(content: Content): Source;
   virtual(path: string | URL, content: Content): Source;
 };
 ```
 
-`Source.file(path)` reads from the real filesystem when the overlay engine needs the content. `path` is either an absolute path string, a `file:` `URL`, or a relative path string with an explicit `cwd` option — bare relative paths throw at construction so the resolution anchor is never left to whichever directory the caller happened to be in. The common ESM "file next to this module" idiom is `Source.file(new URL('./openapi.yaml', import.meta.url))`.
+`Source.file(path)` reads from the real filesystem when the overlay engine needs the content. `path` is either an absolute path string, a `file:` `URL`, or a relative path string — in the last case `applyOverlay` must be called with an explicit `cwd` option (see below), so the resolution anchor is never left to whichever directory the caller happened to be in. The common ESM "file next to this module" idiom is `Source.file(new URL('./openapi.yaml', import.meta.url))`, which needs no `cwd`.
 
 `Source.inline(content)` is in memory and has no path. Because it has no base URI, relative references inside it (`extends: '../spec.yaml'`, relative `$ref`) cannot resolve and the engine errors. Absolute references (`extends: 'file:/abs/path/openapi.yaml'`, or an absolute URI that another source in the same call owns) work fine: they go through the same host import as any other URI and land on disk or in the virtual map. Nothing else in the call can reference the inline source, since it has no URI to point at; the engine identifies it in errors by a generated `urn:forge:inline:<n>` URI, which tells the caller the source was passed inline.
 
@@ -97,6 +97,7 @@ type ApplyOverlayOptions =
     })
   | (CommonOptions & {
       readonly io: 'fs';
+      readonly cwd?: string | URL;
       readonly spec?: Source;
       readonly overlays: readonly Source[];
     });
@@ -114,6 +115,8 @@ The discriminant is required, so every call site documents its I/O policy at the
 **`signal`** is an optional `AbortSignal`. If it's already aborted, the call rejects with `AbortError` without touching the engine. If it fires mid-call, the returned promise rejects with `AbortError`; the in-flight WASM invocation runs to completion in the background (there is no safe way to kill a WASM call mid-execution from JS) and its result is discarded. The fresh-instance-per-call model keeps the discarded run from polluting the next one.
 
 **`onDiagnostic`** is an optional callback invoked synchronously once per diagnostic the engine emits — equivalent to the CLI's non-error log output. Omit it to drop diagnostics entirely; this is the default because most pipeline callers don't want them.
+
+**`cwd`** (only under `io: 'fs'`) is the base that relative `Source.file(...)` paths resolve against. Omit it and any `Source.file('relative/path')` rejects the call at the top with a clear message; absolute paths and `URL` forms don't need it. Scoping the base to the whole call keeps CWD out of individual `Source.file` call sites and makes "did this call read from the right place?" a one-line question for reviewers.
 
 Returns the merged spec as a parsed JavaScript value. Throws with the engine's own error message on failure, prefixed with the overlay URI when the engine omits it on apply-time errors.
 
@@ -139,12 +142,12 @@ applyOverlay({
   overlays: [Source.inline(overlayText)],
 });
 
-// Everything on disk; `io: 'fs'` is the opt-in to touch the filesystem.
-// URL form resolves relative to the current ESM module.
+// Everything on disk, relative to a per-call CWD.
 applyOverlay({
   io: 'fs',
-  spec: Source.file(new URL('./openapi.yaml', import.meta.url)),
-  overlays: [Source.file(new URL('./overlays/fix.yaml', import.meta.url))],
+  cwd: process.cwd(),
+  spec: Source.file('openapi.yaml'),
+  overlays: [Source.file('overlays/fix.yaml')],
 });
 
 // Overlay fetched from a registry, spec on disk via `extends`.
