@@ -68,6 +68,198 @@ test('discovers products from top-level Fern SDK groups and sections from primar
   ]);
 });
 
+test("a request body keeps the spec's own examples: the media type's, else the schema's, and each field's", () => {
+  const operation = (requestBody: Record<string, unknown>) => ({
+    operationId: 'createGadget',
+    tags: ['Gadgets'],
+    'x-fern-sdk-group-name': ['gadgets'],
+    'x-fern-sdk-method-name': 'create',
+    requestBody,
+    responses: { '200': { description: 'ok' } },
+  });
+  const fields = {
+    type: 'object',
+    properties: {
+      name: { type: 'string', example: 'lamp' },
+      lit: { type: 'boolean', examples: [false] },
+      size: { type: 'integer' },
+    },
+  };
+  const build = (requestBody: Record<string, unknown>, components: Record<string, unknown> = {}) => {
+    const source = {
+      openapi: '3.1.0',
+      info: { title: 'Gadgets', version: '1' },
+      components,
+      paths: { '/gadgets': { post: operation(requestBody) } },
+    } as unknown as OpenApiDocumentSchema;
+    const built = buildDocsModel({ source, products: discoverFernProducts(source) });
+    return built.products[0]!.sections[0]!.operations[0]!.requestBody!.representations[0]!;
+  };
+
+  const byRef = build(
+    { content: { 'application/json': { schema: fields, examples: { one: { $ref: '#/components/examples/Lamp' } } } } },
+    { examples: { Lamp: { value: { name: 'desk lamp', lit: true } } } },
+  );
+  assert.deepEqual(byRef.example, { name: 'desk lamp', lit: true });
+  assert.deepEqual(
+    byRef.schema?.children?.map((child) => [child.name, child.example]),
+    [
+      ['name', 'lamp'],
+      ['lit', false],
+      ['size', undefined],
+    ],
+  );
+  assert.deepEqual(
+    build({ content: { 'application/json': { schema: fields, example: { name: 'floor lamp' } } } }).example,
+    { name: 'floor lamp' },
+  );
+  assert.deepEqual(
+    build({ content: { 'application/json': { schema: { ...fields, example: { name: 'from schema' } } } } }).example,
+    { name: 'from schema' },
+  );
+  assert.equal(build({ content: { 'application/json': { schema: fields } } }).example, undefined);
+
+  const wrapped = build(
+    {
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            properties: {
+              mode: { allOf: [{ $ref: '#/components/schemas/Mode' }] },
+              config: { allOf: [{ $ref: '#/components/schemas/Config' }], example: { tls: false } },
+              colour: {
+                oneOf: [
+                  { type: 'string', enum: ['red', 'blue'], example: 'blue' },
+                  { type: 'integer', enum: [1] },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+    {
+      schemas: {
+        Mode: { type: 'string', enum: ['managed', 'invisible'], example: 'invisible' },
+        Config: { type: 'object', example: { tls: true } },
+      },
+    },
+  );
+  assert.deepEqual(
+    wrapped.schema?.children?.map((child) => [child.name, child.example]),
+    [
+      ['mode', 'invisible'],
+      ['config', { tls: false }],
+      ['colour', 'blue'],
+    ],
+  );
+
+  assert.equal(
+    build({
+      content: { 'application/json': { schema: { ...fields, example: { name: 'from schema' } }, example: null } },
+    }).example,
+    null,
+  );
+
+  const hidden = {
+    type: 'object',
+    properties: {
+      visible: { type: 'string' },
+      secret: { type: 'string', 'x-fern-ignore': true },
+      nested: {
+        type: 'object',
+        properties: { shown: { type: 'string' }, hiddenToo: { type: 'string', 'x-fern-ignore': true } },
+        example: { shown: 'a', hiddenToo: 'b' },
+      },
+    },
+  };
+  const pruned = build({
+    content: { 'application/json': { schema: hidden, example: { visible: 'yes', secret: 'hidden' } } },
+  });
+  assert.deepEqual(pruned.example, { visible: 'yes' });
+  assert.deepEqual(pruned.schema?.children?.find((child) => child.name === 'nested')?.example, { shown: 'a' });
+});
+
+test('an operation marked x-fern-ignore is left out unless includeIgnoredOperations keeps it', () => {
+  const source = {
+    openapi: '3.1.0',
+    info: { title: 'Gadgets', version: '1' },
+    paths: {
+      '/gadgets': {
+        get: {
+          operationId: 'listGadgets',
+          tags: ['Gadgets'],
+          'x-fern-sdk-group-name': ['gadgets'],
+          'x-fern-sdk-method-name': 'list',
+          responses: { '200': { description: 'ok' } },
+        },
+      },
+      '/archive': {
+        get: {
+          operationId: 'listArchive',
+          tags: ['Archive'],
+          'x-fern-ignore': true,
+          'x-fern-sdk-group-name': ['gadgets'],
+          'x-fern-sdk-method-name': 'archive',
+          responses: { '200': { description: 'ok' } },
+        },
+      },
+    },
+  } as unknown as OpenApiDocumentSchema;
+  const sectionTags = (products: ReturnType<typeof discoverFernProducts>) =>
+    products.flatMap((product) => product.sections.map((section) => section.tag));
+  assert.deepEqual(sectionTags(discoverFernProducts(source)), ['Gadgets']);
+  const kept = discoverFernProducts(source, { includeIgnoredOperations: true });
+  assert.deepEqual(sectionTags(kept), ['Archive', 'Gadgets']);
+  const slugs = (opts: Partial<BuildOptions>) =>
+    buildDocsModel({ source, products: kept, ...opts }).products.flatMap((product) =>
+      product.sections.flatMap((section) => section.operations.map((operation) => operation.operationId)),
+    );
+  assert.throws(() => slugs({}), /matches no operation|section/);
+  assert.deepEqual(slugs({ includeIgnoredOperations: true }).sort(), ['listArchive', 'listGadgets']);
+  assert.deepEqual(
+    slugs({
+      includeIgnoredOperations: true,
+      isOperationHidden: (operation) => operation.operationId === 'listArchive',
+    }),
+    ['listGadgets'],
+  );
+});
+
+test('a kept operation wins a URL it shares with one marked x-fern-ignore', () => {
+  const listing = (operationId: string, path: string, ignored: boolean) => ({
+    [path]: {
+      get: {
+        operationId,
+        tags: ['Gadgets'],
+        ...(ignored ? { 'x-fern-ignore': true } : {}),
+        'x-fern-sdk-group-name': ['gadgets'],
+        'x-fern-sdk-method-name': 'list',
+        responses: { '200': { description: 'ok' } },
+      },
+    },
+  });
+  const source = {
+    openapi: '3.1.0',
+    info: { title: 'Gadgets', version: '1' },
+    paths: { ...listing('listLegacy', '/legacy/gadgets', true), ...listing('listGadgets', '/gadgets', false) },
+  } as unknown as OpenApiDocumentSchema;
+  const products = discoverFernProducts(source, { includeIgnoredOperations: true });
+  const warnings: string[] = [];
+  const built = buildDocsModel({
+    source,
+    products,
+    includeIgnoredOperations: true,
+    onWarning: (w) => warnings.push(w),
+  });
+  const ids = built.products.flatMap((product) =>
+    product.sections.flatMap((section) => section.operations.map((operation) => operation.operationId)),
+  );
+  assert.deepEqual(ids, ['listGadgets']);
+  assert.deepEqual(warnings, []);
+});
+
 test('discovered alias groups may expose one operation under multiple products', () => {
   const source: OpenApiDocumentSchema = {
     paths: {

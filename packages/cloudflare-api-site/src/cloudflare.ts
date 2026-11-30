@@ -72,6 +72,61 @@ const ACRONYMS = new Set([
   'html',
   'css',
   'id',
+  // Products and sections. Each is written in capitals by the spec's descriptions or the
+  // Stainless reference; a plural adds a lower-case s (`custom-csrs` → "Custom CSRs").
+  'acm',
+  'as112',
+  'aspa',
+  'ast',
+  'bgp',
+  'c2pa',
+  'casb',
+  'cf1',
+  'cmb',
+  'cni',
+  'cors',
+  'cps',
+  'csam',
+  'csr',
+  'ct',
+  'cws',
+  'dcv',
+  'dex',
+  'dlp',
+  'dls',
+  'edns',
+  'gre',
+  'iam',
+  'ipfs',
+  'iqi',
+  'isp',
+  'jit',
+  'kex',
+  'lan',
+  'loa',
+  'mcp',
+  'mfa',
+  'ohttp',
+  'os',
+  'pcap',
+  'roa',
+  'rpki',
+  'rum',
+  'saml',
+  'scim',
+  'sfu',
+  'sql',
+  'ssh',
+  'sso',
+  'syn',
+  'tcp',
+  'tld',
+  'turn',
+  'vpc',
+  'wan',
+  'warp',
+  'whois',
+  'zsk',
 ]);
 
 function humanizeWord(word: string): string {
@@ -141,19 +196,27 @@ function isEmptyObject(value: unknown): boolean {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.keys(value).length === 0;
 }
 
+function hasAuthoredExample(schema: SnippetParam | undefined): boolean {
+  for (let shape = schema; shape; shape = shape.children?.length ? undefined : shape.variants?.[0]) {
+    if (shape.example !== undefined) return true;
+  }
+  return false;
+}
+
 /**
  * The JSON a sample sends: the body's required fields, or, when the spec marks
  * none (as for many create and update bodies), the first option's top-level
- * fields, so the sample shows the body's shape instead of `{}`.
+ * fields that have a spec example, else `{}`.
  */
 function sampleBody(schema: SnippetParam): unknown {
   const required = placeholderValue(schema);
-  if (!isEmptyObject(required)) return required;
+  if (!isEmptyObject(required) || hasAuthoredExample(schema)) return required;
   let shape = schema;
   while (!shape.children?.length && shape.variants?.[0]) shape = shape.variants[0];
-  const fields = (shape.children ?? []).filter((field) => (field.apiFieldPath?.length ?? 1) <= 1);
-  if (fields.length === 0) return required;
-  return Object.fromEntries(fields.map((field) => [field.name, placeholderValue(field)]));
+  const fields = (shape.children ?? []).filter(
+    (field) => (field.apiFieldPath?.length ?? 1) <= 1 && field.example !== undefined,
+  );
+  return Object.fromEntries(fields.map((field) => [field.name, field.example]));
 }
 
 /** Headers a curl sample already sends, or that the token it shows stands in for. */
@@ -183,9 +246,14 @@ const renderCurl: SnippetRenderer = ({ op }) => {
     if (!representation || isMultipartMediaType(representation.mediaType)) return null;
     args.push(`-H ${shellSingleQuote(`Content-Type: ${representation.mediaType}`)}`);
     if (isJsonMediaType(representation.mediaType)) {
-      if (representation.schema) {
+      if (representation.example !== undefined) {
+        args.push(`-d ${shellSingleQuote(JSON.stringify(representation.example))}`);
+      } else if (representation.schema) {
         args.push(`-d ${shellSingleQuote(JSON.stringify(sampleBody(representation.schema)))}`);
       } else args.push('--data-binary @request-body.json');
+    } else if (typeof representation.example === 'string') {
+      const flag = representation.example.startsWith('@') ? '--data-binary' : '--data-raw';
+      args.push(`${flag} ${shellSingleQuote(representation.example)}`);
     } else {
       args.push('--data-binary @request-body');
     }

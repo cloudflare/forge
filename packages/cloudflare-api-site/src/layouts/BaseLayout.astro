@@ -10,18 +10,23 @@ import {
   withBase,
 } from "@cloudflare/nimbus-docs/runtime";
 import AgentDirective from "@/components/AgentDirective.astro";
+import Footer from "@/components/footer/Footer.astro";
 import NimbusHead from "@cloudflare/nimbus-docs/components/NimbusHead.astro";
 import type { BasePageProps } from "@cloudflare/nimbus-docs/types";
+import { OG_CARD_META, OG_CARD_SIZE, ogCardPath, ogCardVersion, type OgCard } from "@/og/card";
 
-type Props = BasePageProps;
+type Props = BasePageProps & {
+  ogCard?: OgCard;
+};
 
 const {
   title,
   description,
   noindex,
   markdownUrl,
-  socialImage,
-  socialImageSize,
+  socialImage: pageSocialImage,
+  socialImageSize: pageSocialImageSize,
+  ogCard,
   lastUpdated,
   head: pageHead = [],
   collection,
@@ -56,6 +61,11 @@ const resolvedMarkdownUrl =
   basedMarkdownUrl && Astro.site
     ? new URL(basedMarkdownUrl, Astro.site).href
     : basedMarkdownUrl;
+const pagePath = Astro.url.pathname.slice(baseUrl.replace(/\/$/, "").length) || "/";
+const socialImage =
+  pageSocialImage ??
+  (ogCard ? `${ogCardPath(pagePath)}?v=${ogCardVersion(ogCard)}` : ogCardPath("/"));
+const socialImageSize = pageSocialImageSize ?? (pageSocialImage ? undefined : OG_CARD_SIZE);
 ---
 
 <!doctype html>
@@ -69,23 +79,25 @@ const resolvedMarkdownUrl =
         const KEY = "ui-mode";
         const media = window.matchMedia("(prefers-color-scheme: dark)");
         // A choice storage refused, kept until the page unloads.
+        const isPref = (v) => v === "light" || v === "dark" || v === "auto";
         let unsaved = null;
 
         const readPref = () => {
           if (unsaved) return unsaved;
           try {
             const v = localStorage.getItem(KEY);
-            return v === "dark" || v === "light" ? v : null;
+            return isPref(v) ? v : "auto";
           } catch {
-            return null;
+            return "auto";
           }
         };
 
-        const resolveMode = () => readPref() ?? (media.matches ? "dark" : "light");
+        const resolveMode = (pref) => (pref === "auto" ? (media.matches ? "dark" : "light") : pref);
 
         const applyTheme = () => {
           const root = document.documentElement;
-          const mode = resolveMode();
+          const pref = readPref();
+          const mode = resolveMode(pref);
           const switching = root.style.colorScheme !== "" && root.style.colorScheme !== mode;
           const still = switching ? document.createElement("style") : null;
           if (still) {
@@ -95,25 +107,22 @@ const resolvedMarkdownUrl =
           if (mode === "dark") root.setAttribute("data-mode", "dark");
           else root.removeAttribute("data-mode");
           root.style.colorScheme = mode;
-          document.querySelectorAll("[data-nb-theme-toggle]").forEach((b) => {
-            b.setAttribute("data-nb-state", mode);
-            b.setAttribute("aria-pressed", String(mode === "dark"));
-          });
+          root.setAttribute("data-nb-pref", pref);
           // Two frames: the next one is drawn with transitions off.
           if (still) requestAnimationFrame(() => requestAnimationFrame(() => still.remove()));
         };
 
         applyTheme();
         media.addEventListener("change", () => {
-          if (!readPref()) applyTheme();
+          if (readPref() === "auto") applyTheme();
         });
         window.addEventListener("storage", (e) => {
           if (e.key === KEY) applyTheme();
         });
 
-        // The toggle passes a mode only when storage refused it.
-        window.__nbApplyTheme = (mode) => {
-          if (mode === "dark" || mode === "light") unsaved = mode;
+        // The toggle passes a preference only when storage refused it.
+        window.__nbApplyTheme = (pref) => {
+          if (isPref(pref)) unsaved = pref;
           applyTheme();
         };
       })();
@@ -133,6 +142,7 @@ const resolvedMarkdownUrl =
       apiVersion={apiVersion}
       coordinate={coordinate}
     />
+    {ogCard && <meta name={OG_CARD_META} content={JSON.stringify(ogCard)} />}
     {/* NimbusHead links favicon.ico; add the square PNG used by cloudflare.com. */}
     <link
       rel="icon"
@@ -152,6 +162,7 @@ const resolvedMarkdownUrl =
       <AgentDirective markdownUrl={resolvedMarkdownUrl ?? null} llmsUrl={llmsUrl} />
     )}
     <slot />
+    <Footer />
 
     <script>
       import { codeCopy, headingAnchors } from "@cloudflare/nimbus-docs/client";

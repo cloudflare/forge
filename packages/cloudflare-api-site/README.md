@@ -93,10 +93,12 @@ approved zone mapping.
   and 301s the retired Stainless site's URLs.
 - `src/stainless-redirects.ts` plans the Stainless redirects and resolves them
   per request.
-- `src/command-reference/`, `src/command-sidebar.ts`, `src/pages/tooling/`, and
-  `src/pages/[product]/tooling/` own the `cf` command pages. They render on
-  request, inside `CommandPage.astro`, with the same API sidebar as the API
-  pages (`ApiNavigation.astro`), opened at the overview or the command's product.
+- `src/command-reference/`, `src/command-sidebar.ts` and `src/pages/tooling/` own
+  the `cf` command pages: a `tooling` page collection, so Nimbus serves their
+  Markdown versions, `llms.txt` and sitemap entries. Every command is at
+  `/tooling/<command path>/`. They render on request, inside `CommandPage.astro`,
+  with the same API sidebar as the API pages (`ApiNavigation.astro`), opened at
+  the overview or the command's product.
   The catalog in `src/command-reference/_generated/` is copied from
   `cloudflare/cf`; replace it to refresh the commands.
 - `src/components/ui/` holds the Nimbus starter components the site owns,
@@ -182,6 +184,32 @@ Terraform natively, remove it:
    `packages/cloudflare-api-site/src/generated` from `.oxfmtrc.json`.
 6. Run `pnpm install`, then `test`, `check`, and `test:e2e`.
 
+## Home
+
+`/api/` is laid out as the developers.cloudflare.com home: its content
+container, hero, page grid and section headings. These files take their parts
+from [cloudflare-docs](https://github.com/cloudflare/cloudflare-docs) (MIT),
+cut to what the home uses, each with a header naming its source:
+
+- `src/components/landing/StructuralGrid.astro` and `FullPageLines.astro`: the
+  page grid, in the docs' `--nb-grid-line` colours (`src/styles/globals.css`).
+- `src/components/ui/api-layout/ApiHomeHero.astro`: the hero.
+- `src/components/ui/button`: the hero's and the header's buttons.
+- `src/components/CopyPromptButton.astro` and `public/icons/agents/`: the
+  copy-prompt button, with the docs' agent-setup prompt.
+
+## Footer
+
+Every page ends with the developers.cloudflare.com footer: Cloudflare's link
+columns, then the copyright, the legal links and "Your privacy choices"
+(`src/components/footer/`). The links are a copy of cloudflare-docs'
+`src/util/footer.ts`, so they change when that file does. "Your privacy
+choices" is the consent manager developers.cloudflare.com uses, loaded from
+`ot.www.cloudflare.com`; it shows its cookie banner on a first visit, and uses
+its test configuration on any host but developers.cloudflare.com. The banner and
+its preferences panel take cloudflare-docs' styles (`onetrust.css`) and focus
+handling (`onetrust-focus.client.ts`), copied from that repo.
+
 ## Routes
 
 API pages render on request under `/api/`. Products, resources, and
@@ -204,6 +232,34 @@ Agent routes:
 /api/llms-full.txt
 /api/zero-trust/devices/ip-profiles/methods/list/index.md
 ```
+
+## Share cards
+
+Each page's `og:image` is its own card at `/api/og/<route>.png`
+(`/api/og/index.png` for the home), drawn on request in the Worker with the
+developers.cloudflare.com card design. An operation's card shows its method and
+path, a `cf` command's its usage, the home its base URL, and a section the
+product it belongs to and how many operations and sections it holds. Pages
+without their own card, such as the 404 page, use the home's.
+
+A page writes its card into an `og-card` meta tag and adds a version to the
+image URL (`?v=<hash>`). The card route renders the page, reads the tag, and
+draws it with satori (`workers-og`), so a card always matches its page. A card
+requested at its page's version is cached for a year; any other is cached for
+five minutes.
+
+Titles are set in FT Kunst Grotesk, as on developers.cloudflare.com. The font is
+licensed, so it isn't in this repository: the Worker reads it from the
+`PRIVATE_ASSETS` R2 binding (bucket `api-docs-private`, key
+`fonts/KunstGrotesk-Medium.ttf`). Without it, titles are set in Inter and cards
+aren't cached long-term. The `X-OG-Image` response header says which font drew
+a card. To add the font:
+
+```sh
+cf r2 objects put fonts/KunstGrotesk-Medium.ttf --bucket-name api-docs-private --file KunstGrotesk-Medium.ttf --content-type font/ttf
+```
+
+Add `--local` to load it into the bucket `pnpm dev` uses.
 
 ## Stainless redirects
 
@@ -251,9 +307,17 @@ package's README says how to run it.
 Each build gives an operation the snippets of the old method page the snapshot
 maps to its operationId, the page that redirects to it. When several old pages
 map to one operation, such as account and zone variants, the first by path
-wins, and the build warns with their count. An operation with no old page, or
-whose page had no snippet in a language, shows a comment in that language
-saying the SDK lacks it (`// This operation is not available in the Go SDK.`).
+wins, and the build warns with their count.
+
+An operation's language picker lists only the samples it has: `cf` when the CLI
+has a command for it, curl, each SDK whose old page had a snippet, and Terraform
+when a resource or data source calls it. A reader whose saved language a page
+lacks sees that page's first sample, and keeps the saved language for the next.
+
+Operations the spec marks `x-fern-ignore` get pages too (`includeIgnoredOperations`
+in `prepareForgeSpec`). The flag tells Forge's generators to make no method, so
+such an operation has no `cf` command; the published SDKs, generated elsewhere,
+still have most of them, so their old snippets are shown.
 
 `src/stainless-snippets.ts` reads the file and maps it, and `prepareForgeApi`
 adds the samples to `x-codeSamples`. The `typescript`, `python` and `go` targets
@@ -273,6 +337,33 @@ Once Forge generates its own SDK samples, remove these:
 3. Point the `typescript`, `python` and `go` renderers in `src/cloudflare.ts` at
    Forge's samples, and drop the SDK samples test in `e2e/site.e2e.ts` if they
    change.
+
+## Account-or-zone operations
+
+The spec documents 138 operations on paths that start
+`/{account_or_zone}/{account_or_zone_id}/`, one operation for both the account
+and the zone form. They carry no `operationId` and no SDK names, so the site
+would have no page for them, and Rulesets would have none at all.
+
+Until the spec names them, `src/merged-operations.json` does: for each method
+and path, the `operationId`, SDK group and method, and tags of the account
+operation it replaced, as the spec named it on 2026-11-11, with the zone
+operation's `operationId` as an alias. `nameMergedOperations` in
+`src/forge-api.ts` adds these to operations that have no `operationId`, and
+changes nothing else: the path, parameters, body and samples are the spec's,
+the `cf` CLI's and the Stainless site's. Each page takes the URL of the old
+account page, and the old zone page redirects to it through the alias.
+
+An `operationId`, tag or SDK name the spec gives is kept; only missing ones are
+filled, and an id the spec uses for another operation is never taken (the build
+warns instead). The zone page's SDK samples show beside the account page's, as
+"(account)" and "(zone)".
+
+Once the spec gives these operations their own names, delete
+`nameMergedOperations` and its call. Keep `src/merged-operations.json`,
+`withOperationAliases`, `mergedOperationSnippets` and `addZoneSamples`: they
+follow each endpoint by method and path, so old links and samples still find
+it.
 
 ## Run it
 
@@ -310,6 +401,14 @@ Build-time environment variables:
 - `FORGE_OPENAPI_RELEASE`: a release tag such as `openapi@<api-schemas-commit>`,
   to build against that exact spec, as a release-triggered deploy does.
 - `FORGE_OPENAPI_SPEC`: a spec file, to build from it instead of a release.
+- `SITE_URL`: the origin the reference is published at, such as
+  `https://developers.cloudflare.com`. Canonical URLs, `og:url`, the share
+  cards' `og:image`, the sitemap and the links in `llms.txt` and the Markdown
+  versions use it. Without it,
+  builds use `https://docs.cf-api-docs.workers.dev`. At cutover, set it in the
+  `docs` Worker's Workers Builds variables and as a repository variable for
+  `deploy-docs.yml`, when `/api/*` on that origin is routed to the Worker, then
+  rebuild: it's read at build time.
 - `INTERNAL_SITE_DOMAIN`: an internal deployment's hostname. Astro trusts the
   `X-Forwarded-Host` header only for hosts in
   [`security.allowedDomains`](https://docs.astro.build/en/reference/configuration-reference/#securityalloweddomains):

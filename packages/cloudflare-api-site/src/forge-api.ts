@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { ApiSpec, ApiVersionSpec } from '@cloudflare/nimbus-docs/types';
+import { z } from 'astro/zod';
 import {
   buildFernContent,
   defineFernManifest,
@@ -34,6 +35,7 @@ export const TERRAFORM_EXTENSION = 'x-cloudflare-terraform';
 const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
 /** Product slugs Nimbus keeps for its own pages → the slug the product publishes under; the old URLs redirect. */
 const MOVED_PRODUCT_SLUGS: Record<string, string> = { tags: 'tagging' };
+const TAG_SPELLINGS: Record<string, string> = { brand_protection: 'Brand Protection' };
 const SLUG_SEGMENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** SDK method names that lead a resource's operations, in reading order; the rest follow in spec order. */
 const LIFECYCLE = ['list', 'get', 'create', 'update', 'edit', 'delete'];
@@ -55,6 +57,29 @@ function nimbusOperationId(operationId: string): string {
 /** Where Nimbus serves a product or resource page: today's URL, with moved products renamed. */
 function sectionPath(productSlug: string, slugs: string[] = []): string {
   return `/${[MOVED_PRODUCT_SLUGS[productSlug] ?? productSlug, ...slugs].join('/')}/`;
+}
+
+const TOKEN_GROUP_EXTENSION = 'x-api-token-group';
+
+const tokenPermissionsSchema = z
+  .array(z.string().trim().min(1))
+  .min(1)
+  .transform((names) => {
+    const coded = names.map((name) => {
+      const fence = '`'.repeat(Math.max(0, ...(name.match(/`+/g) ?? []).map((run) => run.length)) + 1);
+      return name.includes('`') ? `${fence} ${name} ${fence}` : `${fence}${name}${fence}`;
+    });
+    return `Accepted token permissions (at least one required): ${coded.join(', ')}.`;
+  });
+
+/**
+ * The API token permissions that can call an operation, any one of which is enough, as a sentence
+ * for its description. In the description, it reaches the page, its Markdown and `llms-full.txt`,
+ * which don't carry vendor extensions.
+ */
+export function tokenPermissions(groups: unknown): string | undefined {
+  const parsed = tokenPermissionsSchema.safeParse(groups);
+  return parsed.success ? parsed.data : undefined;
 }
 
 export interface ForgeProduct {
@@ -269,26 +294,24 @@ export function prepareForgeApi(
         terraformOperationDataSchema,
       );
       if (terraform) op[TERRAFORM_EXTENSION] = terraform;
+      const permissions = tokenPermissions(op[TOKEN_GROUP_EXTENSION]);
+      if (permissions) op.description = [op.description, permissions].filter(Boolean).join('\n\n');
       const snippets = new Map(entry.snippets.map((snippet) => [snippet.targetId, snippet.code]));
       const sdk = sdkSnippets.get(entry.operation.operationId);
-      op['x-codeSamples'] = CLOUDFLARE_TARGETS.flatMap((target) => {
+      const samples = CLOUDFLARE_TARGETS.flatMap((target) => {
         const lang = target.id;
         const code = snippets.get(target.id);
         if (code) return [{ lang, label: target.label, source: code }];
         if (target.id === 'terraform') {
-          return [{ lang, label: target.label, source: terraformSample(terraform) }];
+          return terraform?.declarations.length
+            ? [{ lang, label: target.label, source: terraformSample(terraform) }]
+            : [];
         }
-        if (isStainlessLanguage(target.id)) {
-          return [{ lang, label: target.label, source: sdk?.[target.id] ?? sdkPlaceholder(target.id, target.label) }];
-        }
-        return [
-          {
-            lang,
-            label: target.label,
-            source: `# A ${target.label} example is not available yet.`,
-          },
-        ];
+        const sdkCode = isStainlessLanguage(target.id) ? sdk?.[target.id] : undefined;
+        return sdkCode ? [{ lang, label: target.label, source: sdkCode }] : [];
       });
+      if (samples.length > 0) op['x-codeSamples'] = samples;
+      else delete op['x-codeSamples'];
     }
     if (kept === 0) delete paths[path];
   }
@@ -318,17 +341,11 @@ function isStainlessLanguage(id: string): id is StainlessLanguage {
   return (STAINLESS_LANGUAGES as readonly string[]).includes(id);
 }
 
-/** What an SDK tab shows for an operation the old site had no snippet for, as a comment in its language. */
-function sdkPlaceholder(language: StainlessLanguage, label: string): string {
-  return `${language === 'python' ? '#' : '//'} This operation is not available in the ${label} SDK.`;
-}
-
 /**
  * The Terraform sample, worded as the old site's: every declaration's example
  * (or that it has none), each followed by its import command.
  */
-function terraformSample(terraform: TerraformOperationData | undefined): string {
-  if (!terraform || terraform.declarations.length === 0) return '# This operation is not implemented in Terraform.';
+function terraformSample(terraform: TerraformOperationData): string {
   return terraform.declarations
     .map((declaration) => {
       const parts = [declaration.example?.trimEnd() ?? `# No HCL example is available for ${declaration.name}.`];
@@ -352,8 +369,138 @@ function terraformSample(terraform: TerraformOperationData | undefined): string 
  * redirects the site reads to `.forge/`. Nimbus runs it in Node at each build
  * and dev start, and `astro preview` reuses the last build's result.
  */
+type SpecOperation = Record<string, unknown>;
+
+function mapOperations(
+  source: Record<string, unknown>,
+  map: (operation: SpecOperation, method: string, path: string) => SpecOperation,
+): Record<string, unknown> {
+  const paths = source.paths as Record<string, Record<string, unknown> | undefined> | undefined;
+  if (!paths) return source;
+  return {
+    ...source,
+    paths: Object.fromEntries(
+      Object.entries(paths).map(([path, item]) => [
+        path,
+        item &&
+          Object.fromEntries(
+            Object.entries(item).map(([key, value]) => [
+              key,
+              (HTTP_METHODS as readonly string[]).includes(key) && value && typeof value === 'object'
+                ? map(value as SpecOperation, key, path)
+                : value,
+            ]),
+          ),
+      ]),
+    ),
+  };
+}
+
+export function unifyTagSpellings(source: Record<string, unknown>): Record<string, unknown> {
+  return mapOperations(source, (operation) => {
+    const tags = operation.tags;
+    if (!Array.isArray(tags) || !tags.some((tag) => typeof tag === 'string' && tag in TAG_SPELLINGS)) return operation;
+    return { ...operation, tags: tags.map((tag) => (typeof tag === 'string' ? (TAG_SPELLINGS[tag] ?? tag) : tag)) };
+  });
+}
+
+export interface MergedOperationName {
+  operationId: string;
+  group: string | string[];
+  method: string;
+  tags: string[];
+  aliases?: string[];
+}
+
+export function nameMergedOperations(
+  source: Record<string, unknown>,
+  names: Record<string, MergedOperationName>,
+  onWarning: (message: string) => void = () => {},
+): Record<string, unknown> {
+  const specIds = new Set<string>();
+  mapOperations(source, (operation) => {
+    if (typeof operation.operationId === 'string') specIds.add(operation.operationId);
+    return operation;
+  });
+  return mapOperations(source, (operation, method, path) => {
+    const key = `${method.toUpperCase()} ${path}`;
+    const name = names[key];
+    if (!name) return operation;
+    const named = { ...operation };
+    if (named.operationId === undefined) {
+      if (specIds.has(name.operationId)) {
+        onWarning(`${key}: the spec gives another operation the id "${name.operationId}"; leaving this one unnamed`);
+        return operation;
+      }
+      named.operationId = name.operationId;
+    }
+    if (!Array.isArray(named.tags) || named.tags.length === 0) named.tags = name.tags;
+    named['x-fern-sdk-group-name'] ??= name.group;
+    named['x-fern-sdk-method-name'] ??= name.method;
+    return named;
+  });
+}
+
+export function withOperationAliases(
+  operations: Record<string, string>,
+  operationPages: Record<string, string>,
+  names: Record<string, MergedOperationName>,
+): Record<string, string> {
+  const aliased = { ...operations };
+  for (const [key, name] of Object.entries(names)) {
+    const page = operationPages[key];
+    if (!page) continue;
+    for (const id of [name.operationId, ...(name.aliases ?? [])]) aliased[id] ??= page.slice(1, -1);
+  }
+  return aliased;
+}
+
+export function mergedOperationSnippets(
+  snippets: Map<string, SdkSnippets>,
+  document: Record<string, unknown>,
+  names: Record<string, MergedOperationName>,
+): Map<string, SdkSnippets> {
+  const withNames = new Map(snippets);
+  mapOperations(document, (operation, method, path) => {
+    const name = names[`${method.toUpperCase()} ${path}`];
+    const id = operation.operationId;
+    if (!name || typeof id !== 'string' || withNames.has(id)) return operation;
+    const own = snippets.get(name.operationId);
+    if (own) withNames.set(id, own);
+    return operation;
+  });
+  return withNames;
+}
+
+export function addZoneSamples(
+  document: Record<string, unknown>,
+  snippets: Map<string, SdkSnippets>,
+  names: Record<string, MergedOperationName>,
+): Record<string, unknown> {
+  return mapOperations(document, (operation, method, path) => {
+    const name = names[`${method.toUpperCase()} ${path}`];
+    const zone = name?.aliases?.map((alias) => snippets.get(alias)).find(Boolean);
+    const samples = operation['x-codeSamples'];
+    if (!zone || !Array.isArray(samples)) return operation;
+    return {
+      ...operation,
+      'x-codeSamples': (samples as { lang: string; label: string; source: string }[]).flatMap((sample) => {
+        const zoneSource = isStainlessLanguage(sample.lang) ? zone[sample.lang] : undefined;
+        if (!zoneSource || zoneSource === sample.source) return [sample];
+        return [
+          { ...sample, label: `${sample.label} (account)` },
+          { lang: sample.lang, label: `${sample.label} (zone)`, source: zoneSource },
+        ];
+      }),
+    };
+  });
+}
+
 export function prepareForgeSpec(source: Record<string, unknown>): Record<string, unknown> {
-  const document = hoistForgeCommands(source);
+  const mergedNames = readMergedOperationNames();
+  const document = hoistForgeCommands(
+    nameMergedOperations(unifyTagSpellings(source), mergedNames, (message) => console.warn(`[forge-api] ${message}`)),
+  );
   const data = buildFernContent({
     source: { kind: 'snapshots', snapshots: [{ id: air.wire, source: document, label: air.label, default: true }] },
     manifest,
@@ -361,13 +508,16 @@ export function prepareForgeSpec(source: Record<string, unknown>): Record<string
     formatIdentifier: cloudflareFormatIdentifier,
     operationRoutingPreference: cloudflareOperationRoutingPreference,
     isOperationHidden: hasRemovedForgeOperationFields,
+    includeIgnoredOperations: true,
     snippets: cloudflareSnippets,
     extensions: [forgeExtension(), cloudflareTerraformExtension],
     onWarning: (message) => console.warn(`[forge-api] ${message}`),
   });
   const snapshot = readStainlessSnapshot();
-  const prepared = prepareForgeApi(document, data, air.wire, readStainlessSnippets(snapshot));
-  assertToolingRouteNamespace(prepared.products, Object.values(prepared.operations));
+  const snippets = readStainlessSnippets(snapshot);
+  const prepared = prepareForgeApi(document, data, air.wire, mergedOperationSnippets(snippets, document, mergedNames));
+  prepared.document = addZoneSamples(prepared.document, snippets, mergedNames);
+  assertToolingRouteNamespace(prepared.products);
 
   const dir = new URL('../.forge/', import.meta.url);
   mkdirSync(dir, { recursive: true });
@@ -375,8 +525,19 @@ export function prepareForgeSpec(source: Record<string, unknown>): Record<string
   writeFileSync(new URL('redirects.json', dir), JSON.stringify(prepared.redirects, null, 2));
   writeFileSync(new URL('endpoint-counts.json', dir), JSON.stringify(prepared.endpointCounts));
   writeFileSync(new URL('operation-pages.json', dir), JSON.stringify(prepared.operationPages));
-  writeStainlessRedirects(snapshot, prepared, dir);
+  writeStainlessRedirects(
+    snapshot,
+    { ...prepared, operations: withOperationAliases(prepared.operations, prepared.operationPages, mergedNames) },
+    dir,
+  );
   return prepared.document;
+}
+
+function readMergedOperationNames(): Record<string, MergedOperationName> {
+  const file = JSON.parse(readFileSync(new URL('./merged-operations.json', import.meta.url), 'utf8')) as {
+    operations: Record<string, MergedOperationName>;
+  };
+  return file.operations;
 }
 
 /** The Nimbus `api` entry, reading `spec`; `prepareForgeSpec` is its transform. */

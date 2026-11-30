@@ -1,5 +1,9 @@
 import { expect, test } from '@playwright/test';
 
+test.beforeEach(async ({ page }) => {
+  await page.route('https://ot.www.cloudflare.com/**', (route) => route.abort());
+});
+
 const operation = '/api/zero-trust/devices/ip-profiles/methods/list/';
 
 test.describe('routes', () => {
@@ -41,7 +45,8 @@ test.describe('routes', () => {
     ['/api/llms.txt', 200, 'text/plain'],
     ['/api/zero-trust/llms.txt', 200, 'text/plain'],
     ['/api/tooling/', 200, 'text/html'],
-    ['/api/d1/tooling/migrations/list/', 200, 'text/html'],
+    ['/api/tooling/d1/migrations/list/', 200, 'text/html'],
+    ['/api/tooling/llms.txt', 200, 'text/plain'],
     ['/api/.well-known/ard.json', 200, 'application/json'],
     ['/api/nope.txt', 404, 'text/html'],
   ];
@@ -60,20 +65,21 @@ test.describe('routes', () => {
   }
 });
 
-test("home keeps its title, description and the sidebar's top entries", async ({ page }) => {
+test("home keeps its title and description, opens with its hero, and keeps the sidebar's top entries", async ({
+  page,
+}) => {
   await page.goto('/api/');
   await expect(page).toHaveTitle('API Reference | Cloudflare API');
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     'content',
-    'API reference generated from the Cloudflare OpenAPI spec by Forge.',
+    'Reference for every Cloudflare API endpoint: parameters, request and response schemas, permissions and code samples.',
   );
-  const header = page.locator('main [data-slot="page-header"]');
-  await expect(header.locator('h1')).toHaveText('API Reference');
-  await expect(header.locator('[data-slot="page-description"]')).toHaveText(
-    'API reference generated from the Cloudflare OpenAPI spec by Forge.',
-  );
-  await expect(header).not.toContainText('Welcome to Cloudflare');
-  await expect(page.locator('main')).toContainText("Welcome to Cloudflare's API documentation site");
+  const hero = page.locator('main #hero');
+  await expect(hero.locator('h1')).toHaveText('Cloudflare API Reference');
+  await expect(page.locator('main [data-slot="page-header"]')).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText('Welcome to Cloudflare');
+  await hero.getByRole('link', { name: 'Browse endpoints' }).click();
+  await expect(page.locator('[data-nb-ix-input]')).toBeFocused();
   const nav = page.locator('[data-nb-api-nav]');
   await expect(nav.locator('> ul > li').first().locator('a[href="/api/"]')).toHaveAttribute('aria-current', 'page');
   await expect(nav.locator('> ul > li').nth(1).locator('> details > summary')).toHaveText('Developer Tooling');
@@ -81,12 +87,57 @@ test("home keeps its title, description and the sidebar's top entries", async ({
   await expect(nav.locator('a[href="/api/zero-trust/"]').first()).toBeAttached();
 });
 
+test("the home's Copy prompt copies its prompt, and its marks follow the site's theme", async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.addInitScript(() => localStorage.setItem('ui-mode', 'light'));
+  // Hold the clock so the copied state can't time out before it's checked.
+  await page.clock.install();
+  await page.goto('/api/');
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const button = page.locator('#hero [data-copy-prompt]');
+  await expect(button).toHaveAccessibleName('Copy prompt');
+  await expect(button.locator('img[src$="/claude/light.svg"]')).toBeVisible();
+  await expect(button.locator('img[src$="/claude/dark.svg"]')).toBeHidden();
+  await button.click();
+  await expect(button).toHaveAccessibleName('Prompt copied!');
+  await expect(page.locator('[data-copy-prompt-status]')).toHaveText('Prompt copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await button.getAttribute('data-copy-prompt'));
+});
+
+test("the home's endpoint browser filters inside its card, which keeps its place and size", async ({ page }) => {
+  // Without motion, "Browse endpoints" lands at once, so the field's place is final.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/api/');
+  await page.locator('#hero').getByRole('link', { name: 'Browse endpoints' }).click();
+  const input = page.locator('[data-nb-ix-input]');
+  await expect(input).toBeFocused();
+  await expect.poll(() => input.evaluate((el) => Math.round(el.getBoundingClientRect().top))).toBeLessThan(150);
+  const top = await input.evaluate((el) => el.getBoundingClientRect().top);
+  const body = page.locator('[data-nb-ix-body]');
+  const height = await body.evaluate((el) => el.clientHeight);
+  await input.pressSequentially('zzzzqq');
+  await expect(page.locator('[data-nb-ix-note]')).toHaveText('No endpoints match.');
+  expect(await input.evaluate((el) => el.getBoundingClientRect().top)).toBeCloseTo(top, 0);
+  expect(await body.evaluate((el) => el.clientHeight)).toBe(height);
+});
+
+test("the home's later parts keep the page header, without the hero or the home's grid", async ({ page }) => {
+  await page.goto('/api/');
+  const next = await page.locator('[data-nb-ix-more]').getAttribute('href');
+  expect(next).toBeTruthy();
+  await page.goto(next!);
+  await expect(page.locator('main [data-slot="page-header"] h1')).toContainText('endpoints');
+  await expect(page.locator('main #hero')).toHaveCount(0);
+  await expect(page.locator('main > [aria-hidden="true"]')).toHaveCount(0);
+});
+
 test('a product with commands lists its Developer Tooling group', async ({ page }) => {
   await page.goto('/api/d1/');
   const group = page
     .locator('details[data-nb-nav-group="tags.d1"] > ul > li > details')
     .filter({ has: page.locator('summary', { hasText: 'Developer Tooling' }) });
-  await expect(group.locator('a[href^="/api/d1/tooling/"]').first()).toBeAttached();
+  await expect(group.locator('a[href^="/api/tooling/d1/"]').first()).toBeAttached();
 });
 
 test('operation page renders the operation, its samples, its response example and the version', async ({ page }) => {
@@ -181,10 +232,10 @@ test('a resource page lists its endpoints, then its child resources', async ({ p
   await page.goto('/api/zero-trust/devices/');
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     'content',
-    'Devices API resources and endpoints.',
+    'Devices endpoints in Zero Trust: List devices, Get device, Update device and 2 more.',
   );
   const headings = page.locator('main h2');
-  await expect(headings.nth(0)).toHaveText(/^Endpoints\s*4 endpoints$/);
+  await expect(headings.nth(0)).toHaveText(/^Endpoints\s*5 endpoints$/);
   await expect(headings.nth(1)).toHaveText(/^Resources\s*\d+ resources$/);
   await expect(page.locator('main a[href="/api/zero-trust/devices/ip-profiles/"]')).toHaveText(
     /^IP Profiles\s*\d+\s*endpoints?$/,
@@ -232,26 +283,36 @@ test('an empty object body still shows its Request body section', async ({ page 
   await expect(body).toContainText('No documented fields.');
 });
 
-test('command pages keep their URLs with the command sidebar', async ({ page }) => {
-  await page.goto('/api/d1/tooling/migrations/list/');
+test('a command page marks itself in the sidebar, its groups open', async ({ page }) => {
+  await page.goto('/api/tooling/d1/migrations/list/');
   await expect(page.locator('h1')).toBeVisible();
-  await expect(page.locator('a[href="/api/tooling/"]').first()).toBeAttached();
+  const current = page.locator('[data-nb-api-nav] a[aria-current="page"]');
+  await expect(current).toHaveCount(1);
+  await expect(current).toHaveAttribute('href', '/api/tooling/d1/migrations/list/');
+  await expect(current).toBeVisible();
+  await page.goto('/api/tooling/deploy/');
+  await expect(page.locator('[data-nb-api-nav] a[aria-current="page"]')).toHaveAttribute(
+    'href',
+    '/api/tooling/deploy/',
+  );
 });
 
 test('command pages have a Markdown version, listed in llms.txt', async ({ page, request }) => {
-  await page.goto('/api/d1/tooling/migrations/list/');
+  await page.goto('/api/tooling/d1/migrations/list/');
   await expect(page.getByRole('link', { name: 'View as Markdown' })).toHaveAttribute(
     'href',
-    '/api/d1/tooling/migrations/list/index.md',
+    '/api/tooling/d1/migrations/list/index.md',
   );
-  const markdown = await request.get('/api/d1/tooling/migrations/list/index.md');
+  const markdown = await request.get('/api/tooling/d1/migrations/list/index.md');
   expect(markdown.headers()['content-type']).toContain('text/markdown');
   const body = await markdown.text();
   expect(body).toContain('# List');
   expect(body).toContain('cf d1 migrations list');
   const llms = await (await request.get('/api/llms.txt')).text();
-  expect(llms).toContain('## Developer tooling');
-  expect(llms).toContain('/api/d1/tooling/migrations/list/index.md');
+  expect(llms).toContain('/api/tooling/llms.txt');
+  expect(llms).not.toContain('/tooling/deploy/index.md');
+  const tooling = await (await request.get('/api/tooling/llms-full.txt')).text();
+  expect(tooling).toContain('cf d1 migrations list');
 });
 
 test('the tooling directory has a Markdown version listing its commands', async ({ page, request }) => {
@@ -262,16 +323,18 @@ test('the tooling directory has a Markdown version listing its commands', async 
   const body = await markdown.text();
   expect(body).toContain('# Developer Tooling');
   expect(body).toContain('/api/tooling/deploy/index.md');
+  expect(body).not.toContain('/api/api/');
+  expect(body).not.toContain('cf d1 migrations');
 });
 
 test('the sidebar filter finds cf commands beside API pages', async ({ page }) => {
   await page.goto('/api/tooling/');
   await page.getByPlaceholder('Filter sidebar').first().fill('migrations list');
   const results = page.locator('[data-nb-nav-results] a');
-  await expect(results.filter({ hasText: 'cf d1 migrations list' })).toHaveAttribute(
-    'href',
-    '/api/d1/tooling/migrations/list/',
-  );
+  const result = results.filter({ hasText: 'cf d1 migrations list' });
+  await expect(result).toHaveAttribute('href', '/api/tooling/d1/migrations/list/');
+  await result.click();
+  await expect(page).toHaveURL(/\/api\/tooling\/d1\/migrations\/list\/$/);
 });
 
 test('sidebar filter results look like tree rows and open at the top', async ({ page }) => {

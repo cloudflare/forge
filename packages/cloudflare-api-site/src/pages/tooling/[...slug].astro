@@ -1,0 +1,49 @@
+---
+import { getCollectionPage } from '@cloudflare/nimbus-docs/runtime';
+import CommandPage from '../../components/CommandPage.astro';
+import CommandDirectory from '../../components/commands/CommandDirectory.astro';
+import CommandLine from '../../components/commands/CommandLine.astro';
+import CommandReference from '../../components/commands/CommandReference.astro';
+import { commandBreadcrumbs } from '../../components/commands/command-page.ts';
+import { proseHtml } from '../../components/commands/fields.ts';
+import { commandProduct, directoryCommands } from '../../command-reference/products.ts';
+import { commandTitle, TOOLING_DIRECTORY } from '../../command-reference/routing.ts';
+import { getToolingCatalog } from '../../command-reference/tooling.ts';
+import { commandCard } from '../../og/card.ts';
+
+const page = await getCollectionPage(Astro, 'tooling');
+if (page instanceof Response) return page;
+const { entry, markdownUrl } = page;
+const { command } = entry.data;
+const catalog = command ? undefined : await getToolingCatalog();
+const product = command && commandProduct(command);
+---
+
+{
+  command ? (
+    <CommandPage
+      title={commandTitle(command)}
+      description={command.description}
+      descriptionHtml={proseHtml(command.description)}
+      breadcrumbs={commandBreadcrumbs(command, product)}
+      href={product ? `/${product.slug}/` : '/'}
+      markdownUrl={markdownUrl}
+      ogCard={commandCard(commandTitle(command), command)}
+    >
+      <CommandLine slot="request" command={command.command} tail={command.usage.slice(command.command.length).trim()} label="Copy command" />
+      <CommandReference command={command} />
+    </CommandPage>
+  ) : (
+    <CommandPage
+      title={TOOLING_DIRECTORY.title}
+      description={TOOLING_DIRECTORY.description}
+      descriptionHtml="<p>Commands built into <code>cf</code> itself, rather than generated from the API. API operations have <code>cf</code> commands too, in their code samples.</p>"
+      breadcrumbs={[{ label: 'API Reference', href: '/' }]}
+      href="/"
+      markdownUrl={markdownUrl}
+    >
+      <CommandLine slot="request" command="cf --help" label="Copy cf help command" />
+      <CommandDirectory commands={directoryCommands(catalog!.commands)} descriptions={catalog!.groups} />
+    </CommandPage>
+  )
+}

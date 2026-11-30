@@ -245,7 +245,73 @@ test('curl: POST adds verb, content-type and a body built from required leaves',
   assert.deepEqual(JSON.parse(payload), { name: '<name>', type: 'A' });
 });
 
-test("curl: a body with no required fields shows its first option's fields, not {}", () => {
+test("curl: the spec's example body is sent as written", () => {
+  const input: SnippetInput = {
+    ...createInput,
+    op: op({
+      method: 'post',
+      requestBody: {
+        required: true,
+        representations: [
+          {
+            mediaType: 'application/json',
+            example: { name: 'example.com', type: 'CNAME', proxied: true },
+            schema: {
+              name: '',
+              required: true,
+              type: 'object',
+              children: [{ name: 'name', required: true, type: 'string', apiFieldPath: ['name'] }],
+            },
+          },
+        ],
+      },
+    }),
+  };
+  const payload = cloudflareSnippetsByTarget(input)
+    .get('curl')
+    ?.match(/-d '(.+)'/)?.[1];
+  assert.ok(payload);
+  assert.deepEqual(JSON.parse(payload), { name: 'example.com', type: 'CNAME', proxied: true });
+});
+
+test('curl: a plain-text example body is sent as written, newlines and quotes included', () => {
+  const query = "SELECT blob1\nFROM my_dataset\nWHERE interval = '7' DAY\n";
+  const input: SnippetInput = {
+    ...createInput,
+    op: op({
+      method: 'post',
+      requestBody: {
+        required: true,
+        representations: [
+          { mediaType: 'text/plain', example: query, schema: { name: '', required: true, type: 'string' } },
+        ],
+      },
+    }),
+  };
+  const curl = cloudflareSnippetsByTarget(input).get('curl') ?? '';
+  const quoted = curl.match(/--data-raw ('(?:[^']|'"'"')*')$/)?.[1];
+  assert.ok(quoted, curl);
+  assert.equal(quoted.slice(1, -1).replaceAll(`'"'"'`, "'"), query);
+});
+
+test("curl: a plain-text example naming a file with @ reads that file, as the spec's curl syntax means", () => {
+  for (const example of ['@/path/to/vectors.ndjson', '@-']) {
+    const input: SnippetInput = {
+      ...createInput,
+      op: op({
+        method: 'post',
+        requestBody: {
+          required: true,
+          representations: [{ mediaType: 'text/plain', example, schema: { name: '', required: true, type: 'string' } }],
+        },
+      }),
+    };
+    const curl = cloudflareSnippetsByTarget(input).get('curl') ?? '';
+    assert.ok(curl.endsWith(`--data-binary '${example}'`), curl);
+  }
+});
+
+test("curl: an option's own empty example is sent as written, not filled with its fields", () => {
   const input: SnippetInput = {
     ...createInput,
     op: op({
@@ -261,20 +327,11 @@ test("curl: a body with no required fields shows its first option's fields, not 
               type: 'object',
               variants: [
                 {
-                  name: 'A Record',
+                  name: 'Empty',
                   required: false,
                   type: 'object',
-                  children: [
-                    { name: 'name', required: false, type: 'string', apiFieldPath: ['name'] },
-                    { name: 'type', required: false, type: 'string', apiFieldPath: ['type'], enumValues: ['A'] },
-                    { name: 'ttl', required: false, type: 'number', apiFieldPath: ['ttl'] },
-                    {
-                      name: 'flatten_cname',
-                      required: false,
-                      type: 'boolean',
-                      apiFieldPath: ['settings', 'flatten_cname'],
-                    },
-                  ],
+                  example: {},
+                  children: [{ name: 'foo', required: false, type: 'string', apiFieldPath: ['foo'] }],
                 },
               ],
             },
@@ -286,8 +343,68 @@ test("curl: a body with no required fields shows its first option's fields, not 
   const payload = cloudflareSnippetsByTarget(input)
     .get('curl')
     ?.match(/-d '(.+)'/)?.[1];
-  assert.ok(payload);
-  assert.deepEqual(JSON.parse(payload), { name: '<name>', type: 'A', ttl: 0 });
+  assert.equal(payload, '{}');
+});
+
+test('curl: a body with no required fields sends only fields the spec gives an example for, else {}', () => {
+  const body = (ttlExample?: number): unknown => {
+    const input: SnippetInput = {
+      ...createInput,
+      op: op({
+        method: 'patch',
+        requestBody: {
+          required: true,
+          representations: [
+            {
+              mediaType: 'application/json',
+              schema: {
+                name: '',
+                required: true,
+                type: 'object',
+                variants: [
+                  {
+                    name: 'Settings',
+                    required: false,
+                    type: 'object',
+                    children: [
+                      {
+                        name: 'enforce_dns_only',
+                        required: false,
+                        type: 'boolean',
+                        apiFieldPath: ['enforce_dns_only'],
+                      },
+                      { name: 'type', required: false, type: 'string', apiFieldPath: ['type'], enumValues: ['A'] },
+                      {
+                        name: 'ttl',
+                        required: false,
+                        type: 'number',
+                        apiFieldPath: ['ttl'],
+                        ...(ttlExample === undefined ? {} : { example: ttlExample }),
+                      },
+                      {
+                        name: 'flatten_cname',
+                        required: false,
+                        type: 'boolean',
+                        apiFieldPath: ['settings', 'flatten_cname'],
+                        example: true,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      }),
+    };
+    const payload = cloudflareSnippetsByTarget(input)
+      .get('curl')
+      ?.match(/-d '(.+)'/)?.[1];
+    assert.ok(payload);
+    return JSON.parse(payload);
+  };
+  assert.deepEqual(body(3600), { ttl: 3600 });
+  assert.deepEqual(body(), {});
 });
 
 test('optional request bodies remain present in examples when the endpoint declares one', () => {
@@ -529,4 +646,13 @@ test('formatIdentifier is acronym-aware and title-cases the rest', () => {
   assert.equal(cloudflareFormatIdentifier('zone-transfers'), 'Zone Transfers');
   assert.equal(cloudflareFormatIdentifier('acls'), 'ACLs');
   assert.equal(cloudflareFormatIdentifier('widgets'), 'Widgets');
+});
+
+test('formatIdentifier upper-cases product and section acronyms', () => {
+  assert.equal(cloudflareFormatIdentifier('acm'), 'ACM');
+  assert.equal(cloudflareFormatIdentifier('iam'), 'IAM');
+  assert.equal(cloudflareFormatIdentifier('workers-vpc'), 'Workers VPC');
+  assert.equal(cloudflareFormatIdentifier('custom-csrs'), 'Custom CSRs');
+  assert.equal(cloudflareFormatIdentifier('radar-as112'), 'Radar AS112');
+  assert.equal(cloudflareFormatIdentifier('post-quantum'), 'Post Quantum');
 });
