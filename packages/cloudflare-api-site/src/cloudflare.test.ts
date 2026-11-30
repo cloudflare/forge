@@ -274,6 +274,76 @@ test("curl: the spec's example body is sent as written", () => {
   assert.deepEqual(JSON.parse(payload), { name: 'example.com', type: 'CNAME', proxied: true });
 });
 
+test("curl: a plain-text example body is sent as written, newlines and quotes included", () => {
+  const query = "SELECT blob1\nFROM my_dataset\nWHERE interval = '7' DAY\n";
+  const input: SnippetInput = {
+    ...createInput,
+    op: op({
+      method: 'post',
+      requestBody: {
+        required: true,
+        representations: [{ mediaType: 'text/plain', example: query, schema: { name: '', required: true, type: 'string' } }],
+      },
+    }),
+  };
+  const curl = cloudflareSnippetsByTarget(input).get('curl') ?? '';
+  const quoted = curl.match(/--data-raw ('(?:[^']|'"'"')*')$/)?.[1];
+  assert.ok(quoted, curl);
+  assert.equal(quoted.slice(1, -1).replaceAll(`'"'"'`, "'"), query);
+});
+
+test("curl: a plain-text example naming a file with @ reads that file, as the spec's curl syntax means", () => {
+  for (const example of ['@/path/to/vectors.ndjson', '@-']) {
+    const input: SnippetInput = {
+      ...createInput,
+      op: op({
+        method: 'post',
+        requestBody: {
+          required: true,
+          representations: [{ mediaType: 'text/plain', example, schema: { name: '', required: true, type: 'string' } }],
+        },
+      }),
+    };
+    const curl = cloudflareSnippetsByTarget(input).get('curl') ?? '';
+    assert.ok(curl.endsWith(`--data-binary '${example}'`), curl);
+  }
+});
+
+test("curl: an option's own empty example is sent as written, not filled with its fields", () => {
+  const input: SnippetInput = {
+    ...createInput,
+    op: op({
+      method: 'post',
+      requestBody: {
+        required: true,
+        representations: [
+          {
+            mediaType: 'application/json',
+            schema: {
+              name: '',
+              required: true,
+              type: 'object',
+              variants: [
+                {
+                  name: 'Empty',
+                  required: false,
+                  type: 'object',
+                  example: {},
+                  children: [{ name: 'foo', required: false, type: 'string', apiFieldPath: ['foo'] }],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    }),
+  };
+  const payload = cloudflareSnippetsByTarget(input)
+    .get('curl')
+    ?.match(/-d '(.+)'/)?.[1];
+  assert.equal(payload, '{}');
+});
+
 test("curl: a body with no required fields shows its first option's fields, not {}", () => {
   const input: SnippetInput = {
     ...createInput,

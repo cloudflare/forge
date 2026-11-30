@@ -395,7 +395,8 @@ function buildSchemaNode(
   }
   const def = scalarDefault(resolved?.default ?? current?.default);
   if (def !== undefined) node.default = def;
-  const example = authoredExample(current) ?? authoredExample(resolved);
+  const authored = authoredSchemaExample(doc, current);
+  const example = authored === undefined ? undefined : pruneIgnoredExampleFields(doc, schema, authored);
   if (example !== undefined) node.example = example;
   if (resolved?.deprecated === true || current?.deprecated === true) node.deprecated = true;
 
@@ -416,6 +417,14 @@ function buildSchemaNode(
         ...schemaLayers(doc, current),
       ]);
       if (metadata) node.enumValueMetadata = metadata;
+      if (node.example === undefined) {
+        for (const variant of visibleUnion) {
+          const variantExample = authoredSchemaExample(doc, structuredSchema(variant));
+          if (variantExample === undefined) continue;
+          node.example = variantExample;
+          break;
+        }
+      }
       return node;
     }
     const variants = union.flatMap((variant) => {
@@ -511,7 +520,7 @@ function extractRequestBody(doc: OpenApiDocumentSchema, op: OperationSchema): Re
       const node = buildSchemaNode(doc, schema, { required, depth: 0, seen: new Set() });
       // Tag top-level fields with their API path so request samples can nest values.
       if (node?.children) for (const child of node.children) if (child.name) child.apiFieldPath = [child.name];
-      const example = mediaExample ?? node?.example;
+      const example = mediaExample !== undefined ? pruneIgnoredExampleFields(doc, schema, mediaExample) : node?.example;
       return [{ mediaType, schema: node, ...(example === undefined ? {} : { example }) }];
     },
   );
@@ -531,6 +540,21 @@ function authoredExample(schema: StructuredOpenApiSchema | undefined): JsonValue
   if (!schema) return undefined;
   if (Object.hasOwn(schema, 'example') && isJsonValue(schema.example)) return schema.example;
   return schema.examples?.find(isJsonValue);
+}
+
+function authoredSchemaExample(
+  doc: OpenApiDocumentSchema,
+  schema: StructuredOpenApiSchema | undefined,
+  depth = 0,
+): JsonValueSchema | undefined {
+  if (!schema || depth > MAX_EXAMPLE_DEPTH) return undefined;
+  const own = authoredExample(schema);
+  if (own !== undefined) return own;
+  const resolved = structuredSchema(resolveSchema(doc, schema));
+  const referenced = authoredExample(resolved);
+  if (referenced !== undefined) return referenced;
+  const wrapped = resolved?.allOf?.length === 1 ? resolved.allOf[0] : undefined;
+  return authoredSchemaExample(doc, structuredSchema(wrapped), depth + 1);
 }
 
 function authoredMediaExample(
