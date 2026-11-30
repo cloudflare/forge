@@ -130,7 +130,13 @@ Non-local URIs (`http`, `https`, non-local `file:` authorities) are rejected by 
 
 ### Order and composition
 
-`overlays` apply in array order; this matches Mode B of the CLI. Mixing kinds within one call is supported; an overlay's `extends` may point at a different kind than the overlay itself, and the host import resolves it uniformly.
+The algorithm is independent of source kind. For each call:
+
+1. **Pick the base document.** If `spec` is passed, that document is the base (Mode B). If `spec` is omitted, there must be exactly one overlay and it must carry `extends`; the `extends` URI resolves through the host import to find the base (Mode A).
+2. **Apply overlays in array order.** For each overlay, every `action` runs in document order: its JSONPath selector matches nodes against the current document, then the `update` body is merged in or `remove` is applied. The next overlay sees the result.
+3. **Resolve `$ref` and `extends` through the host import.** The engine resolves any reference against its containing source's base URI, then calls `read-file(uri)` with the absolute result. The host looks the URI up in the virtual map first, then on disk for `file:` URIs, and errors otherwise. Whether the URI happens to land on a file, a virtual source, or nothing in particular is transparent to the merge.
+
+Mixing kinds within one call is supported; an overlay's `extends` or `$ref` may point at a different kind than the overlay itself, and the host import handles both. `extends` on an overlay in Mode B (with `spec` already chosen) is ignored: the explicit `spec` wins, and the same overlay can be used in either mode without rewriting it.
 
 ### Return value
 
