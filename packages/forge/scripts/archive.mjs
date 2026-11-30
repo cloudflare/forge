@@ -152,6 +152,7 @@ function packMain(version, mainPkg, out, { bundled, found }) {
     buildPlugin(join(stage, 'plugin'));
     copyFileSync(join(npmDir, 'README.md'), join(stage, 'README.md'));
     copyFileSync(join(repoDir, 'LICENSE'), join(stage, 'LICENSE'));
+    copyFileSync(join(repoDir, 'CHANGELOG.md'), join(stage, 'CHANGELOG.md'));
 
     // The scripts and dev dependencies build the package; they have no use
     // inside it, and the prepack guard would stop npm from packing it.
