@@ -4,8 +4,6 @@ In-browser OpenAPI 3.x compiler, SDK/CLI diff explorer, and dry-run sandbox powe
 
 Every compilation, cross-bundle conflict check, TypeScript LanguageService typecheck (`Try in TS`), and `cf` CLI dry-run simulation (`Try cf CLI`) runs locally in the browser with no server execution or live API calls.
 
-Public instance: `https://forge-playground.cf-forge.workers.dev/`
-
 ## Generating Shareable Playground Links
 
 You can link to any OpenAPI 3.x specification or pull-request diff in three ways:
@@ -16,10 +14,10 @@ When your OpenAPI YAML or JSON files are publicly reachable (for example `raw.gi
 
 ```text
 # Open a standalone OpenAPI spec
-https://forge-playground.cf-forge.workers.dev/?url=https://raw.githubusercontent.com/<org>/<repo>/main/openapi.yaml
+https://<playground-host>/?url=https://raw.githubusercontent.com/<org>/<repo>/main/openapi.yaml
 
 # Open a Before vs. After PR diff between two OpenAPI specs
-https://forge-playground.cf-forge.workers.dev/?before=https://raw.githubusercontent.com/<org>/<repo>/main/openapi.yaml&after=https://raw.githubusercontent.com/<org>/<repo>/<pr-sha>/openapi.yaml
+https://<playground-host>/?before=https://raw.githubusercontent.com/<org>/<repo>/main/openapi.yaml&after=https://raw.githubusercontent.com/<org>/<repo>/<pr-sha>/openapi.yaml
 ```
 
 Standalone OpenAPI specs (without Cloudflare's `info.x-public-prefix`) load directly without downloading Cloudflare's baseline schema bundle.
@@ -53,7 +51,7 @@ You can also invoke the script directly with Node (no global install needed):
 node packages/forge-playground/scripts/encode-link.mjs --help
 ```
 
-Set `--base-url https://your-playground.example.com/` (or `FORGE_PLAYGROUND_URL`) when targeting a self-hosted Playground instance.
+Set `--base-url https://<playground-host>/` (or `FORGE_PLAYGROUND_URL`) to target a custom or self-hosted Playground instance.
 
 ### 3. Self-Contained Static Preview Bundle (`--embed-out`)
 
