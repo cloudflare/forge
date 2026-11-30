@@ -105,6 +105,7 @@ Each field has:
 | `is_read_only` | `readOnly`: the server sets it, so a client does not send it.                 |
 | `is_sensitive` | `x-forge-sensitive`: a password or token, to keep out of logs.                |
 | `default`      | The schema's `default`, as written, unchecked.                                |
+| `extensions`   | The `x-` keys Forge does not read, on the schema and the schemas read in place with it. |
 
 A property whose schema is `false`, or that has `x-forge-skip: true`, is not a field. Fields are
 in an unspecified order, except in a method's request and headers. Sort them if your output needs

@@ -7,7 +7,7 @@ sidebar:
 ---
 
 Forge does not know what language a WebAssembly plugin was written in. It loads a component, checks
-that it is a component of the `plugin` world in `forge:plugin@0.4.0`, and calls its exports. So the
+that it is a component of the `plugin` world in `forge:plugin@0.6.0`, and calls its exports. So the
 question for any language is only: can its toolchain build that component?
 
 ## What the host expects
@@ -77,7 +77,7 @@ Every route to bindings starts from the WIT file, which `forge-plugin wit` print
 <PackageManagers type="exec" pkg="forge-plugin" args="wit > wit/forge.wit" />
 
 The package also exports it as `@cloudflare/forge/plugin/forge.wit`, and Rust code can read
-`forge::wasm::WIT` with the `wasm` feature. The WIT is versioned (`0.4.0` today). A plugin is built
+`forge::wasm::WIT` with the `wasm` feature. The WIT is versioned (`0.6.0` today). A plugin is built
 against one copy of it, and a `forge` with an incompatible WIT does not load it, so rebuild plugins
 against the WIT of the `forge` you run.
 

@@ -5,6 +5,26 @@ Notable changes to `cloudflare-forge` (the Rust crate) and
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Pre-1.0,
 a breaking change bumps the minor and a non-breaking change bumps the patch.
 
+## [Unreleased]
+
+### Added
+
+- `extensions()` and `extension(name)` on `Forge`, `Field`, `Model`,
+  `Body`, `Response` and `Content`, in Rust and JavaScript. Every `x-` key
+  that Forge does not read itself is kept on the part of the model it
+  belongs to: the document's on the forge, a parameter's and a property's
+  schema on the field, a component schema on the model, and a request
+  body, response or media type on its own part. A schema's extensions
+  include those of the schemas Forge reads in place with it, nearest
+  first, with each key kept once per schema it is on.
+
+### Changed
+
+- **Breaking:** the WIT is `forge:plugin@0.6.0`. `forge-info`,
+  `field-info`, `model-info`, `body-info`, `response-info` and
+  `content-info` have an `extensions` field. Rebuild WebAssembly plugins
+  against the new WIT.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

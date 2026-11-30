@@ -52,6 +52,8 @@ interface Forge {
   readonly baseUrl: string;
   /** Every group, depth first, starting with the root. Siblings are sorted by name. */
   readonly groups: readonly Group[];
+  readonly extensions: readonly (readonly [string, Json])[];
+  extension(name: string): Json | undefined;
 }
 
 interface Group {
@@ -101,6 +103,8 @@ interface Body {
   readonly description: string;
   readonly contents: readonly Content[];
   readonly json: Content | undefined;
+  readonly extensions: readonly (readonly [string, Json])[];
+  extension(name: string): Json | undefined;
 }
 
 interface Response {
@@ -109,6 +113,8 @@ interface Response {
   readonly description: string;
   readonly contents: readonly Content[];
   readonly json: Content | undefined;
+  readonly extensions: readonly (readonly [string, Json])[];
+  extension(name: string): Json | undefined;
 }
 
 interface Content {
@@ -116,6 +122,8 @@ interface Content {
   readonly isJson: boolean;
   readonly description: string;
   readonly type: Type;
+  readonly extensions: readonly (readonly [string, Json])[];
+  extension(name: string): Json | undefined;
 }
 
 interface Model {
@@ -127,6 +135,8 @@ interface Model {
   readonly description: string;
   readonly deprecated: boolean;
   readonly type: Type;
+  readonly extensions: readonly (readonly [string, Json])[];
+  extension(name: string): Json | undefined;
   /** The schema name. */
   toString(): string;
 }
@@ -178,6 +188,8 @@ interface Field {
   readonly sensitive: boolean;
   readonly default: Json | undefined;
   readonly type: Type;
+  readonly extensions: readonly (readonly [string, Json])[];
+  extension(name: string): Json | undefined;
 }
 
 interface UnionType {
@@ -206,6 +218,10 @@ interface ModelType {
 
 type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 ```
+
+Each `extensions` lists the `x-` keys Forge does not read itself, as `[name, value]` pairs, and
+`extension(name)` returns the value of the first one with that name. Refer to
+[Extensions for plugins](/openapi/extensions/#extensions-for-plugins) for which keys each part has.
 
 A JSON object's integer-like keys come first, as in any JavaScript object, so an extension's keys
 may not be in the order they are written.

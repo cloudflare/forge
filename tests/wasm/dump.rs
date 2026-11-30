@@ -5,7 +5,7 @@
 
 use std::fmt::Write;
 
-use forge::{Content, Field, Forge, Group, Method, Model, Name, Object, Type};
+use forge::{Content, Field, Forge, Group, Json, Method, Model, Name, Object, Type};
 
 /// Returns everything `forge` has, as text.
 pub fn dump(forge: &Forge) -> String {
@@ -14,6 +14,7 @@ pub fn dump(forge: &Forge) -> String {
     line(o, 0, format_args!("version {:?}", forge.version));
     line(o, 0, format_args!("description {:?}", forge.description));
     line(o, 0, format_args!("base url {:?}", forge.base_url));
+    extensions(o, 0, forge.extensions().collect(), |name| forge.extension(name));
     for group in forge.groups() {
         self::group(o, group);
     }
@@ -26,6 +27,21 @@ fn line(out: &mut String, depth: usize, args: std::fmt::Arguments<'_>) {
 
 fn name(name: &Name) -> String {
     name.words().join(" ")
+}
+
+/// Writes `all`, the extensions of a handle, and checks that `extension`,
+/// its lookup by name, finds the first of each name.
+fn extensions<'f>(
+    o: &mut String,
+    depth: usize,
+    all: Vec<(&'f str, &'f Json)>,
+    extension: impl Fn(&str) -> Option<&'f Json>,
+) {
+    for &(key, value) in &all {
+        line(o, depth, format_args!("extension {key:?} = {value:?}"));
+        let first = all.iter().find(|(k, _)| *k == key).map(|&(_, v)| v);
+        assert_eq!(extension(key), first);
+    }
 }
 
 fn group(o: &mut String, group: Group<'_>) {
@@ -60,6 +76,7 @@ fn model(o: &mut String, depth: usize, model: Model<'_>) {
             model.is_deprecated(),
         ),
     );
+    extensions(o, depth + 1, model.extensions().collect(), |name| model.extension(name));
     ty(o, depth + 1, None, model.ty());
 }
 
@@ -91,10 +108,7 @@ fn method(o: &mut String, method: Method<'_>) {
             method.confirmation(),
         ),
     );
-    for (key, value) in method.extensions() {
-        line(o, 2, format_args!("extension {key:?} = {value:?}"));
-        assert_eq!(method.extension(key), Some(value));
-    }
+    extensions(o, 2, method.extensions().collect(), |name| method.extension(name));
     if let Some(request) = method.request() {
         line(o, 2, format_args!("request"));
         ty(o, 3, Some(method), request);
@@ -113,6 +127,7 @@ fn method(o: &mut String, method: Method<'_>) {
                 body.description()
             ),
         );
+        extensions(o, 3, body.extensions().collect(), |name| body.extension(name));
         let json = body.json().map(|c| c.media_type());
         line(o, 3, format_args!("json {json:?}"));
         for content in body.contents() {
@@ -134,6 +149,7 @@ fn method(o: &mut String, method: Method<'_>) {
                     response.description()
                 ),
             );
+            extensions(o, 3, response.extensions().collect(), |name| response.extension(name));
             for content in response.contents() {
                 self::content(o, content);
             }
@@ -152,6 +168,7 @@ fn content(o: &mut String, content: Content<'_>) {
             content.description(),
         ),
     );
+    extensions(o, 4, content.extensions().collect(), |name| content.extension(name));
     ty(o, 4, None, content.ty());
 }
 
@@ -234,5 +251,6 @@ fn field(o: &mut String, depth: usize, method: Option<Method<'_>>, field: Field<
             field.description(),
         ),
     );
+    extensions(o, depth + 1, field.extensions().collect(), |name| field.extension(name));
     ty(o, depth + 1, method, field.ty());
 }

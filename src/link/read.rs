@@ -7,6 +7,15 @@ use std::marker::PhantomData;
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, SeqAccess, Visitor};
 
+/// The keys of an object that are read, as [`keys`] declares them.
+pub(super) trait Keys: Copy {
+    /// Returns the key written as `key`.
+    fn from_key(key: &str) -> Self;
+
+    /// Reports whether the key is `Other`: one that is not read.
+    fn is_other(self) -> bool;
+}
+
 /// Declares `$name`, an enum of the keys of an object that are read,
 /// each with the string it is written as, and `Other` for any other key.
 /// It is read as an identifier, without allocating.
@@ -42,6 +51,16 @@ macro_rules! keys {
                 }
                 *seen |= bit;
                 Ok(())
+            }
+        }
+
+        impl $crate::link::read::Keys for $name {
+            fn from_key(key: &str) -> $name {
+                $name::from_key(key)
+            }
+
+            fn is_other(self) -> bool {
+                matches!(self, $name::Other)
             }
         }
 

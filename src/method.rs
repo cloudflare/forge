@@ -2,9 +2,9 @@
 
 use std::fmt;
 
-use crate::arena::Str;
+use crate::arena::{Span, Str};
 use crate::types::TypeId;
-use crate::{Forge, Type};
+use crate::{Forge, Json, Type};
 
 /// Where a parameter of a [`Method`](crate::Method) is sent, as
 /// [`Method::location`](crate::Method::location) gives it.
@@ -90,6 +90,24 @@ impl<'f> Body<'f> {
     pub fn json(self) -> Option<Content<'f>> {
         json(self.forge, &self.data.contents, self.data.json)
     }
+
+    /// Returns the value of the extension `name` of the body, or `None` if
+    /// it has none.
+    pub fn extension(self, name: &str) -> Option<&'f Json> {
+        crate::find(self.extensions(), name)
+    }
+
+    /// Returns the extensions of the Request Body Object that forge does
+    /// not read itself, in the order they are written, for plugins to read
+    /// as they need: its keys that start with `x-`, as
+    /// [`Method::extensions`](crate::Method::extensions) has an operation's.
+    /// A body that is a `$ref` has those of the body it points to.
+    ///
+    /// Each media type keeps its own, and its schema's, in
+    /// [`Content::extensions`].
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)> {
+        crate::extensions(self.forge, self.data.extensions)
+    }
 }
 
 impl<'f> Response<'f> {
@@ -115,6 +133,22 @@ impl<'f> Response<'f> {
     /// response has no JSON media type, chosen as for [`Body::json`].
     pub fn json(self) -> Option<Content<'f>> {
         json(self.forge, &self.data.contents, self.data.json)
+    }
+
+    /// Returns the value of the extension `name` of the response, or
+    /// `None` if it has none.
+    pub fn extension(self, name: &str) -> Option<&'f Json> {
+        crate::find(self.extensions(), name)
+    }
+
+    /// Returns the extensions of the Response Object that forge does not
+    /// read itself, read as for [`Body::extensions`]. Response headers are
+    /// not read, so their extensions are not kept.
+    ///
+    /// Each media type keeps its own, and its schema's, in
+    /// [`Content::extensions`].
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)> {
+        crate::extensions(self.forge, self.data.extensions)
     }
 }
 
@@ -157,6 +191,23 @@ impl<'f> Content<'f> {
     pub fn ty(self) -> Type<'f> {
         Type::new(self.forge, self.data.ty)
     }
+
+    /// Returns the value of the extension `name` of the content, or `None`
+    /// if it has none: the first one [`extensions`](Content::extensions)
+    /// gives.
+    pub fn extension(self, name: &str) -> Option<&'f Json> {
+        crate::find(self.extensions(), name)
+    }
+
+    /// Returns the extensions of the Media Type Object that forge does not
+    /// read itself, in the order they are written, then those of its
+    /// schema, read as for [`Field::extensions`](crate::Field::extensions):
+    /// with those of every schema its type is built from in place, and
+    /// without those of a model's schema, which are
+    /// [`Model::extensions`](crate::Model::extensions).
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)> {
+        crate::extensions(self.forge, self.data.extensions)
+    }
 }
 
 fn contents<'f>(forge: &'f Forge, contents: &'f [ContentData]) -> impl ExactSizeIterator<Item = Content<'f>> {
@@ -184,6 +235,8 @@ pub(crate) struct BodyData {
     pub(crate) contents: Vec<ContentData>,
     /// The index in `contents` of the JSON content a client sends.
     pub(crate) json: Option<u32>,
+    /// In `Forge::extensions`.
+    pub(crate) extensions: Span<(String, Json)>,
 }
 
 pub(crate) struct ResponseData {
@@ -193,12 +246,17 @@ pub(crate) struct ResponseData {
     pub(crate) contents: Vec<ContentData>,
     /// The index in `contents` of the JSON content.
     pub(crate) json: Option<u32>,
+    /// In `Forge::extensions`.
+    pub(crate) extensions: Span<(String, Json)>,
 }
 
 pub(crate) struct ContentData {
     pub(crate) media_type: Str,
     pub(crate) ty: TypeId,
     pub(crate) description: Str,
+    /// The extensions of the Media Type Object, then those of its schema
+    /// and those read in place with it, in `Forge::extensions`.
+    pub(crate) extensions: Span<(String, Json)>,
 }
 
 impl<'f> Body<'f> {

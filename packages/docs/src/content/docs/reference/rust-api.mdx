@@ -54,6 +54,8 @@ pub struct Forge {               // Default: an empty forge, whose only group is
 }
 impl Forge {
     pub fn groups(&self) -> impl Iterator<Item = Group<'_>>; // depth first, the root first
+    pub fn extension(&self, name: &str) -> Option<&Json>;
+    pub fn extensions(&self) -> impl ExactSizeIterator<Item = (&str, &Json)>;
 }
 
 impl<'f> Group<'f> {            // Copy, Eq, Hash
@@ -95,6 +97,8 @@ impl<'f> Model<'f> {            // Copy, Eq, Hash, Display (the schema name)
     pub fn description(self) -> &'f str;
     pub fn is_deprecated(self) -> bool;
     pub fn ty(self) -> Type<'f>;
+    pub fn extension(self, name: &str) -> Option<&'f Json>;
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)>;
 }
 
 pub enum HttpMethod { Get, Put, Post, Delete, Options, Head, Patch, Trace, Query, Connect, Other(String) }
@@ -116,18 +120,24 @@ impl<'f> Body<'f> {
     pub fn description(self) -> &'f str;
     pub fn contents(self) -> impl ExactSizeIterator<Item = Content<'f>>;
     pub fn json(self) -> Option<Content<'f>>;
+    pub fn extension(self, name: &str) -> Option<&'f Json>;
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)>;
 }
 impl<'f> Response<'f> {
     pub fn status(self) -> &'f str;            // "200", "4XX", "default"
     pub fn description(self) -> &'f str;
     pub fn contents(self) -> impl ExactSizeIterator<Item = Content<'f>>;
     pub fn json(self) -> Option<Content<'f>>;
+    pub fn extension(self, name: &str) -> Option<&'f Json>;
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)>;
 }
 impl<'f> Content<'f> {
     pub fn media_type(self) -> &'f str;
     pub fn description(self) -> &'f str;
     pub fn is_json(self) -> bool;
     pub fn ty(self) -> Type<'f>;
+    pub fn extension(self, name: &str) -> Option<&'f Json>;
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)>;
 }
 ```
 
@@ -174,6 +184,8 @@ impl<'f> Field<'f> {
     pub fn is_read_only(self) -> bool;
     pub fn is_sensitive(self) -> bool;
     pub fn default(self) -> Option<&'f Json>;
+    pub fn extension(self, name: &str) -> Option<&'f Json>;
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)>;
 }
 
 impl<'f> Union<'f> {
@@ -194,7 +206,10 @@ impl<'f> Discriminator<'f> {
 }
 ```
 
-`Json` is a JSON value as written, for extensions and defaults.
+`Json` is a JSON value as written, for extensions and defaults. Each `extensions()` lists the `x-`
+keys Forge does not read itself, and `extension(name)` returns the first one with that name. Refer
+to [Extensions for plugins](/openapi/extensions/#extensions-for-plugins) for which keys each part
+has.
 
 ## Names
 

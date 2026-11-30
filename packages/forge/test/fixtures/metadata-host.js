@@ -13,7 +13,7 @@ const types = [
 ];
 
 export const forge = {
-  info: { version: '1', description: '', baseUrl: '' },
+  info: { version: '1', description: '', baseUrl: '', extensions: [] },
   // The root, group 0, holds every model, and the top-level group `pets`,
   // group 1, holds nothing.
   groupOrder: [0, 1],
@@ -37,6 +37,7 @@ export const forge = {
     deprecated: false,
     group: 0,
     ty: id,
+    extensions: [],
   })),
   types,
 };

@@ -29,9 +29,9 @@ use crate::{
     ModelId, Name, Number, Scalar,
 };
 use openapi::{
-    Commands, ContentEncoding, Definition, Discriminator, Doc, Format, Info, Item, Literal, Operation, Parameter,
-    ParameterLocation, ParameterStyle, PathItem, Referable, RequestBody, Response, Schema, SchemaObject, SchemaType,
-    Server,
+    Commands, ContentEncoding, Definition, Discriminator, Doc, Format, Info, Item, Literal, MediaType, Operation,
+    Parameter, ParameterLocation, ParameterStyle, PathItem, Referable, RequestBody, Response, Schema, SchemaObject,
+    SchemaType, Server,
 };
 
 /// Reads a `Forge` from an OpenAPI document of version 3.0, 3.1 or 3.2,
@@ -46,9 +46,10 @@ use openapi::{
 /// `x-forge-method-name`, by an `operationId` such as `pets.list`, or
 /// `listPets` for a method of the root, as
 /// [`Method::name`](crate::Method::name) says. Webhooks, callbacks,
-/// response headers, cookie parameters, security, and extensions these
-/// docs do not mention are ignored, except that those of an operation or
-/// alias are kept for [`Method::extensions`](crate::Method::extensions).
+/// response headers, cookie parameters and security are ignored. The
+/// extensions forge does not read are kept for plugins, as
+/// [`Forge::extensions`](crate::Forge::extensions) and the other handles'
+/// `extensions` say, except those of path items, which are ignored too.
 ///
 /// The schema of content in every media type is read, JSON or not, so an
 /// error in it is reported whatever the media type. A part of the document
@@ -87,13 +88,15 @@ fn build(mut doc: Doc) -> Result<Forge, Vec<String>> {
     let info = mem::take(&mut doc.info);
     let servers = mem::take(&mut doc.servers);
     let mut commands = mem::take(&mut doc.commands);
-    // Taken whole, rather than each method's copied, so that a method keeps
-    // the span of its operation's extensions.
+    // Taken whole, rather than each object's copied, so that a method keeps
+    // the span of its operation's extensions. The builder adds what fields,
+    // models and contents collect.
     let extensions = mem::take(&mut doc.extensions);
     // Taken whole too: a field keeps the `Id` of its schema's default.
     let defaults = mem::take(&mut doc.defaults);
+    let document_extensions = doc.document_extensions;
     let index = Index::new(&doc);
-    let mut builder = Builder::new(&doc, &index, v30);
+    let mut builder = Builder::new(&doc, &index, v30, extensions);
     let url = match base_url(&servers) {
         Ok(url) => url,
         Err(err) => {
@@ -113,11 +116,18 @@ fn build(mut doc: Doc) -> Result<Forge, Vec<String>> {
         fields,
         members,
         values,
+        mut extensions,
         ..
     } = builder;
     if !errors.is_empty() {
         return Err(errors);
     }
+    // The OpenAPI Object's own, then the Info Object's.
+    let document: Vec<(String, Json)> = [document_extensions, info.extensions]
+        .into_iter()
+        .flat_map(|span| extensions.get(span).iter().cloned())
+        .collect();
+    let document_extensions = extensions.extend(document);
     sort(&mut groups, &methods);
     // The root has no entry: the top level of `x-forge-commands` holds the
     // entries of the groups inside it.
@@ -142,6 +152,7 @@ fn build(mut doc: Doc) -> Result<Forge, Vec<String>> {
         members,
         values,
         extensions,
+        document_extensions,
         defaults,
     };
     place_models(&mut forge);
@@ -425,8 +436,23 @@ struct Builder<'d> {
     fields: List<FieldData>,
     members: List<TypeId>,
     values: List<EnumData>,
+    /// The document's extensions, and those each field, model and content
+    /// collects.
+    extensions: List<(String, Json)>,
+    /// The extensions being collected for the fields, models and contents
+    /// whose types are being built, innermost last.
+    collecting: Vec<Collected>,
     /// Lists to build the fields of objects in, kept to be used again.
     spare_fields: Vec<Vec<FieldData>>,
+}
+
+/// The extensions collected for a field, model or content while its type
+/// is built, as [`Builder::start_extensions`] says.
+struct Collected {
+    /// The schemas whose extensions are in `extensions`, so that a schema
+    /// read again adds none. Only schemas with extensions are kept.
+    schemas: Vec<Id<SchemaObject>>,
+    extensions: Vec<(String, Json)>,
 }
 
 /// What a [`Builder`] is reading, which is written only for an error.
@@ -445,7 +471,7 @@ enum Context<'d> {
 }
 
 impl<'d> Builder<'d> {
-    fn new(doc: &'d Doc, index: &'d Index<'d>, v30: bool) -> Builder<'d> {
+    fn new(doc: &'d Doc, index: &'d Index<'d>, v30: bool, extensions: List<(String, Json)>) -> Builder<'d> {
         Builder {
             doc,
             index,
@@ -469,8 +495,50 @@ impl<'d> Builder<'d> {
             fields: List::default(),
             members: List::default(),
             values: List::default(),
+            extensions,
+            collecting: Vec::new(),
             spare_fields: Vec::new(),
         }
+    }
+
+    /// Starts collecting the extensions of a field, model or content, as
+    /// [`Field::extensions`](crate::Field::extensions) says, beginning with
+    /// `own`, the extensions of the object it comes from, such as a
+    /// Parameter Object. The schemas read until
+    /// [`finish_extensions`](Builder::finish_extensions) add theirs, with
+    /// [`schema_extensions`](Builder::schema_extensions). Those read for a
+    /// field, model or content inside it are collected for that one
+    /// instead.
+    fn start_extensions(&mut self, own: Span<(String, Json)>) {
+        let extensions = self.extensions.get(own).to_vec();
+        self.collecting.push(Collected {
+            schemas: Vec::new(),
+            extensions,
+        });
+    }
+
+    /// Finishes the extensions [`start_extensions`](Builder::start_extensions)
+    /// started last, and returns them.
+    fn finish_extensions(&mut self) -> Span<(String, Json)> {
+        let collected = self
+            .collecting
+            .pop()
+            .expect("extensions are started before they are finished");
+        self.extensions.extend(collected.extensions)
+    }
+
+    /// Adds the extensions of `schema` to those being collected, unless
+    /// they are there already.
+    fn schema_extensions(&mut self, schema: Id<SchemaObject>) {
+        let span = self.doc.get(schema).extensions;
+        let Some(collected) = self.collecting.last_mut() else {
+            return;
+        };
+        if span.is_empty() || collected.schemas.contains(&schema) {
+            return;
+        }
+        collected.schemas.push(schema);
+        collected.extensions.extend_from_slice(self.extensions.get(span));
     }
 
     /// Adds a method for each operation in `paths`.
@@ -672,6 +740,7 @@ impl<'d> Builder<'d> {
                     read_only: false,
                     sensitive: false,
                     default: None,
+                    extensions: Span::default(),
                 });
                 params = Some(self.params_object(fields));
                 request = params;
@@ -793,6 +862,7 @@ impl<'d> Builder<'d> {
                     read_only: false,
                     sensitive: false,
                     default: None,
+                    extensions: Span::default(),
                 },
             };
             fields.push(field);
@@ -831,8 +901,8 @@ impl<'d> Builder<'d> {
                     doc.str(param.name)
                 );
                 self.error(message);
-            } else if let Some(&(_, schema)) = doc.list(param.content).first()
-                && let Some(Schema::Object(schema)) = self.deref(schema)
+            } else if let Some(&(_, media_type)) = doc.list(param.content).first()
+                && let Some(Schema::Object(schema)) = self.deref(media_type.schema)
             {
                 let mut more = self.fields(doc.get(schema));
                 for mut field in more.drain(..) {
@@ -932,10 +1002,13 @@ impl<'d> Builder<'d> {
     /// `deprecated`, since that depends on where the parameter is sent.
     /// The field is sensitive when the parameter's schema is, and never
     /// read-only, since a client sends every parameter. Its default is
-    /// the schema's, since a Parameter Object has none of its own.
+    /// the schema's, since a Parameter Object has none of its own. Its
+    /// extensions are the parameter's, then its schema's.
     fn param_field(&mut self, param: &'d Parameter, description: Str, required: bool, deprecated: bool) -> FieldData {
         let doc = self.doc;
+        self.start_extensions(param.extensions);
         let ty = self.ty(param.schema);
+        let extensions = self.finish_extensions();
         let mut description = doc.str(description);
         if description.is_empty() {
             description = self.schema_description(param.schema);
@@ -951,6 +1024,7 @@ impl<'d> Builder<'d> {
             read_only: false,
             sensitive: self.schema_flags(param.schema).sensitive,
             default: self.schema_default(param.schema),
+            extensions,
         }
     }
 
@@ -1098,6 +1172,7 @@ impl<'d> Builder<'d> {
             description: self.strings.push(self.doc.str(body.description)),
             contents,
             json,
+            extensions: body.extensions,
         }
     }
 
@@ -1119,6 +1194,7 @@ impl<'d> Builder<'d> {
                 description: self.strings.push(doc.str(response.description)),
                 contents,
                 json,
+                extensions: response.extensions,
             };
             if status.starts_with('2') {
                 responses.push(data);
@@ -1136,20 +1212,23 @@ impl<'d> Builder<'d> {
     /// each typed by its schema whatever the media type, and the index of
     /// its JSON content: `application/json`, or else the first JSON media
     /// type.
-    fn contents(&mut self, content: Span<(Str, Schema)>) -> (Vec<ContentData>, Option<u32>) {
+    fn contents(&mut self, content: Span<(Str, MediaType)>) -> (Vec<ContentData>, Option<u32>) {
         let doc = self.doc;
         let content = doc.list(content);
-        let mut entries: Vec<(&'d str, Schema)> = Vec::with_capacity(content.len());
-        for &(media_type, schema) in content {
-            entries.push((doc.str(media_type), schema));
+        let mut entries: Vec<(&'d str, MediaType)> = Vec::with_capacity(content.len());
+        for &(media_type, object) in content {
+            entries.push((doc.str(media_type), object));
         }
         entries.sort_by(|a, b| a.0.cmp(b.0));
         let mut contents = Vec::with_capacity(entries.len());
         let mut json = None;
         let mut json_is_exact = false;
-        for (media_type, schema) in entries {
+        for (media_type, object) in entries {
             let i = contents.len() as u32;
+            let schema = object.schema;
+            self.start_extensions(object.extensions);
             let ty = self.ty(schema);
+            let extensions = self.finish_extensions();
             let description = self.schema_description(schema);
             if is_json(media_type) && !json_is_exact {
                 let exact = media_type.split(';').next().unwrap_or_default().trim();
@@ -1162,6 +1241,7 @@ impl<'d> Builder<'d> {
                 media_type: self.strings.push(media_type),
                 ty,
                 description: self.strings.push(description),
+                extensions,
             });
         }
         (contents, json)
@@ -1340,13 +1420,15 @@ fn placeholders(path: &str) -> Vec<&str> {
 
 /// Building types from schemas.
 impl<'d> Builder<'d> {
-    /// Returns the type of `schema`.
+    /// Returns the type of `schema`, adding its extensions to those being
+    /// collected, as each schema read in place does.
     fn ty(&mut self, schema: Schema) -> TypeId {
         let Schema::Object(schema) = schema else {
             // `true` allows any value. `false` allows none, which no type
             // says, and is left out where it matters, as in a property.
             return self.scalar(Scalar::Unknown);
         };
+        self.schema_extensions(schema);
         let doc = self.doc;
         let schema = doc.get(schema);
         if schema.reference.is_empty() {
@@ -1448,8 +1530,8 @@ impl<'d> Builder<'d> {
             Some(name) => name,
             None => model_name(&schema_name),
         };
-        // The type is set once the schema is read, which can use the model
-        // itself.
+        // The type and extensions are set once the schema is read, which
+        // can use the model itself.
         let unknown = self.scalar(Scalar::Unknown);
         self.models.push(ModelData {
             schema_name: self.strings.push(&schema_name),
@@ -1459,6 +1541,7 @@ impl<'d> Builder<'d> {
             description: self.strings.push(description),
             deprecated,
             ty: unknown,
+            extensions: Span::default(),
         });
         let model_ty = self.push(TypeData::Model(id));
         self.model_types.push(model_ty);
@@ -1467,10 +1550,16 @@ impl<'d> Builder<'d> {
         // A `$ref` written in place outside the model does not lead back
         // to itself through it, since the model is not written in place.
         let inline_refs = mem::take(&mut self.inline_refs);
+        // A use of the model collects none of its extensions, which are
+        // the model's own.
+        self.start_extensions(Span::default());
         let ty = self.ty(schema);
+        let extensions = self.finish_extensions();
         self.inline_refs = inline_refs;
         self.context = context;
-        self.models[id.index()].ty = ty;
+        let model = &mut self.models[id.index()];
+        model.ty = ty;
+        model.extensions = extensions;
         model_ty
     }
 
@@ -1500,11 +1589,13 @@ impl<'d> Builder<'d> {
     /// Returns the type of `target`, the schema of a model written in
     /// place. A model it is only a `$ref` to, or that its `allOf` refers
     /// to, is written in place too if it leaves a field `required` names
-    /// optional, so that the field can be made required.
+    /// optional, so that the field can be made required. Since the model's
+    /// schema is read in place, its extensions are collected with the rest.
     fn target_in_place(&mut self, target: Schema, required: &[&'d str]) -> TypeId {
         let Schema::Object(object) = target else {
             return self.ty(target);
         };
+        self.schema_extensions(object);
         let doc = self.doc;
         let object = doc.get(object);
         if object.reference.is_empty() {
@@ -1665,7 +1756,9 @@ impl<'d> Builder<'d> {
             let description = self.schema_description(property);
             let flags = self.schema_flags(property);
             let name = self.field_name(extension, wire_name);
+            self.start_extensions(Span::default());
             let ty = self.ty(property);
+            let extensions = self.finish_extensions();
             fields.push(FieldData {
                 wire_name: self.strings.push(wire_name),
                 name,
@@ -1676,6 +1769,7 @@ impl<'d> Builder<'d> {
                 read_only: flags.read_only,
                 sensitive: flags.sensitive,
                 default: self.schema_default(property),
+                extensions,
             });
         }
         for &name in doc.list(schema.required) {
@@ -1751,6 +1845,10 @@ impl<'d> Builder<'d> {
         }
         for &member in members {
             if is_required_only(doc, member) || is_shapeless_member(doc, member) {
+                // Left out of the type, but not its extensions.
+                if let Schema::Object(object) = member {
+                    self.schema_extensions(object);
+                }
                 continue;
             }
             // A model's fields cannot be made required without changing
@@ -1790,6 +1888,9 @@ impl<'d> Builder<'d> {
             if !is_constraint_only(doc, member) {
                 let ty = self.ty(member);
                 kept.push((member, ty));
+            } else if let Schema::Object(object) = member {
+                // Left out of the type, but not its extensions.
+                self.schema_extensions(object);
             }
         }
         if kept.is_empty() {

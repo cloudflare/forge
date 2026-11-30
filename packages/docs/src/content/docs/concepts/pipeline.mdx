@@ -47,8 +47,8 @@ the Rust library, and the WebAssembly package.
 
 The current reader deserializes the source into internal representations of its paths, operations,
 parameters, schemas and other components. Only what Forge uses is kept, so a large input costs
-little more than the parts that matter. Extensions on operations are kept whole, because plugins
-can read them.
+little more than the parts that matter. Extensions that Forge does not read are kept whole, because
+plugins can read them.
 
 This step catches **structural** errors, the ones where a value has the wrong JSON type: a boolean
 where a string goes, an `x-forge-aliases` that is not an array, a key Forge reads written twice.

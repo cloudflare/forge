@@ -11,10 +11,11 @@
 //! in it. Extensions that name something are kept as they are written,
 //! and read as [`Name`]s when they are used.
 //!
-//! The extensions of an Operation Object, and of each alias in its
-//! `x-forge-aliases`, that are not read are kept too, as [`Json`], for
-//! plugins to read. They are the one part of a document kept without being
-//! read.
+//! The extensions that are not read are kept too, as [`Json`], for plugins
+//! to read: those of the OpenAPI Object, the Info Object, an Operation
+//! Object and each alias in its `x-forge-aliases`, a Parameter Object, a
+//! Request Body Object, a Response Object, a Media Type Object and a Schema
+//! Object. They are the one part of a document kept without being read.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -23,7 +24,7 @@ use std::marker::PhantomData;
 use serde::Deserialize;
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-use super::read::{first, keys};
+use super::read::{Keys, first, keys};
 use crate::Name;
 use crate::arena::{Id, List, Span, Str, Strings};
 use crate::json::{self, Json};
@@ -44,9 +45,12 @@ pub(super) struct Doc {
     pub(super) paths: Span<(Str, Id<PathItem>)>,
     pub(super) components: Components,
     pub(super) commands: Commands,
-    /// The extensions of every operation, by name. They own their names,
-    /// rather than keeping them in `strings`, so that a `Forge` can take
-    /// them whole.
+    /// The extensions of the OpenAPI Object that are not read, in
+    /// `extensions`.
+    pub(super) document_extensions: Span<(String, Json)>,
+    /// The extensions of every object that keeps them, by name. They own
+    /// their names, rather than keeping them in `strings`, so that a
+    /// `Forge` can take them whole.
     pub(super) extensions: List<(String, Json)>,
     /// The `default` of every schema that has one, which a schema refers
     /// to by [`Id`], so that a schema without one costs only the `None`.
@@ -68,8 +72,10 @@ pub(super) struct Doc {
     parameter_entries: List<(Str, Id<Parameter>)>,
     request_body_entries: List<(Str, Id<RequestBody>)>,
     response_entries: List<(Str, Id<Response>)>,
+    /// The `content` of parameters, request bodies and responses.
+    media_type_entries: List<(Str, MediaType)>,
     schema_lists: List<Schema>,
-    /// Properties, `$defs`, `content` and `components.schemas`.
+    /// Properties, `$defs` and `components.schemas`.
     schema_entries: List<(Str, Schema)>,
     types: List<SchemaType>,
     literals: List<Literal>,
@@ -150,6 +156,7 @@ arenas!(Item, list, list_mut, List {
     (Str, Id<Parameter>) => parameter_entries,
     (Str, Id<RequestBody>) => request_body_entries,
     (Str, Id<Response>) => response_entries,
+    (Str, MediaType) => media_type_entries,
     Schema => schema_lists,
     (Str, Schema) => schema_entries,
     SchemaType => types,
@@ -160,13 +167,14 @@ arenas!(Item, list, list_mut, List {
 });
 
 /// The Info Object.
-#[derive(Deserialize, Default)]
-#[serde(default)]
+#[derive(Default)]
 pub(super) struct Info {
     pub(super) title: String,
     pub(super) summary: String,
     pub(super) description: String,
     pub(super) version: String,
+    /// The extensions that are not read, in `Doc::extensions`.
+    pub(super) extensions: Span<(String, Json)>,
 }
 
 /// The Server Object.
@@ -280,11 +288,13 @@ pub(super) struct Parameter {
     pub(super) explode: Option<bool>,
     /// The schema, or `true` for any value if there is none.
     pub(super) schema: Schema,
-    /// The schema of each media type of a parameter described by
-    /// `content` rather than `schema`, in the order they are written.
-    pub(super) content: Span<(Str, Schema)>,
+    /// Each media type of a parameter described by `content` rather than
+    /// `schema`, in the order they are written.
+    pub(super) content: Span<(Str, MediaType)>,
     /// The `x-forge-parameter-name`, or empty for none.
     pub(super) field_name: Str,
+    /// The extensions that are not read, in `Doc::extensions`.
+    pub(super) extensions: Span<(String, Json)>,
 }
 
 /// Where a parameter is sent: the `in` of a Parameter Object.
@@ -318,8 +328,10 @@ pub(super) struct RequestBody {
     pub(super) reference: Str,
     pub(super) description: Str,
     pub(super) required: bool,
-    /// The schema of each media type, in the order they are written.
-    pub(super) content: Span<(Str, Schema)>,
+    /// Each media type, in the order they are written.
+    pub(super) content: Span<(Str, MediaType)>,
+    /// The extensions that are not read, in `Doc::extensions`.
+    pub(super) extensions: Span<(String, Json)>,
 }
 
 /// A Response Object, or a `$ref` to one.
@@ -328,8 +340,19 @@ pub(super) struct Response {
     /// The `$ref`, or empty for none. An empty `$ref` is an error.
     pub(super) reference: Str,
     pub(super) description: Str,
-    /// The schema of each media type, in the order they are written.
-    pub(super) content: Span<(Str, Schema)>,
+    /// Each media type, in the order they are written.
+    pub(super) content: Span<(Str, MediaType)>,
+    /// The extensions that are not read, in `Doc::extensions`.
+    pub(super) extensions: Span<(String, Json)>,
+}
+
+/// A Media Type Object.
+#[derive(Clone, Copy, Default)]
+pub(super) struct MediaType {
+    /// The schema, or `true` for any value if there is none.
+    pub(super) schema: Schema,
+    /// The extensions that are not read, in `Doc::extensions`.
+    pub(super) extensions: Span<(String, Json)>,
 }
 
 /// A Schema Object, or, from OpenAPI 3.1, `true` for any value or `false`
@@ -411,6 +434,8 @@ pub(super) struct SchemaObject {
     /// Whether a property's schema is marked `x-forge-skip: true`: it makes no
     /// field.
     pub(super) skip: bool,
+    /// The extensions that are not read, in `Doc::extensions`.
+    pub(super) extensions: Span<(String, Json)>,
 }
 
 /// A value of `type` in a Schema Object.
@@ -994,28 +1019,76 @@ impl Read for Schema {
     }
 }
 
-/// Reads a Media Type Object as its schema, or `true` if it has none.
-struct MediaType;
+/// A key of an object that keeps its extensions: one of `K`, the keys that
+/// are read, or an extension that is not, which is kept by its name. Any
+/// other key is `K::Other`.
+enum Key<K> {
+    Read(K),
+    Extension(String),
+}
+
+impl<'de, K: Keys> Deserialize<'de> for Key<K> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Key<K>, D::Error> {
+        struct KeyVisitor<K>(PhantomData<K>);
+
+        impl<K: Keys> Visitor<'_> for KeyVisitor<K> {
+            type Value = Key<K>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a key")
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Key<K>, E> {
+                let key = K::from_key(v);
+                if key.is_other() && v.starts_with("x-") {
+                    return Ok(Key::Extension(v.to_owned()));
+                }
+                Ok(Key::Read(key))
+            }
+        }
+
+        deserializer.deserialize_identifier(KeyVisitor(PhantomData))
+    }
+}
+
+/// Returns the next key of `map` that is one of `K`, or `None` at the end
+/// of the map, adding each extension on the way to `extensions`. Kept
+/// apart until the object is read, as for an operation, an extension
+/// written again replaces the first. Empty, `extensions` allocates nothing.
+fn next_key<'de, K: Keys, A: MapAccess<'de>>(
+    map: &mut A,
+    extensions: &mut Vec<(String, Json)>,
+) -> Result<Option<K>, A::Error> {
+    while let Some(key) = map.next_key::<Key<K>>()? {
+        match key {
+            Key::Read(key) => return Ok(Some(key)),
+            Key::Extension(name) => json::insert(extensions, name, map.next_value()?),
+        }
+    }
+    Ok(None)
+}
 
 keys! {
     MediaTypeKey { Schema = "schema", }
 }
 
 impl ReadObject for MediaType {
-    type Out = Schema;
+    type Out = MediaType;
     const EXPECTING: &'static str = "a Media Type Object";
 
-    fn read_object<'de, A: MapAccess<'de>>(doc: &mut Doc, mut map: A) -> Result<Schema, A::Error> {
-        let mut schema = Schema::default();
+    fn read_object<'de, A: MapAccess<'de>>(doc: &mut Doc, mut map: A) -> Result<MediaType, A::Error> {
+        let mut media_type = MediaType::default();
         let mut seen = 0;
-        while let Some(key) = map.next_key::<MediaTypeKey>()? {
+        let mut extensions = Vec::new();
+        while let Some(key) = next_key::<MediaTypeKey, _>(&mut map, &mut extensions)? {
             key.once(&mut seen)?;
             match key {
-                MediaTypeKey::Schema => schema = map.next_value_seed(seed::<Schema>(doc))?,
+                MediaTypeKey::Schema => media_type.schema = map.next_value_seed(seed::<Schema>(doc))?,
                 MediaTypeKey::Other => skip(&mut map)?,
             }
         }
-        Ok(schema)
+        media_type.extensions = doc.extensions.extend(extensions);
+        Ok(media_type)
     }
 }
 
@@ -1063,11 +1136,12 @@ impl<'de> Visitor<'de> for DocumentVisitor<'_> {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         let doc = self.0;
         let mut seen = 0;
-        while let Some(key) = map.next_key::<DocumentKey>()? {
+        let mut extensions = Vec::new();
+        while let Some(key) = next_key::<DocumentKey, _>(&mut map, &mut extensions)? {
             key.once(&mut seen)?;
             match key {
                 DocumentKey::Openapi => doc.openapi = map.next_value()?,
-                DocumentKey::Info => doc.info = map.next_value()?,
+                DocumentKey::Info => doc.info = map.next_value_seed(seed::<Info>(doc))?,
                 DocumentKey::Servers => doc.servers = map.next_value::<FirstServer>()?.0,
                 DocumentKey::Paths => {
                     doc.paths = map.next_value_seed(seed::<Entries<PathItem, true>>(doc))?;
@@ -1079,7 +1153,40 @@ impl<'de> Visitor<'de> for DocumentVisitor<'_> {
                 DocumentKey::Other => skip(&mut map)?,
             }
         }
+        doc.document_extensions = doc.extensions.extend(extensions);
         Ok(())
+    }
+}
+
+keys! {
+    InfoKey {
+        Title = "title",
+        Summary = "summary",
+        Description = "description",
+        Version = "version",
+    }
+}
+
+impl ReadObject for Info {
+    type Out = Info;
+    const EXPECTING: &'static str = "an Info Object";
+
+    fn read_object<'de, A: MapAccess<'de>>(doc: &mut Doc, mut map: A) -> Result<Info, A::Error> {
+        let mut info = Info::default();
+        let mut seen = 0;
+        let mut extensions = Vec::new();
+        while let Some(key) = next_key::<InfoKey, _>(&mut map, &mut extensions)? {
+            key.once(&mut seen)?;
+            match key {
+                InfoKey::Title => info.title = map.next_value()?,
+                InfoKey::Summary => info.summary = map.next_value()?,
+                InfoKey::Description => info.description = map.next_value()?,
+                InfoKey::Version => info.version = map.next_value()?,
+                InfoKey::Other => skip(&mut map)?,
+            }
+        }
+        info.extensions = doc.extensions.extend(extensions);
+        Ok(info)
     }
 }
 
@@ -1506,7 +1613,8 @@ impl ReadObject for Parameter {
     fn read_object<'de, A: MapAccess<'de>>(doc: &mut Doc, mut map: A) -> Result<Id<Parameter>, A::Error> {
         let mut param = Parameter::default();
         let mut seen = 0;
-        while let Some(key) = map.next_key::<ParameterKey>()? {
+        let mut extensions = Vec::new();
+        while let Some(key) = next_key::<ParameterKey, _>(&mut map, &mut extensions)? {
             key.once(&mut seen)?;
             match key {
                 ParameterKey::Ref => param.reference = map.next_value_seed(seed::<Reference>(doc))?,
@@ -1527,6 +1635,7 @@ impl ReadObject for Parameter {
                 ParameterKey::Other => skip(&mut map)?,
             }
         }
+        param.extensions = doc.extensions.extend(extensions);
         Ok(doc.add(param))
     }
 }
@@ -1547,7 +1656,8 @@ impl ReadObject for RequestBody {
     fn read_object<'de, A: MapAccess<'de>>(doc: &mut Doc, mut map: A) -> Result<Id<RequestBody>, A::Error> {
         let mut body = RequestBody::default();
         let mut seen = 0;
-        while let Some(key) = map.next_key::<RequestBodyKey>()? {
+        let mut extensions = Vec::new();
+        while let Some(key) = next_key::<RequestBodyKey, _>(&mut map, &mut extensions)? {
             key.once(&mut seen)?;
             match key {
                 RequestBodyKey::Ref => body.reference = map.next_value_seed(seed::<Reference>(doc))?,
@@ -1561,6 +1671,7 @@ impl ReadObject for RequestBody {
                 RequestBodyKey::Other => skip(&mut map)?,
             }
         }
+        body.extensions = doc.extensions.extend(extensions);
         Ok(doc.add(body))
     }
 }
@@ -1580,7 +1691,8 @@ impl ReadObject for Response {
     fn read_object<'de, A: MapAccess<'de>>(doc: &mut Doc, mut map: A) -> Result<Id<Response>, A::Error> {
         let mut response = Response::default();
         let mut seen = 0;
-        while let Some(key) = map.next_key::<ResponseKey>()? {
+        let mut extensions = Vec::new();
+        while let Some(key) = next_key::<ResponseKey, _>(&mut map, &mut extensions)? {
             key.once(&mut seen)?;
             match key {
                 ResponseKey::Ref => response.reference = map.next_value_seed(seed::<Reference>(doc))?,
@@ -1593,6 +1705,7 @@ impl ReadObject for Response {
                 ResponseKey::Other => skip(&mut map)?,
             }
         }
+        response.extensions = doc.extensions.extend(extensions);
         Ok(doc.add(response))
     }
 }
@@ -1639,7 +1752,8 @@ impl ReadObject for SchemaObject {
     fn read_object<'de, A: MapAccess<'de>>(doc: &mut Doc, mut map: A) -> Result<Id<SchemaObject>, A::Error> {
         let mut schema = SchemaObject::default();
         let mut seen = 0;
-        while let Some(key) = map.next_key::<SchemaKey>()? {
+        let mut extensions = Vec::new();
+        while let Some(key) = next_key::<SchemaKey, _>(&mut map, &mut extensions)? {
             key.once(&mut seen)?;
             match key {
                 SchemaKey::Ref => schema.reference = map.next_value_seed(seed::<Reference>(doc))?,
@@ -1689,6 +1803,7 @@ impl ReadObject for SchemaObject {
                 SchemaKey::Other => skip(&mut map)?,
             }
         }
+        schema.extensions = doc.extensions.extend(extensions);
         Ok(doc.add(schema))
     }
 }

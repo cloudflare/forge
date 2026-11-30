@@ -110,6 +110,7 @@ pub struct Forge {
     pub base_url: String,
 
     groups: Vec<u32>,
+    extensions: Vec<(String, Json)>,
 
     group_data: Vec<GroupData>,
     method_data: Vec<MethodData>,
@@ -124,6 +125,7 @@ impl Forge {
             description: forge.info.description,
             base_url: forge.info.base_url,
             groups: forge.group_order,
+            extensions: extensions(forge.info.extensions),
             group_data: forge.groups.into_iter().map(convert_group).collect(),
             method_data: forge.methods.into_iter().map(convert_method).collect(),
             model_data: forge.models.into_iter().map(convert_model).collect(),
@@ -133,6 +135,14 @@ impl Forge {
 
     pub fn groups(&self) -> impl Iterator<Item = Group<'_>> {
         self.groups.iter().map(|&id| self.group(id))
+    }
+
+    pub fn extension(&self, name: &str) -> Option<&Json> {
+        find(self.extensions(), name)
+    }
+
+    pub fn extensions(&self) -> impl ExactSizeIterator<Item = (&str, &Json)> {
+        iter_extensions(&self.extensions)
     }
 
     fn group(&self, id: u32) -> Group<'_> {
@@ -231,15 +241,27 @@ fn convert_method(m: host::MethodInfo) -> MethodData {
             description: b.description,
             contents: contents(b.contents),
             json: b.json,
+            extensions: extensions(b.extensions),
         }),
         responses: m.responses.into_iter().map(response).collect(),
         errors: m.errors.into_iter().map(response).collect(),
-        extensions: m
-            .extensions
-            .into_iter()
-            .map(|(name, value)| (name, Json::parse(&value)))
-            .collect(),
+        extensions: extensions(m.extensions),
     }
+}
+
+fn extensions(extensions: Vec<(String, String)>) -> Vec<(String, Json)> {
+    extensions
+        .into_iter()
+        .map(|(name, value)| (name, Json::parse(&value)))
+        .collect()
+}
+
+fn iter_extensions(extensions: &[(String, Json)]) -> impl ExactSizeIterator<Item = (&str, &Json)> {
+    extensions.iter().map(|(name, value)| (name.as_str(), value))
+}
+
+fn find<'f>(mut extensions: impl Iterator<Item = (&'f str, &'f Json)>, name: &str) -> Option<&'f Json> {
+    extensions.find(|&(n, _)| n == name).map(|(_, value)| value)
 }
 
 fn convert_model(m: host::ModelInfo) -> ModelData {
@@ -250,6 +272,7 @@ fn convert_model(m: host::ModelInfo) -> ModelData {
         description: m.description,
         deprecated: m.deprecated,
         ty: m.ty,
+        extensions: extensions(m.extensions),
     }
 }
 
@@ -308,6 +331,7 @@ fn convert_type(t: host::TypeInfo) -> TypeData {
                     read_only: f.read_only,
                     sensitive: f.sensitive,
                     default: f.default.as_deref().map(Json::parse),
+                    extensions: extensions(f.extensions),
                 })
                 .collect(),
             extra: object.extra,
@@ -334,6 +358,7 @@ fn contents(contents: Vec<host::ContentInfo>) -> Vec<ContentData> {
             media_type: c.media_type,
             ty: c.ty,
             description: c.description,
+            extensions: extensions(c.extensions),
         })
         .collect()
 }
@@ -344,6 +369,7 @@ fn response(r: host::ResponseInfo) -> ResponseData {
         description: r.description,
         contents: contents(r.contents),
         json: r.json,
+        extensions: extensions(r.extensions),
     }
 }
 
@@ -383,6 +409,7 @@ struct BodyData {
     description: String,
     contents: Vec<ContentData>,
     json: Option<u32>,
+    extensions: Vec<(String, Json)>,
 }
 
 struct ResponseData {
@@ -390,12 +417,14 @@ struct ResponseData {
     description: String,
     contents: Vec<ContentData>,
     json: Option<u32>,
+    extensions: Vec<(String, Json)>,
 }
 
 struct ContentData {
     media_type: String,
     ty: u32,
     description: String,
+    extensions: Vec<(String, Json)>,
 }
 
 struct ModelData {
@@ -405,6 +434,7 @@ struct ModelData {
     description: String,
     deprecated: bool,
     ty: u32,
+    extensions: Vec<(String, Json)>,
 }
 
 enum TypeData {
@@ -444,6 +474,7 @@ struct FieldData {
     read_only: bool,
     sensitive: bool,
     default: Option<Json>,
+    extensions: Vec<(String, Json)>,
 }
 
 struct UnionData {
@@ -622,14 +653,11 @@ impl<'f> Method<'f> {
     }
 
     pub fn extension(self, name: &str) -> Option<&'f Json> {
-        self.extensions().find(|&(n, _)| n == name).map(|(_, value)| value)
+        find(self.extensions(), name)
     }
 
     pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)> {
-        self.data()
-            .extensions
-            .iter()
-            .map(|(name, value)| (name.as_str(), value))
+        iter_extensions(&self.data().extensions)
     }
 
     fn data(self) -> &'f MethodData {
@@ -746,6 +774,14 @@ impl<'f> Model<'f> {
 
     pub fn ty(self) -> Type<'f> {
         Type::new(self.forge, self.data().ty)
+    }
+
+    pub fn extension(self, name: &str) -> Option<&'f Json> {
+        find(self.extensions(), name)
+    }
+
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)> {
+        iter_extensions(&self.data().extensions)
     }
 
     fn data(self) -> &'f ModelData {
@@ -972,6 +1008,14 @@ impl<'f> Field<'f> {
     pub fn default(self) -> Option<&'f Json> {
         self.data.default.as_ref()
     }
+
+    pub fn extension(self, name: &str) -> Option<&'f Json> {
+        find(self.extensions(), name)
+    }
+
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)> {
+        iter_extensions(&self.data.extensions)
+    }
 }
 
 impl<'f> Union<'f> {
@@ -1124,6 +1168,14 @@ impl<'f> Body<'f> {
             data: &self.data.contents[self.data.json? as usize],
         })
     }
+
+    pub fn extension(self, name: &str) -> Option<&'f Json> {
+        find(self.extensions(), name)
+    }
+
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)> {
+        iter_extensions(&self.data.extensions)
+    }
 }
 
 impl<'f> Response<'f> {
@@ -1146,6 +1198,14 @@ impl<'f> Response<'f> {
             data: &self.data.contents[self.data.json? as usize],
         })
     }
+
+    pub fn extension(self, name: &str) -> Option<&'f Json> {
+        find(self.extensions(), name)
+    }
+
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)> {
+        iter_extensions(&self.data.extensions)
+    }
 }
 
 impl<'f> Content<'f> {
@@ -1165,6 +1225,14 @@ impl<'f> Content<'f> {
 
     pub fn ty(self) -> Type<'f> {
         Type::new(self.forge, self.data.ty)
+    }
+
+    pub fn extension(self, name: &str) -> Option<&'f Json> {
+        find(self.extensions(), name)
+    }
+
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)> {
+        iter_extensions(&self.data.extensions)
     }
 }
 

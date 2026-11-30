@@ -215,13 +215,15 @@ const SPEC: &str = r##"{
 
 /// A document with everything forge reads that the TypeScript generator
 /// doesn't use: header parameters, availability, hidden methods,
-/// confirmations, aliases, extensions of every JSON type, read-only,
+/// confirmations, aliases, extensions of every JSON type and on every
+/// object that keeps them, read-only,
 /// sensitive and defaulted fields, limits on arrays, binary content,
 /// descriptions of content, unions that are not exclusive, and groups
 /// described with dotted keys.
 const FEATURES: &str = r##"{
   "openapi": "3.1.0",
-  "info": {"title": "Features", "version": "3"},
+  "info": {"title": "Features", "version": "3", "x-info": "info"},
+  "x-document": {"a": 1},
   "x-forge-commands": {
     "pets": {"description": "Pets."},
     "admin.pets": {"description": "Pets, for admins."}
@@ -242,7 +244,7 @@ const FEATURES: &str = r##"{
         "x-text": "é 😀",
         "parameters": [
           {"name": "id", "in": "path", "required": true, "schema": {"type": "string"}},
-          {"name": "limit", "in": "query", "schema": {"type": "integer", "default": 10}},
+          {"name": "limit", "in": "query", "x-param": "limit", "schema": {"type": "integer", "default": 10}},
           {
             "name": "x-trace",
             "in": "header",
@@ -258,7 +260,8 @@ const FEATURES: &str = r##"{
         ],
         "responses": {"200": {
           "description": "ok",
-          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Pet"}}}
+          "x-response": "ok",
+          "content": {"application/json": {"x-media": "pet", "schema": {"$ref": "#/components/schemas/Pet"}}}
         }}
       },
       "delete": {
@@ -292,9 +295,10 @@ const FEATURES: &str = r##"{
         ],
         "requestBody": {
           "required": true,
+          "x-body": true,
           "content": {
             "application/octet-stream": {
-              "schema": {"type": "string", "format": "binary", "description": "The photo."}
+              "schema": {"type": "string", "format": "binary", "description": "The photo.", "x-photo": "photo"}
             },
             "multipart/form-data": {"schema": {
               "type": "object",
@@ -314,8 +318,9 @@ const FEATURES: &str = r##"{
     "schemas": {
       "Pet": {
         "type": "object",
+        "x-model": "pet",
         "properties": {
-          "id": {"type": "string", "readOnly": true},
+          "id": {"type": "string", "readOnly": true, "x-id": null},
           "password": {"type": "string", "x-forge-sensitive": true},
           "tags": {"type": "array", "items": {"type": "string"}, "minItems": 0, "maxItems": 3},
           "dataset_scope": {
@@ -342,7 +347,7 @@ const FEATURES: &str = r##"{
           "kind": {"type": "string", "enum": ["cat", "dog"], "default": "cat"},
           "meta": {"type": "object", "additionalProperties": true, "default": {"z": 1, "a": [true, null]}},
           "owner": {"$ref": "#/components/schemas/Owner", "description": "Who has the pet."},
-          "nickname": {"anyOf": [{"type": "string"}, {"type": "integer"}]},
+          "nickname": {"x-name": "nickname", "anyOf": [{"type": "string", "x-name": "string"}, {"type": "integer"}]},
           "age": {"oneOf": [{"type": "string"}, {"type": "integer"}]}
         },
         "required": ["id"]
