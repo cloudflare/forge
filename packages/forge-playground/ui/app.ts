@@ -211,7 +211,6 @@ class PlaygroundApp {
     this.customBaselineJson = state.bj ?? '';
     this.patchJson = state.j ?? '';
     this.targetHint = state.h ?? '';
-    this.customPluginCode = state.c ?? this.customPluginCode;
     this.selectedFilePath = state.f ?? '';
     this.viewMode = state.v ?? 'unified';
     this.autoSwitchedToAfter = false;
@@ -258,7 +257,6 @@ class PlaygroundApp {
       bj: typeof raw.bj === 'string' ? raw.bj : undefined,
       j: patchJson,
       h: typeof hintVal === 'string' ? hintVal : '',
-      c: typeof raw.c === 'string' ? raw.c : undefined,
       f: typeof raw.f === 'string' ? raw.f : undefined,
       v:
         raw.v === 'unified' ||
@@ -2128,16 +2126,22 @@ class PlaygroundApp {
 
     // Share URL & Copy GitHub Markdown buttons
     document.getElementById('btn-share-url')?.addEventListener('click', async () => {
-      const { url, omittedLargeBaseline } = await this.buildShareUrl();
+      const { url, omittedLargeBaseline, omittedCustomPluginCode } = await this.buildShareUrl();
       window.history.replaceState(null, '', url);
       if (!(await this.copyTextToClipboard(url))) {
         return;
       }
+      const notes: string[] = [];
       if (omittedLargeBaseline) {
-        this.showToast(
-          `Copied Share URL (${url.length.toLocaleString()} chars) — custom baseline >250 KB omitted; use ?baseline=<url> or encode-link.mjs --embed-out to share large baselines`,
-          true,
+        notes.push(
+          'custom baseline >250 KB omitted; use ?baseline=<url> or encode-link.mjs --embed-out to share large baselines',
         );
+      }
+      if (omittedCustomPluginCode) {
+        notes.push('custom plugin code is kept local and omitted from shared URLs');
+      }
+      if (notes.length > 0) {
+        this.showToast(`Copied Share URL (${url.length.toLocaleString()} chars) — ${notes.join('; ')}`, true);
       } else {
         this.showToast(`Copied compressed Share URL (${url.length.toLocaleString()} chars)`);
       }
@@ -2146,7 +2150,7 @@ class PlaygroundApp {
       if (!this.currentResult) {
         return;
       }
-      const { url, omittedLargeBaseline } = await this.buildShareUrl();
+      const { url, omittedLargeBaseline, omittedCustomPluginCode } = await this.buildShareUrl();
       window.history.replaceState(null, '', url);
       const selectedFile = this.currentResult.files.find((f) => f.path === this.selectedFilePath) ?? null;
       const md = formatGitHubMarkdown({
@@ -2158,11 +2162,15 @@ class PlaygroundApp {
       if (!(await this.copyTextToClipboard(md))) {
         return;
       }
+      const notes: string[] = [];
       if (omittedLargeBaseline) {
-        this.showToast(
-          `Copied Markdown (${md.length.toLocaleString()} chars) — custom baseline >250 KB omitted from share link`,
-          true,
-        );
+        notes.push('custom baseline >250 KB omitted from share link');
+      }
+      if (omittedCustomPluginCode) {
+        notes.push('custom plugin code omitted from share link');
+      }
+      if (notes.length > 0) {
+        this.showToast(`Copied Markdown (${md.length.toLocaleString()} chars) — ${notes.join('; ')}`, true);
       } else {
         this.showToast(`Copied GitHub PR/Issue Markdown (${md.length.toLocaleString()} chars)`);
       }
@@ -2239,7 +2247,11 @@ class PlaygroundApp {
     return false;
   }
 
-  private async buildShareUrl(): Promise<{ url: string; omittedLargeBaseline: boolean }> {
+  private async buildShareUrl(): Promise<{
+    url: string;
+    omittedLargeBaseline: boolean;
+    omittedCustomPluginCode: boolean;
+  }> {
     const hasInlineBaseline = this.baselineMode === 'inline' && this.customBaselineJson.length > 0;
     const includeInlineBaseline = hasInlineBaseline && this.customBaselineJson.length <= 250_000;
     const shareUrl = new URL(window.location.href);
@@ -2261,7 +2273,6 @@ class PlaygroundApp {
       bj: includeInlineBaseline ? this.customBaselineJson : undefined,
       j: this.patchJson || undefined,
       h: this.targetHint || undefined,
-      c: this.activePluginId === PLUGIN_CUSTOM_JS ? this.customPluginCode : undefined,
       f: this.selectedFilePath || undefined,
       v: this.viewMode,
       d: this.changedFilesOnly || undefined,
@@ -2274,7 +2285,11 @@ class PlaygroundApp {
       shareUrl.searchParams.delete('after');
       shareUrl.searchParams.delete('baseline');
     }
-    return { url: `${shareUrl.toString()}#${hash}`, omittedLargeBaseline };
+    return {
+      url: `${shareUrl.toString()}#${hash}`,
+      omittedLargeBaseline,
+      omittedCustomPluginCode: this.activePluginId === PLUGIN_CUSTOM_JS,
+    };
   }
 
   private openNodeModal(): void {

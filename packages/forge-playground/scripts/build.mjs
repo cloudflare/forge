@@ -99,6 +99,7 @@ function buildUi() {
 }
 
 const FORGE_RELEASES_URL = new URL('https://github.com/cloudflare/forge/releases/');
+const FORGE_RELEASES_API_URL = 'https://api.github.com/repos/cloudflare/forge/releases?per_page=20';
 const FORGE_OPENAPI_ASSET = 'openapi.forge.json';
 
 function forgeOpenApiUrl(release = process.env.FORGE_OPENAPI_RELEASE) {
@@ -108,6 +109,41 @@ function forgeOpenApiUrl(release = process.env.FORGE_OPENAPI_RELEASE) {
     : `latest/download/${FORGE_OPENAPI_ASSET}`;
   return new URL(assetPath, FORGE_RELEASES_URL);
 }
+
+async function resolveLatestOpenApiAssetUrl() {
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'cloudflare-forge-playground-build',
+  };
+  const token = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const resp = await fetch(FORGE_RELEASES_API_URL, { headers });
+  if (!resp.ok) {
+    console.warn(
+      `[forge-web] Warning: could not list releases from ${FORGE_RELEASES_API_URL} (${resp.status} ${resp.statusText}).`,
+    );
+    return null;
+  }
+  const releases = await resp.json();
+  if (!Array.isArray(releases)) {
+    return null;
+  }
+  for (const rel of releases) {
+    if (!rel || rel.draft || rel.prerelease || !Array.isArray(rel.assets)) {
+      continue;
+    }
+    const asset = rel.assets.find(
+      (a) => a && a.name === FORGE_OPENAPI_ASSET && typeof a.browser_download_url === 'string',
+    );
+    if (asset) {
+      return asset.browser_download_url;
+    }
+  }
+  return null;
+}
+
 async function buildBaselineGz() {
   const baselinePath = process.env.FORGE_OPENAPI_SPEC?.trim();
   const outGzPath = join(distDir, 'openapi.baseline.json.gz');
@@ -131,9 +167,19 @@ async function buildBaselineGz() {
   if (existsSync(outGzPath) && !process.env.FORGE_OPENAPI_RELEASE) {
     return;
   }
-  const url = forgeOpenApiUrl();
+  const explicitRelease = process.env.FORGE_OPENAPI_RELEASE?.trim();
+  let url = forgeOpenApiUrl(explicitRelease);
   console.log(`[forge-web] Fetching baseline from ${url.href}...`);
-  const resp = await fetch(url);
+  let resp = await fetch(url);
+  if (!resp.ok && resp.status === 404 && !explicitRelease) {
+    // Non-spec releases (e.g. `forge@0.4.0`) can supersede `openapi@*` as GitHub's `latest`.
+    const fallbackUrl = await resolveLatestOpenApiAssetUrl();
+    if (fallbackUrl) {
+      url = new URL(fallbackUrl);
+      console.log(`[forge-web] Latest release lacks ${FORGE_OPENAPI_ASSET}; falling back to ${url.href}...`);
+      resp = await fetch(url);
+    }
+  }
   if (!resp.ok) {
     console.warn(`[forge-web] Warning: could not fetch ${url.href} (${resp.status} ${resp.statusText}).`);
     return;

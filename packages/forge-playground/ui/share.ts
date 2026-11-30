@@ -14,8 +14,6 @@ export interface ShareableState {
   j?: string | undefined;
   /** Target hint (e.g. `aaa_audit_log_entry` or `/zones/{zone_id}`) */
   h?: string | undefined;
-  /** Custom TS/JS plugin code when p === 3 */
-  c?: string | undefined;
   /** Selected file path */
   f?: string | undefined;
   /** Viewer mode: 'unified' | 'split' | 'after' | 'before' | 'try-ts' | 'try-cli' */
