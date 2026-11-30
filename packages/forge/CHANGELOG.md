@@ -14,8 +14,9 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
   merged spec to stdout, or writes it with `--out` (atomic in-place
   rewrite preserving permissions, symlinks, and hard links). Supports
   Mode A (overlay drives spec via `extends`) and Mode B (spec plus one
-  or more overlays applied in order). Composes upstream of `forge
-  generate` through a pipe. ([#116](https://github.com/cloudflare/forge/pull/116))
+  or more overlays applied in order). Composes upstream of
+  `forge generate` through a pipe.
+  ([#116](https://github.com/cloudflare/forge/pull/116))
 - Global `--log-level <error|warn|info|debug|trace>` flag and `FORGE_LOG`
   environment variable, controlling diagnostic logging across every
   subcommand. ([#116](https://github.com/cloudflare/forge/pull/116))
