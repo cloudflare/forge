@@ -3,23 +3,13 @@ name: Deploy docs on spec release
 on:
   release:
     types: [published]
-  schedule:
-    - cron: '0 6 * * *'
   workflow_dispatch:
     inputs:
       openapi_release:
         description: Forge OpenAPI release tag (defaults to the latest release).
         required: false
         type: string
-      target:
-        description: Which surface to deploy (all, playground, or docs-site).
-        required: false
-        default: all
-        type: choice
-        options:
-          - all
-          - playground
-          - docs-site
+
 concurrency:
   group: deploy-docs
   cancel-in-progress: true
@@ -42,30 +32,12 @@ jobs:
 
       - uses: ./.github/actions/setup-workspace
 
-      - name: Install Rust toolchain
-        uses: moonrepo/setup-rust@abb2d32350334249b178c401e5ec5836e0cd88d3 # v1.3.0
-        with:
-          targets: wasm32-unknown-unknown
-          cache-base: main
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
       # `cf deploy` builds the site (`astro build`) and deploys it. `run` is
       # needed because `pnpm deploy` is a built-in pnpm command.
-      - name: Build and deploy docs site
-        if: ${{ github.event.inputs.target != 'playground' }}
+      - name: Build and deploy
         run: pnpm --filter cloudflare-api-site run deploy
         env:
           FORGE_OPENAPI_RELEASE: ${{ github.event.release.tag_name || inputs.openapi_release || '' }}
           SITE_URL: ${{ vars.SITE_URL }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-
-      - name: Build and deploy playground
-        if: ${{ github.event.inputs.target != 'docs-site' }}
-        run: pnpm --filter forge-playground run deploy
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FORGE_OPENAPI_RELEASE: ${{ github.event.release.tag_name || inputs.openapi_release || '' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
