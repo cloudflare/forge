@@ -51,7 +51,7 @@ You can also invoke the script directly with Node (no global install needed):
 node packages/forge-playground/scripts/encode-link.mjs --help
 ```
 
-Set `--base-url https://<playground-host>/` (or `FORGE_PLAYGROUND_URL`) to target a custom or self-hosted Playground instance.
+By default `encode-link` targets the local dev server (`http://127.0.0.1:8787/`); set `--base-url https://<playground-host>/` (or `FORGE_PLAYGROUND_URL`) to target a deployed Playground instance.
 
 ### 3. Self-Contained Static Preview Bundle (`--embed-out`)
 
@@ -73,6 +73,7 @@ Deploy `./preview-dist` to any static host (Cloudflare Workers Assets, GitHub Pa
   if: github.event_name == 'pull_request'
   env:
     GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    FORGE_PLAYGROUND_URL: https://<playground-host>/
   run: |
     git show "origin/${{ github.base_ref }}:openapi.yaml" > /tmp/before.yaml
     url=$(pnpm --filter forge-playground encode-link -- --before /tmp/before.yaml --after ./openapi.yaml)
