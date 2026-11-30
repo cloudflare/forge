@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   buildFernContent,
@@ -16,7 +17,16 @@ import {
   cloudflareOperationRoutingPreference,
   cloudflareSnippets,
 } from './cloudflare.ts';
-import { prepareForgeApi, TERRAFORM_EXTENSION } from './forge-api.ts';
+import {
+  addZoneSamples,
+  mergedOperationSnippets,
+  nameMergedOperations,
+  prepareForgeApi,
+  TERRAFORM_EXTENSION,
+  tokenPermissions,
+  unifyTagSpellings,
+  withOperationAliases,
+} from './forge-api.ts';
 import { TERRAFORM_EXTENSION_NAME, terraformOperationDataSchema } from './terraform.ts';
 
 const SNAPSHOT = '2026-11-30.air';
@@ -115,7 +125,7 @@ const spec: Record<string, unknown> = {
     '/alpha/settings': {
       get: operation('alpha.settings.get', ['alpha', 'settings'], 'get', {
         description: 'Reads the settings.',
-        'x-api-token-group': ['Settings Read', 'Settings_Write'],
+        'x-api-token-group': ['Settings_Read', 'Access: Organizations, Identity Providers, and Groups Write'],
         responses: {
           '200': {
             description: 'ok',
@@ -220,6 +230,7 @@ function prepare(source: Record<string, unknown> = spec, sdkSnippets?: Map<strin
     formatIdentifier: cloudflareFormatIdentifier,
     operationRoutingPreference: cloudflareOperationRoutingPreference,
     isOperationHidden: hasRemovedForgeOperationFields,
+    includeIgnoredOperations: true,
     snippets: cloudflareSnippets,
     extensions: [forgeExtension(), terraform],
     onWarning: () => {},
@@ -411,7 +422,7 @@ test('an alias path that is also a real section keeps the real page', () => {
   assert.equal(redirects['/b/items/'], undefined);
 });
 
-test('the SDK samples are the Stainless snippets of their operation, else a comment that the SDK lacks it', () => {
+test('the SDK samples are the Stainless snippets of their operation, and an SDK without one is left out', () => {
   const { document } = prepare(
     spec,
     new Map([['beta.zones.list', { typescript: 'client.zones.list();', go: 'client.Zones.List()' }]]),
@@ -421,19 +432,236 @@ test('the SDK samples are the Stainless snippets of their operation, else a comm
     (op['x-codeSamples'] as { lang: string; source: string }[])
       .filter((sample) => ['typescript', 'python', 'go'].includes(sample.lang))
       .map((sample) => sample.source);
-  assert.deepEqual(sdk(paths['/beta/zones']!.get!), [
-    'client.zones.list();',
-    '# This operation is not available in the Python SDK.',
-    'client.Zones.List()',
-  ]);
-  assert.deepEqual(sdk(paths['/beta/zones']!.post!), [
-    '// This operation is not available in the TypeScript SDK.',
-    '# This operation is not available in the Python SDK.',
-    '// This operation is not available in the Go SDK.',
-  ]);
+  assert.deepEqual(sdk(paths['/beta/zones']!.get!), ['client.zones.list();', 'client.Zones.List()']);
+  assert.deepEqual(sdk(paths['/beta/zones']!.post!), []);
 });
 
-test('samples cover every target, with placeholders, one Terraform sample joining every declaration example and its import command, and response examples left to Nimbus; Terraform data rides the extension', () => {
+test('an operation marked x-fern-ignore gets a page, its SDK snippets and curl, and no cf command', () => {
+  const source = structuredClone(spec) as { paths: Record<string, Record<string, unknown>> };
+  source.paths['/beta/zones/{id}/archive'] = {
+    post: operation('beta.zones.archive', ['beta', 'zones'], 'archive', {
+      'x-fern-ignore': true,
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+    }),
+  };
+  const { document, operations } = prepare(
+    source,
+    new Map([['beta.zones.archive', { python: 'client.zones.archive(id)' }]]),
+  );
+  const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
+  const archive = paths['/beta/zones/{id}/archive']!.post!;
+  assert.ok(operations['beta.zones.archive'], 'the operation has a page');
+  assert.deepEqual(
+    (archive['x-codeSamples'] as { lang: string }[]).map((sample) => sample.lang),
+    ['curl', 'python'],
+  );
+});
+
+test('a tag the spec spells two ways for one section is given one spelling, and nothing else changes', () => {
+  const source = {
+    paths: {
+      '/a': { get: { tags: ['brand_protection'] }, post: { tags: ['Brand Protection'] }, parameters: [] },
+      '/b': { get: { tags: ['Other'] } },
+      '/c': { get: {} },
+    },
+  };
+  const unified = unifyTagSpellings(source) as typeof source;
+  assert.deepEqual(unified.paths['/a'].get.tags, ['Brand Protection']);
+  assert.deepEqual(unified.paths['/a'].post.tags, ['Brand Protection']);
+  assert.equal(unified.paths['/b'].get, source.paths['/b'].get);
+  assert.equal(unified.paths['/c'].get, source.paths['/c'].get);
+  assert.deepEqual(source.paths['/a'].get.tags, ['brand_protection']);
+});
+
+test('a merged account-or-zone operation gets its old names and tags, and its request is untouched', () => {
+  const list = {
+    summary: 'List account or zone rulesets',
+    tags: [],
+    parameters: [{ name: 'account_or_zone', in: 'path', required: true, schema: { enum: ['accounts', 'zones'] } }],
+  };
+  const named = { operationId: 'listOwnRulesets', tags: [], parameters: [] };
+  const source = {
+    paths: {
+      '/{account_or_zone}/{account_or_zone_id}/rulesets': { get: list, post: named },
+      '/zones/{zone_id}': { get: { tags: ['Zones'] } },
+    },
+  };
+  const names = {
+    'GET /{account_or_zone}/{account_or_zone_id}/rulesets': {
+      operationId: 'listAccountRulesets',
+      group: 'rulesets',
+      method: 'list',
+      tags: ['Account Rulesets'],
+      aliases: ['listZoneRulesets'],
+    },
+    'POST /{account_or_zone}/{account_or_zone_id}/rulesets': {
+      operationId: 'createAccountRuleset',
+      group: 'rulesets',
+      method: 'create',
+      tags: ['Account Rulesets'],
+    },
+  };
+  const result = nameMergedOperations(source, names) as {
+    paths: Record<string, Record<string, Record<string, unknown>>>;
+  };
+  const get = result.paths['/{account_or_zone}/{account_or_zone_id}/rulesets']!.get!;
+  assert.deepEqual(get, {
+    ...list,
+    operationId: 'listAccountRulesets',
+    tags: ['Account Rulesets'],
+    'x-fern-sdk-group-name': 'rulesets',
+    'x-fern-sdk-method-name': 'list',
+  });
+  assert.equal(get.parameters, list.parameters, 'the request is the same object');
+  assert.deepEqual(
+    result.paths['/{account_or_zone}/{account_or_zone_id}/rulesets']!.post,
+    { ...named, tags: ['Account Rulesets'], 'x-fern-sdk-group-name': 'rulesets', 'x-fern-sdk-method-name': 'create' },
+    'an id the spec gives wins; the names it lacks are filled',
+  );
+  assert.equal(result.paths['/zones/{zone_id}']!.get, source.paths['/zones/{zone_id}'].get);
+  assert.deepEqual(list.tags, [], 'the source is not changed');
+
+  const pages = { 'GET /{account_or_zone}/{account_or_zone_id}/rulesets': '/rulesets/methods/list/' };
+  assert.deepEqual(
+    withOperationAliases(
+      { listAccountRulesets: 'rulesets/methods/list', listZoneRulesets: 'other/page' },
+      pages,
+      names,
+    ),
+    { listAccountRulesets: 'rulesets/methods/list', listZoneRulesets: 'other/page' },
+    'an alias never replaces a real page',
+  );
+  assert.deepEqual(
+    withOperationAliases({ renamedBySpec: 'rulesets/methods/list' }, pages, names),
+    {
+      renamedBySpec: 'rulesets/methods/list',
+      listAccountRulesets: 'rulesets/methods/list',
+      listZoneRulesets: 'rulesets/methods/list',
+    },
+    'old ids follow the endpoint, whatever the spec now calls it',
+  );
+});
+
+test('names the spec gives are kept field by field, and an id the spec uses elsewhere is not taken', () => {
+  const names = {
+    'GET /{account_or_zone}/{account_or_zone_id}/rulesets': {
+      operationId: 'listAccountRulesets',
+      group: 'rulesets',
+      method: 'list',
+      tags: ['Account Rulesets'],
+    },
+    'POST /{account_or_zone}/{account_or_zone_id}/rulesets': {
+      operationId: 'taken',
+      group: 'rulesets',
+      method: 'create',
+      tags: ['Account Rulesets'],
+    },
+  };
+  const source = {
+    paths: {
+      '/{account_or_zone}/{account_or_zone_id}/rulesets': {
+        get: { tags: ['Rulesets'], 'x-fern-sdk-method-name': 'list-all' },
+        post: { tags: [] },
+      },
+      '/elsewhere': { get: { operationId: 'taken' } },
+    },
+  };
+  const warnings: string[] = [];
+  const result = nameMergedOperations(source, names, (message) => warnings.push(message)) as {
+    paths: Record<string, Record<string, Record<string, unknown>>>;
+  };
+  assert.deepEqual(result.paths['/{account_or_zone}/{account_or_zone_id}/rulesets']!.get, {
+    operationId: 'listAccountRulesets',
+    tags: ['Rulesets'],
+    'x-fern-sdk-group-name': 'rulesets',
+    'x-fern-sdk-method-name': 'list-all',
+  });
+  assert.equal(
+    result.paths['/{account_or_zone}/{account_or_zone_id}/rulesets']!.post,
+    source.paths['/{account_or_zone}/{account_or_zone_id}/rulesets'].post,
+  );
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /"taken"/);
+});
+
+test('a merged operation takes its old snippets by endpoint, and shows the zone sample beside the account one', () => {
+  const names = {
+    'GET /{account_or_zone}/{account_or_zone_id}/dns_settings': {
+      operationId: 'dnsSettingsForAnAccountListDnsSettings',
+      group: 'dns.settings.account',
+      method: 'get',
+      tags: [],
+      aliases: ['dnsSettingsForAZoneListDnsSettings'],
+    },
+  };
+  const snippets = new Map([
+    ['dnsSettingsForAnAccountListDnsSettings', { python: 'client.dns.settings.account.get(account_id=…)', go: 'same' }],
+    ['dnsSettingsForAZoneListDnsSettings', { python: 'client.dns.settings.zone.get(zone_id=…)', go: 'same' }],
+  ]);
+  const document = {
+    paths: {
+      '/{account_or_zone}/{account_or_zone_id}/dns_settings': {
+        get: {
+          operationId: 'renamedBySpec',
+          'x-codeSamples': [
+            { lang: 'curl', label: 'curl', source: 'curl …' },
+            { lang: 'python', label: 'Python', source: 'client.dns.settings.account.get(account_id=…)' },
+            { lang: 'go', label: 'Go', source: 'same' },
+          ],
+        },
+      },
+    },
+  };
+  assert.deepEqual(mergedOperationSnippets(snippets, document, names).get('renamedBySpec'), {
+    python: 'client.dns.settings.account.get(account_id=…)',
+    go: 'same',
+  });
+  const result = addZoneSamples(document, snippets, names) as typeof document;
+  assert.deepEqual(
+    result.paths['/{account_or_zone}/{account_or_zone_id}/dns_settings'].get['x-codeSamples'].map((s) => [
+      s.lang,
+      s.label,
+    ]),
+    [
+      ['curl', 'curl'],
+      ['python', 'Python (account)'],
+      ['python', 'Python (zone)'],
+      ['go', 'Go'],
+    ],
+  );
+});
+
+test('every merged account-or-zone operation in the names file has a group, method, id and unique id', () => {
+  const file = JSON.parse(readFileSync(new URL('./merged-operations.json', import.meta.url), 'utf8')) as {
+    operations: Record<string, { operationId: string; group: unknown; method: string; aliases?: string[] }>;
+  };
+  const entries = Object.entries(file.operations);
+  assert.equal(entries.length, 138);
+  const ids = entries.flatMap(([, name]) => [name.operationId, ...(name.aliases ?? [])]);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const [key, name] of entries) {
+    assert.match(key, /^(GET|PUT|POST|PATCH|DELETE) \/\{account_or_zone\}\/\{account_or_zone_id\}/, key);
+    assert.ok(name.operationId && name.group && name.method, key);
+  }
+});
+
+test('an operation with no sample at all leaves samples to Nimbus', () => {
+  const source = structuredClone(spec) as { paths: Record<string, Record<string, unknown>> };
+  source.paths['/beta/zones/{id}/logo'] = {
+    put: operation('beta.zones.logo', ['beta', 'zones'], 'logo', {
+      'x-fern-ignore': true,
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+      requestBody: {
+        content: { 'multipart/form-data': { schema: { type: 'object', properties: { file: { type: 'string' } } } } },
+      },
+    }),
+  };
+  const { document } = prepare(source);
+  const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
+  assert.equal(paths['/beta/zones/{id}/logo']!.put!['x-codeSamples'], undefined);
+});
+
+test('samples are only the targets an operation has, one Terraform sample joining every declaration example and its import command, and response examples left to Nimbus; Terraform data rides the extension', () => {
   const { document } = prepare();
   const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
   const create = paths['/beta/zones']!.post!;
@@ -441,15 +669,11 @@ test('samples cover every target, with placeholders, one Terraform sample joinin
   assert.deepEqual(
     samples.map((sample) => [sample.lang, sample.label]),
     [
-      ['cf', 'cf CLI'],
       ['curl', 'curl'],
-      ['typescript', 'TypeScript'],
-      ['python', 'Python'],
-      ['go', 'Go'],
       ['terraform', 'Terraform'],
     ],
   );
-  assert.match(samples[1]!.source, /curl .*\/beta\/zones/s);
+  assert.match(samples[0]!.source, /curl .*\/beta\/zones/s);
   assert.equal(
     samples.at(-1)!.source,
     [
@@ -466,9 +690,8 @@ test('samples cover every target, with placeholders, one Terraform sample joinin
   const listSamples = list['x-codeSamples'] as { lang: string; source: string }[];
   assert.deepEqual(
     listSamples.map((sample) => sample.lang),
-    ['cf', 'curl', 'typescript', 'python', 'go', 'terraform'],
+    ['curl'],
   );
-  assert.equal(listSamples.at(-1)!.source, '# This operation is not implemented in Terraform.');
   assert.equal(list[TERRAFORM_EXTENSION], undefined);
   // Nimbus makes a response's example from its schema when the spec has none, and shows authored ones.
   type Media = { example?: unknown; examples?: unknown };
@@ -565,7 +788,14 @@ test("an operation's token permissions follow its description, any one of them e
   const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
   assert.equal(
     paths['/alpha/settings']!.get!.description,
-    'Reads the settings.\n\nAccepted token permissions (at least one required): Settings Read, Settings\\_Write.',
+    'Reads the settings.\n\nAccepted token permissions (at least one required): `Settings_Read`, `Access: Organizations, Identity Providers, and Groups Write`.',
   );
   assert.equal(paths['/alpha/items/{id}']!.get!.description, undefined);
+});
+
+test('a permission name holding backticks keeps one code span', () => {
+  assert.equal(
+    tokenPermissions(['Access``Read', '`Edit`']),
+    'Accepted token permissions (at least one required): ``` Access``Read ```, `` `Edit` ``.',
+  );
 });

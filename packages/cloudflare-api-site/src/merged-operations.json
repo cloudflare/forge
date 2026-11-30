@@ -1,0 +1,969 @@
+{
+  "format": 1,
+  "source": "The account and zone operations these merged paths replaced, as the Cloudflare API schemas named them on 2026-11-11",
+  "operations": {
+    "GET /{account_or_zone}/{account_or_zone_id}/access/apps": {
+      "operationId": "access-applications-list-access-applications",
+      "group": "zero-trust.access.applications",
+      "method": "list",
+      "tags": ["Access applications"],
+      "aliases": ["zone-level-access-applications-list-access-applications"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/access/apps": {
+      "operationId": "access-applications-add-an-application",
+      "group": "zero-trust.access.applications",
+      "method": "create",
+      "tags": ["Access applications"],
+      "aliases": ["zone-level-access-applications-add-a-bookmark-application"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/apps/ca": {
+      "operationId": "access-short-lived-certificate-c-as-list-short-lived-certificate-c-as",
+      "group": "zero-trust.access.applications.short-lived-certificates",
+      "method": "list",
+      "tags": ["Access short-lived certificate CAs"],
+      "aliases": ["zone-level-access-short-lived-certificate-c-as-list-short-lived-certificate-c-as"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}": {
+      "operationId": "access-applications-delete-an-access-application",
+      "group": "zero-trust.access.applications",
+      "method": "delete",
+      "tags": ["Access applications"],
+      "aliases": ["zone-level-access-applications-delete-an-access-application"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}": {
+      "operationId": "access-applications-get-an-access-application",
+      "group": "zero-trust.access.applications",
+      "method": "get",
+      "tags": ["Access applications"],
+      "aliases": ["zone-level-access-applications-get-an-access-application"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}": {
+      "operationId": "access-applications-update-an-access-application",
+      "group": "zero-trust.access.applications",
+      "method": "update",
+      "tags": ["Access applications"],
+      "aliases": ["zone-level-access-applications-update-a-bookmark-application"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/ca": {
+      "operationId": "access-short-lived-certificate-c-as-delete-a-short-lived-certificate-ca",
+      "group": "zero-trust.access.applications.short-lived-certificates",
+      "method": "delete",
+      "tags": ["Access short-lived certificate CAs"],
+      "aliases": ["zone-level-access-short-lived-certificate-c-as-delete-a-short-lived-certificate-ca"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/ca": {
+      "operationId": "access-short-lived-certificate-c-as-get-a-short-lived-certificate-ca",
+      "group": "zero-trust.access.applications.short-lived-certificates",
+      "method": "get",
+      "tags": ["Access short-lived certificate CAs"],
+      "aliases": ["zone-level-access-short-lived-certificate-c-as-get-a-short-lived-certificate-ca"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/ca": {
+      "operationId": "access-short-lived-certificate-c-as-create-a-short-lived-certificate-ca",
+      "group": "zero-trust.access.applications.short-lived-certificates",
+      "method": "create",
+      "tags": ["Access short-lived certificate CAs"],
+      "aliases": ["zone-level-access-short-lived-certificate-c-as-create-a-short-lived-certificate-ca"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/policies": {
+      "operationId": "access-policies-list-access-app-policies",
+      "group": "zero-trust.access.applications.policies",
+      "method": "list",
+      "tags": ["Access application-scoped policies"],
+      "aliases": ["zone-level-access-policies-list-access-policies"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/policies": {
+      "operationId": "access-policies-create-an-access-policy",
+      "group": "zero-trust.access.applications.policies",
+      "method": "create",
+      "tags": ["Access application-scoped policies"],
+      "aliases": ["zone-level-access-policies-create-an-access-policy"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/policies/{policy_id}": {
+      "operationId": "access-policies-delete-an-access-policy",
+      "group": "zero-trust.access.applications.policies",
+      "method": "delete",
+      "tags": ["Access application-scoped policies"],
+      "aliases": ["zone-level-access-policies-delete-an-access-policy"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/policies/{policy_id}": {
+      "operationId": "access-policies-get-an-access-policy",
+      "group": "zero-trust.access.applications.policies",
+      "method": "get",
+      "tags": ["Access application-scoped policies"],
+      "aliases": ["zone-level-access-policies-get-an-access-policy"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/policies/{policy_id}": {
+      "operationId": "access-policies-update-an-access-policy",
+      "group": "zero-trust.access.applications.policies",
+      "method": "update",
+      "tags": ["Access application-scoped policies"],
+      "aliases": ["zone-level-access-policies-update-an-access-policy"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/revoke_tokens": {
+      "operationId": "access-applications-revoke-service-tokens",
+      "group": "zero-trust.access.applications",
+      "method": "revoke-tokens",
+      "tags": ["Access applications"],
+      "aliases": ["zone-level-access-applications-revoke-service-tokens"]
+    },
+    "PATCH /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/settings": {
+      "operationId": "access-applications-patch-update-access-application-settings",
+      "group": "zero-trust.access.applications.settings",
+      "method": "edit",
+      "tags": ["Access applications"],
+      "aliases": ["zone-level-access-applications-patch-update-access-application-settings"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/settings": {
+      "operationId": "access-applications-put-update-access-application-settings",
+      "group": "zero-trust.access.applications.settings",
+      "method": "update",
+      "tags": ["Access applications"],
+      "aliases": ["zone-level-access-applications-put-update-access-application-settings"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/apps/{app_id}/user_policy_checks": {
+      "operationId": "access-applications-test-access-policies",
+      "group": "zero-trust.access.applications.user-policy-checks",
+      "method": "list",
+      "tags": ["Access applications"],
+      "aliases": ["zone-level-access-applications-test-access-policies"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/certificates": {
+      "operationId": "access-mtls-authentication-list-mtls-certificates",
+      "group": "zero-trust.access.mtls-certificates",
+      "method": "list",
+      "tags": ["Access mTLS authentication"],
+      "aliases": ["zone-level-access-mtls-authentication-list-mtls-certificates"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/access/certificates": {
+      "operationId": "access-mtls-authentication-add-an-mtls-certificate",
+      "group": "zero-trust.access.mtls-certificates",
+      "method": "create",
+      "tags": ["Access mTLS authentication"],
+      "aliases": ["zone-level-access-mtls-authentication-add-an-mtls-certificate"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/certificates/settings": {
+      "operationId": "access-mtls-authentication-list-mtls-certificates-hostname-settings",
+      "group": "zero-trust.access.mtls-certificates.settings",
+      "method": "get",
+      "tags": ["Access mTLS authentication"],
+      "aliases": ["zone-level-access-mtls-authentication-list-mtls-certificates-hostname-settings"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/access/certificates/settings": {
+      "operationId": "access-mtls-authentication-update-an-mtls-certificate-settings",
+      "group": "zero-trust.access.mtls-certificates.settings",
+      "method": "update",
+      "tags": ["Access mTLS authentication"],
+      "aliases": ["zone-level-access-mtls-authentication-update-an-mtls-certificate-settings"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/access/certificates/{certificate_id}": {
+      "operationId": "access-mtls-authentication-delete-an-mtls-certificate",
+      "group": "zero-trust.access.mtls-certificates",
+      "method": "delete",
+      "tags": ["Access mTLS authentication"],
+      "aliases": ["zone-level-access-mtls-authentication-delete-an-mtls-certificate"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/certificates/{certificate_id}": {
+      "operationId": "access-mtls-authentication-get-an-mtls-certificate",
+      "group": "zero-trust.access.mtls-certificates",
+      "method": "get",
+      "tags": ["Access mTLS authentication"],
+      "aliases": ["zone-level-access-mtls-authentication-get-an-mtls-certificate"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/access/certificates/{certificate_id}": {
+      "operationId": "access-mtls-authentication-update-an-mtls-certificate",
+      "group": "zero-trust.access.mtls-certificates",
+      "method": "update",
+      "tags": ["Access mTLS authentication"],
+      "aliases": ["zone-level-access-mtls-authentication-update-an-mtls-certificate"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/groups": {
+      "operationId": "access-groups-list-access-groups",
+      "group": "zero-trust.access.rule-groups",
+      "method": "list",
+      "tags": ["Access groups"],
+      "aliases": ["zone-level-access-groups-list-access-groups"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/access/groups": {
+      "operationId": "access-groups-create-an-access-group",
+      "group": "zero-trust.access.rule-groups",
+      "method": "create",
+      "tags": ["Access groups"],
+      "aliases": ["zone-level-access-groups-create-an-access-group"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/access/groups/{group_id}": {
+      "operationId": "access-groups-delete-an-access-group",
+      "group": "zero-trust.access.rule-groups",
+      "method": "delete",
+      "tags": ["Access groups"],
+      "aliases": ["zone-level-access-groups-delete-an-access-group"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/groups/{group_id}": {
+      "operationId": "access-groups-get-an-access-group",
+      "group": "zero-trust.access.rule-groups",
+      "method": "get",
+      "tags": ["Access groups"],
+      "aliases": ["zone-level-access-groups-get-an-access-group"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/access/groups/{group_id}": {
+      "operationId": "access-groups-update-an-access-group",
+      "group": "zero-trust.access.rule-groups",
+      "method": "update",
+      "tags": ["Access groups"],
+      "aliases": ["zone-level-access-groups-update-an-access-group"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/identity_providers": {
+      "operationId": "access-identity-providers-list-access-identity-providers",
+      "group": "zero-trust.identity-providers",
+      "method": "list",
+      "tags": ["Access identity providers"],
+      "aliases": ["zone-level-access-identity-providers-list-access-identity-providers"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/access/identity_providers": {
+      "operationId": "access-identity-providers-add-an-access-identity-provider",
+      "group": "zero-trust.identity-providers",
+      "method": "create",
+      "tags": ["Access identity providers"],
+      "aliases": ["zone-level-access-identity-providers-add-an-access-identity-provider"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/access/identity_providers/{identity_provider_id}": {
+      "operationId": "access-identity-providers-delete-an-access-identity-provider",
+      "group": "zero-trust.identity-providers",
+      "method": "delete",
+      "tags": ["Access identity providers"],
+      "aliases": ["zone-level-access-identity-providers-delete-an-access-identity-provider"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/identity_providers/{identity_provider_id}": {
+      "operationId": "access-identity-providers-get-an-access-identity-provider",
+      "group": "zero-trust.identity-providers",
+      "method": "get",
+      "tags": ["Access identity providers"],
+      "aliases": ["zone-level-access-identity-providers-get-an-access-identity-provider"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/access/identity_providers/{identity_provider_id}": {
+      "operationId": "access-identity-providers-update-an-access-identity-provider",
+      "group": "zero-trust.identity-providers",
+      "method": "update",
+      "tags": ["Access identity providers"],
+      "aliases": ["zone-level-access-identity-providers-update-an-access-identity-provider"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/organizations": {
+      "operationId": "zero-trust-organization-get-your-zero-trust-organization",
+      "group": "zero-trust.organization",
+      "method": "get",
+      "tags": ["Zero Trust organization"],
+      "aliases": ["zone-level-zero-trust-organization-get-your-zero-trust-organization"]
+    },
+    "PATCH /{account_or_zone}/{account_or_zone_id}/access/organizations": {
+      "operationId": "zero-trust-organization-patch-your-zero-trust-organization",
+      "group": "zero-trust.organization",
+      "method": "edit",
+      "tags": ["Zero Trust organization"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/access/organizations": {
+      "operationId": "zero-trust-organization-create-your-zero-trust-organization",
+      "group": "zero-trust.organization",
+      "method": "create",
+      "tags": ["Zero Trust organization"],
+      "aliases": ["zone-level-zero-trust-organization-create-your-zero-trust-organization"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/access/organizations": {
+      "operationId": "zero-trust-organization-update-your-zero-trust-organization",
+      "group": "zero-trust.organization",
+      "method": "update",
+      "tags": ["Zero Trust organization"],
+      "aliases": ["zone-level-zero-trust-organization-update-your-zero-trust-organization"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/access/organizations/revoke_user": {
+      "operationId": "zero-trust-organization-revoke-all-access-tokens-for-a-user",
+      "group": "zero-trust.access.users",
+      "method": "revoke",
+      "tags": ["Zero Trust organization"],
+      "aliases": ["zone-level-zero-trust-organization-revoke-all-access-tokens-for-a-user"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/service_tokens": {
+      "operationId": "access-service-tokens-list-service-tokens",
+      "group": "zero-trust.access.service-tokens",
+      "method": "list",
+      "tags": ["Access service tokens"],
+      "aliases": ["zone-level-access-service-tokens-list-service-tokens"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/access/service_tokens": {
+      "operationId": "access-service-tokens-create-a-service-token",
+      "group": "zero-trust.access.service-tokens",
+      "method": "create",
+      "tags": ["Access service tokens"],
+      "aliases": ["zone-level-access-service-tokens-create-a-service-token"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/access/service_tokens/{service_token_id}": {
+      "operationId": "access-service-tokens-delete-a-service-token",
+      "group": "zero-trust.access.service-tokens",
+      "method": "delete",
+      "tags": ["Access service tokens"],
+      "aliases": ["zone-level-access-service-tokens-delete-a-service-token"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/access/service_tokens/{service_token_id}": {
+      "operationId": "access-service-tokens-get-a-service-token",
+      "group": "zero-trust.access.service-tokens",
+      "method": "get",
+      "tags": ["Access service tokens"],
+      "aliases": ["zone-level-access-service-tokens-get-a-service-token"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/access/service_tokens/{service_token_id}": {
+      "operationId": "access-service-tokens-update-a-service-token",
+      "group": "zero-trust.access.service-tokens",
+      "method": "update",
+      "tags": ["Access service tokens"],
+      "aliases": ["zone-level-access-service-tokens-update-a-service-token"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/custom_csrs": {
+      "operationId": "custom-csrs-for-an-account-list-custom-csrs",
+      "group": "custom-csrs",
+      "method": "list",
+      "tags": ["Custom CSRs for an Account"],
+      "aliases": ["custom-csrs-for-a-zone-list-custom-csrs"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/custom_csrs": {
+      "operationId": "custom-csrs-for-an-account-create-custom-csr",
+      "group": "custom-csrs",
+      "method": "create",
+      "tags": ["Custom CSRs for an Account"],
+      "aliases": ["custom-csrs-for-a-zone-create-custom-csr"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/custom_csrs/{custom_csr_id}": {
+      "operationId": "custom-csrs-for-an-account-delete-custom-csr",
+      "group": "custom-csrs",
+      "method": "delete",
+      "tags": ["Custom CSRs for an Account"],
+      "aliases": ["custom-csrs-for-a-zone-delete-custom-csr"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/custom_csrs/{custom_csr_id}": {
+      "operationId": "custom-csrs-for-an-account-custom-csr-details",
+      "group": "custom-csrs",
+      "method": "get",
+      "tags": ["Custom CSRs for an Account"],
+      "aliases": ["custom-csrs-for-a-zone-custom-csr-details"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/custom_ns": {
+      "operationId": "account-level-custom-nameservers-list-account-custom-nameservers",
+      "group": "custom-nameservers",
+      "method": "get",
+      "tags": ["Account-Level Custom Nameservers"],
+      "aliases": [
+        "account-level-custom-nameservers-usage-for-a-zone-get-account-custom-nameserver-related-zone-metadata"
+      ]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/custom_ns": {
+      "operationId": "account-level-custom-nameservers-add-account-custom-nameserver",
+      "group": "custom-nameservers",
+      "method": "create",
+      "tags": ["Account-Level Custom Nameservers"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/custom_pages": {
+      "operationId": "custom-pages-for-an-account-list-custom-pages",
+      "group": "custom-pages.account-custom-pages",
+      "method": "list",
+      "tags": ["Custom pages for an account"],
+      "aliases": ["custom-pages-for-a-zone-list-custom-pages"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/custom_pages/assets": {
+      "operationId": "custom-assets-for-an-account-list-custom-assets",
+      "group": "custom-pages.account-assets",
+      "method": "list",
+      "tags": ["Custom assets for an account"],
+      "aliases": ["custom-assets-for-a-zone-list-custom-assets"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/custom_pages/assets": {
+      "operationId": "custom-assets-for-an-account-create-a-custom-asset",
+      "group": "custom-pages.account-assets",
+      "method": "create",
+      "tags": ["Custom assets for an account"],
+      "aliases": ["custom-assets-for-a-zone-create-a-custom-asset"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/custom_pages/assets/{asset_name}": {
+      "operationId": "custom-assets-for-an-account-delete-a-custom-asset",
+      "group": "custom-pages.account-assets",
+      "method": "delete",
+      "tags": ["Custom assets for an account"],
+      "aliases": ["custom-assets-for-a-zone-delete-a-custom-asset"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/custom_pages/assets/{asset_name}": {
+      "operationId": "custom-assets-for-an-account-get-a-custom-asset",
+      "group": "custom-pages.account-assets",
+      "method": "get",
+      "tags": ["Custom assets for an account"],
+      "aliases": ["custom-assets-for-a-zone-get-a-custom-asset"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/custom_pages/assets/{asset_name}": {
+      "operationId": "custom-assets-for-an-account-update-a-custom-asset",
+      "group": "custom-pages.account-assets",
+      "method": "update",
+      "tags": ["Custom assets for an account"],
+      "aliases": ["custom-assets-for-a-zone-update-a-custom-asset"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/custom_pages/preview_tokens": {
+      "operationId": "custom-pages-for-an-account-create-preview-token",
+      "group": "custom-pages.account-custom-pages.preview-tokens",
+      "method": "create",
+      "tags": ["Custom pages for an account"],
+      "aliases": ["custom-pages-for-a-zone-create-preview-token"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/custom_pages/{identifier}": {
+      "operationId": "custom-pages-for-an-account-get-a-custom-page",
+      "group": "custom-pages.account-custom-pages",
+      "method": "get",
+      "tags": ["Custom pages for an account"],
+      "aliases": ["custom-pages-for-a-zone-get-a-custom-page"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/custom_pages/{identifier}": {
+      "operationId": "custom-pages-for-an-account-update-a-custom-page",
+      "group": "custom-pages.account-custom-pages",
+      "method": "update",
+      "tags": ["Custom pages for an account"],
+      "aliases": ["custom-pages-for-a-zone-update-a-custom-page"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/dns_records/usage": {
+      "operationId": "dns-records-for-an-account-get-usage",
+      "group": "dns.usage.account",
+      "method": "get",
+      "tags": ["DNS Records for an Account"],
+      "aliases": ["dns-records-for-a-zone-get-usage"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/dns_settings": {
+      "operationId": "dns-settings-for-an-account-list-dns-settings",
+      "group": "dns.settings.account",
+      "method": "get",
+      "tags": ["DNS Settings for an Account"],
+      "aliases": ["dns-settings-for-a-zone-list-dns-settings"]
+    },
+    "PATCH /{account_or_zone}/{account_or_zone_id}/dns_settings": {
+      "operationId": "dns-settings-for-an-account-update-dns-settings",
+      "group": "dns.settings.account",
+      "method": "edit",
+      "tags": ["DNS Settings for an Account"],
+      "aliases": ["dns-settings-for-a-zone-update-dns-settings"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/email/routing/rules": {
+      "operationId": "email-routing-routing-rules-list-account-routing-rules",
+      "group": "email-routing.rules",
+      "method": "list-account",
+      "tags": ["Email Routing routing rules"],
+      "aliases": ["email-routing-routing-rules-list-routing-rules"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/entitlements": {
+      "operationId": "entitlements-get-account-entitlements",
+      "group": "accounts.entitlements",
+      "method": "get",
+      "tags": ["Account Entitlements"],
+      "aliases": ["entitlements-get-zone-entitlements"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/firewall/access_rules/rules": {
+      "operationId": "ip-access-rules-for-an-account-list-ip-access-rules",
+      "group": "firewall.access-rules",
+      "method": "list",
+      "tags": ["IP Access rules for an account"],
+      "aliases": ["ip-access-rules-for-a-zone-list-ip-access-rules"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/firewall/access_rules/rules": {
+      "operationId": "ip-access-rules-for-an-account-create-an-ip-access-rule",
+      "group": "firewall.access-rules",
+      "method": "create",
+      "tags": ["IP Access rules for an account"],
+      "aliases": ["ip-access-rules-for-a-zone-create-an-ip-access-rule"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/firewall/access_rules/rules/{rule_id}": {
+      "operationId": "ip-access-rules-for-an-account-delete-an-ip-access-rule",
+      "group": "firewall.access-rules",
+      "method": "delete",
+      "tags": ["IP Access rules for an account"],
+      "aliases": ["ip-access-rules-for-a-zone-delete-an-ip-access-rule"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/firewall/access_rules/rules/{rule_id}": {
+      "operationId": "ip-access-rules-for-an-account-get-an-ip-access-rule",
+      "group": "firewall.access-rules",
+      "method": "get",
+      "tags": ["IP Access rules for an account"]
+    },
+    "PATCH /{account_or_zone}/{account_or_zone_id}/firewall/access_rules/rules/{rule_id}": {
+      "operationId": "ip-access-rules-for-an-account-update-an-ip-access-rule",
+      "group": "firewall.access-rules",
+      "method": "edit",
+      "tags": ["IP Access rules for an account"],
+      "aliases": ["ip-access-rules-for-a-zone-update-an-ip-access-rule"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/firewall/payload_logging/key": {
+      "operationId": "payload-logging-keys-for-an-account-delete-the-payload-logging-key",
+      "group": "firewall.payload-logging",
+      "method": "delete",
+      "tags": ["Payload logging keys for an account"],
+      "aliases": ["payload-logging-keys-for-a-zone-delete-the-payload-logging-key"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/firewall/payload_logging/key": {
+      "operationId": "payload-logging-keys-for-an-account-get-the-payload-logging-key",
+      "group": "firewall.payload-logging",
+      "method": "get",
+      "tags": ["Payload logging keys for an account"],
+      "aliases": ["payload-logging-keys-for-a-zone-get-the-payload-logging-key"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/firewall/payload_logging/key": {
+      "operationId": "payload-logging-keys-for-an-account-set-the-payload-logging-key",
+      "group": "firewall.payload-logging",
+      "method": "update",
+      "tags": ["Payload logging keys for an account"],
+      "aliases": ["payload-logging-keys-for-a-zone-set-the-payload-logging-key"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/intel/sinkholes/{sinkhole_id}/ingresses": {
+      "operationId": "sinkhole-config-list-sinkhole-ingresses",
+      "group": "intel.sinkholes.ingresses",
+      "method": "list",
+      "tags": ["Sinkhole Config"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/load_balancers": {
+      "operationId": "account-load-balancers-list-account-load-balancers",
+      "group": "load-balancers.account",
+      "method": "list",
+      "tags": ["Account Load Balancers"],
+      "aliases": ["load-balancers-list-load-balancers"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/load_balancers": {
+      "operationId": "account-load-balancers-create-account-load-balancer",
+      "group": "load-balancers.account",
+      "method": "create",
+      "tags": ["Account Load Balancers"],
+      "aliases": ["load-balancers-create-load-balancer"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/load_balancers/{load_balancer_id}": {
+      "operationId": "account-load-balancers-delete-account-load-balancer",
+      "group": "load-balancers.account",
+      "method": "delete",
+      "tags": ["Account Load Balancers"],
+      "aliases": ["load-balancers-delete-load-balancer"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/load_balancers/{load_balancer_id}": {
+      "operationId": "account-load-balancers-account-load-balancer-details",
+      "group": "load-balancers.account",
+      "method": "get",
+      "tags": ["Account Load Balancers"],
+      "aliases": ["load-balancers-load-balancer-details"]
+    },
+    "PATCH /{account_or_zone}/{account_or_zone_id}/load_balancers/{load_balancer_id}": {
+      "operationId": "account-load-balancers-patch-account-load-balancer",
+      "group": "load-balancers.account",
+      "method": "edit",
+      "tags": ["Account Load Balancers"],
+      "aliases": ["load-balancers-patch-load-balancer"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/load_balancers/{load_balancer_id}": {
+      "operationId": "account-load-balancers-update-account-load-balancer",
+      "group": "load-balancers.account",
+      "method": "update",
+      "tags": ["Account Load Balancers"],
+      "aliases": ["load-balancers-update-load-balancer"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/logpush/datasets/{dataset_id}/fields": {
+      "operationId": "get-accounts-account_id-logpush-datasets-dataset_id-fields",
+      "group": "logpush.account-datasets.fields",
+      "method": "get",
+      "tags": ["Logpush jobs for an account"],
+      "aliases": ["get-zones-zone_id-logpush-datasets-dataset_id-fields"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/logpush/datasets/{dataset_id}/jobs": {
+      "operationId": "get-accounts-account_id-logpush-datasets-dataset_id-jobs",
+      "group": "logpush.account-datasets.jobs",
+      "method": "get",
+      "tags": ["Logpush jobs for an account"],
+      "aliases": ["get-zones-zone_id-logpush-datasets-dataset_id-jobs"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/logpush/jobs": {
+      "operationId": "get-accounts-account_id-logpush-jobs",
+      "group": "logpush.account-jobs",
+      "method": "list",
+      "tags": ["Logpush jobs for an account"],
+      "aliases": ["get-zones-zone_id-logpush-jobs"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/logpush/jobs": {
+      "operationId": "post-accounts-account_id-logpush-jobs",
+      "group": "logpush.account-jobs",
+      "method": "create",
+      "tags": ["Logpush jobs for an account"],
+      "aliases": ["post-zones-zone_id-logpush-jobs"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/logpush/jobs/{job_id}": {
+      "operationId": "delete-accounts-account_id-logpush-jobs-job_id",
+      "group": "logpush.account-jobs",
+      "method": "delete",
+      "tags": ["Logpush jobs for an account"],
+      "aliases": ["delete-zones-zone_id-logpush-jobs-job_id"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/logpush/jobs/{job_id}": {
+      "operationId": "get-accounts-account_id-logpush-jobs-job_id",
+      "group": "logpush.account-jobs",
+      "method": "get",
+      "tags": ["Logpush jobs for an account"],
+      "aliases": ["get-zones-zone_id-logpush-jobs-job_id"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/logpush/jobs/{job_id}": {
+      "operationId": "put-accounts-account_id-logpush-jobs-job_id",
+      "group": "logpush.account-jobs",
+      "method": "update",
+      "tags": ["Logpush jobs for an account"],
+      "aliases": ["put-zones-zone_id-logpush-jobs-job_id"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/logpush/ownership": {
+      "operationId": "post-accounts-account_id-logpush-ownership",
+      "group": "logpush.account-ownership",
+      "method": "create",
+      "tags": ["Logpush jobs for an account"],
+      "aliases": ["post-zones-zone_id-logpush-ownership"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/logpush/ownership/validate": {
+      "operationId": "post-accounts-account_id-logpush-ownership-validate",
+      "group": "logpush.account-ownership.validate",
+      "method": "create",
+      "tags": ["Logpush jobs for an account"],
+      "aliases": ["post-zones-zone_id-logpush-ownership-validate"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/logpush/validate/destination": {
+      "operationId": "delete-accounts-account_id-logpush-validate-destination",
+      "group": "logpush.account-validate.destination",
+      "method": "delete",
+      "tags": ["Logpush jobs for an account"],
+      "aliases": ["post-zones-zone_id-logpush-validate-destination"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/logpush/validate/destination/exists": {
+      "operationId": "delete-accounts-account_id-logpush-validate-destination-exists",
+      "group": "logpush.account-validate",
+      "method": "destination-exists-delete",
+      "tags": ["Logpush jobs for an account"],
+      "aliases": ["post-zones-zone_id-logpush-validate-destination-exists"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/logpush/validate/origin": {
+      "operationId": "post-accounts-account_id-logpush-validate-origin",
+      "group": "logpush.account-validate.origin",
+      "method": "create",
+      "tags": ["Logpush jobs for an account"],
+      "aliases": ["post-zones-zone_id-logpush-validate-origin"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/logs/explorer/datasets": {
+      "operationId": "accounts-logs-explorer-datasets-list",
+      "group": "logs.datasets",
+      "method": "list",
+      "tags": ["Log Explorer Datasets"],
+      "aliases": ["zones-logs-explorer-datasets-list"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/logs/explorer/datasets": {
+      "operationId": "accounts-logs-explorer-datasets-create",
+      "group": "logs.datasets",
+      "method": "create",
+      "tags": ["Log Explorer Datasets"],
+      "aliases": ["zones-logs-explorer-datasets-create"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/logs/explorer/datasets/available": {
+      "operationId": "accounts-logs-explorer-datasets-available-list",
+      "group": "logs.datasets",
+      "method": "available",
+      "tags": ["Log Explorer Datasets"],
+      "aliases": ["zones-logs-explorer-datasets-available-list"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/logs/explorer/datasets/{dataset_id}": {
+      "operationId": "accounts-logs-explorer-datasets-delete",
+      "group": "logs.datasets",
+      "method": "delete",
+      "tags": ["Log Explorer Datasets"],
+      "aliases": ["zones-logs-explorer-datasets-delete"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/logs/explorer/datasets/{dataset_id}": {
+      "operationId": "accounts-logs-explorer-datasets-get",
+      "group": "logs.datasets",
+      "method": "get",
+      "tags": ["Log Explorer Datasets"],
+      "aliases": ["zones-logs-explorer-datasets-get"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/logs/explorer/datasets/{dataset_id}": {
+      "operationId": "accounts-logs-explorer-datasets-update",
+      "group": "logs.datasets",
+      "method": "update",
+      "tags": ["Log Explorer Datasets"],
+      "aliases": ["zones-logs-explorer-datasets-update"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/logs/explorer/query/sql": {
+      "operationId": "accounts-logs-explorer-query-get",
+      "group": "logs",
+      "method": "query-get",
+      "tags": ["Log Explorer Queries"],
+      "aliases": ["zones-logs-explorer-query-get"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/logs/explorer/query/sql": {
+      "operationId": "accounts-logs-explorer-query-post",
+      "group": "logs",
+      "method": "query",
+      "tags": ["Log Explorer Queries"],
+      "aliases": ["zones-logs-explorer-query-post"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/media/usage": {
+      "operationId": "usage-analytics-get-account-media-usage",
+      "group": "media.usage",
+      "method": "get",
+      "tags": ["Usage Analytics"],
+      "aliases": ["usage-analytics-get-zone-media-usage"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/monetization": {
+      "operationId": "monetization-get-account-eligibility",
+      "group": "monetization.account-eligibility",
+      "method": "get",
+      "tags": ["Monetization"],
+      "aliases": ["monetization-get-zone-eligibility"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/monetization": {
+      "operationId": "monetization-check-account-eligibility",
+      "group": "monetization.account-eligibility",
+      "method": "check",
+      "tags": ["Monetization"],
+      "aliases": ["monetization-check-zone-eligibility"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/pay-per-use/usage-stats": {
+      "operationId": "pay-per-crawl.getPPUUsageStats",
+      "group": "pay-per-use.usage-stats",
+      "method": "get-account",
+      "tags": ["ppu_usage_stats"],
+      "aliases": ["pay-per-crawl.getPPUZoneUsageStats"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/rulesets": {
+      "operationId": "listAccountRulesets",
+      "group": "rulesets",
+      "method": "list",
+      "tags": ["Account Rulesets"],
+      "aliases": ["listZoneRulesets"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/rulesets": {
+      "operationId": "createAccountRuleset",
+      "group": "rulesets",
+      "method": "create",
+      "tags": ["Account Rulesets"],
+      "aliases": ["createZoneRuleset"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/rulesets/phases/{ruleset_phase}/entrypoint": {
+      "operationId": "getAccountEntrypointRuleset",
+      "group": "rulesets.entrypoint",
+      "method": "get",
+      "tags": ["Account Rulesets"],
+      "aliases": ["getZoneEntrypointRuleset"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/rulesets/phases/{ruleset_phase}/entrypoint": {
+      "operationId": "updateAccountEntrypointRuleset",
+      "group": "rulesets.entrypoint",
+      "method": "update",
+      "tags": ["Account Rulesets"],
+      "aliases": ["updateZoneEntrypointRuleset"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/rulesets/phases/{ruleset_phase}/entrypoint/versions": {
+      "operationId": "listAccountEntrypointRulesetVersions",
+      "group": "rulesets.entrypoint.versions",
+      "method": "list",
+      "tags": ["Account Rulesets"],
+      "aliases": ["listZoneEntrypointRulesetVersions"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/rulesets/phases/{ruleset_phase}/entrypoint/versions/{ruleset_version}": {
+      "operationId": "getAccountEntrypointRulesetVersion",
+      "group": "rulesets.entrypoint.versions",
+      "method": "get",
+      "tags": ["Account Rulesets"],
+      "aliases": ["getZoneEntrypointRulesetVersion"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}": {
+      "operationId": "deleteAccountRuleset",
+      "group": "rulesets",
+      "method": "delete",
+      "tags": ["Account Rulesets"],
+      "aliases": ["deleteZoneRuleset"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}": {
+      "operationId": "getAccountRuleset",
+      "group": "rulesets",
+      "method": "get",
+      "tags": ["Account Rulesets"],
+      "aliases": ["getZoneRuleset"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}": {
+      "operationId": "updateAccountRuleset",
+      "group": "rulesets",
+      "method": "update",
+      "tags": ["Account Rulesets"],
+      "aliases": ["updateZoneRuleset"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}/rules": {
+      "operationId": "createAccountRulesetRule",
+      "group": "rulesets.rules",
+      "method": "create",
+      "tags": ["Account Rulesets"],
+      "aliases": ["createZoneRulesetRule"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}/rules/{rule_id}": {
+      "operationId": "deleteAccountRulesetRule",
+      "group": "rulesets.rules",
+      "method": "delete",
+      "tags": ["Account Rulesets"],
+      "aliases": ["deleteZoneRulesetRule"]
+    },
+    "PATCH /{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}/rules/{rule_id}": {
+      "operationId": "updateAccountRulesetRule",
+      "group": "rulesets.rules",
+      "method": "update",
+      "tags": ["Account Rulesets"],
+      "aliases": ["updateZoneRulesetRule"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}/versions": {
+      "operationId": "listAccountRulesetVersions",
+      "group": "rulesets.versions",
+      "method": "list",
+      "tags": ["Account Rulesets"],
+      "aliases": ["listZoneRulesetVersions"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}/versions/{ruleset_version}": {
+      "operationId": "deleteAccountRulesetVersion",
+      "group": "rulesets.versions",
+      "method": "delete",
+      "tags": ["Account Rulesets"],
+      "aliases": ["deleteZoneRulesetVersion"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}/versions/{ruleset_version}": {
+      "operationId": "getAccountRulesetVersion",
+      "group": "rulesets.versions",
+      "method": "get",
+      "tags": ["Account Rulesets"],
+      "aliases": ["getZoneRulesetVersion"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/rulesets/{ruleset_id}/versions/{ruleset_version}/by_tag/{rule_tag}": {
+      "operationId": "listAccountRulesetVersionRulesByTag",
+      "group": "rulesets.versions.by-tag",
+      "method": "get",
+      "tags": ["Account Rulesets"],
+      "aliases": ["listZoneRulesetVersionRulesByTag"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/security-center/insights": {
+      "operationId": "get-security-center-insights",
+      "group": "security-insights",
+      "method": "list",
+      "tags": ["Security Center Insights"],
+      "aliases": ["get-zone-security-center-insights"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/security-center/insights/audit-log": {
+      "operationId": "get-security-center-account-audit-log",
+      "group": "security-insights.audit-logs",
+      "method": "list",
+      "tags": ["Security Center Audit Log"],
+      "aliases": ["get-zone-security-center-audit-log"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/security-center/insights/class": {
+      "operationId": "get-security-center-insight-counts-by-class",
+      "group": "security-insights.count",
+      "method": "by-class",
+      "tags": ["Security Center Insights"],
+      "aliases": ["get-zone-security-center-insight-counts-by-class"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/security-center/insights/partner-count": {
+      "operationId": "get-security-center-partner-insight-count",
+      "group": "security-insights.count",
+      "method": "by-partner",
+      "tags": ["Security Center Insights"],
+      "aliases": ["get-zone-security-center-partner-insight-count"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/security-center/insights/scans": {
+      "operationId": "get-security-center-account-scans",
+      "group": "security-insights.scans",
+      "method": "list",
+      "tags": ["Security Center Scans"],
+      "aliases": ["get-security-center-zone-scans"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/security-center/insights/scans": {
+      "operationId": "start-security-center-account-scan",
+      "group": "security-insights.scans",
+      "method": "start",
+      "tags": ["Security Center Scans"],
+      "aliases": ["start-security-center-zone-scan"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/security-center/insights/severity": {
+      "operationId": "get-security-center-insight-counts-by-severity",
+      "group": "security-insights.count",
+      "method": "by-severity",
+      "tags": ["Security Center Insights"],
+      "aliases": ["get-zone-security-center-insight-counts-by-severity"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/security-center/insights/type": {
+      "operationId": "get-security-center-insight-counts-by-type",
+      "group": "security-insights.count",
+      "method": "by-type",
+      "tags": ["Security Center Insights"],
+      "aliases": ["get-zone-security-center-insight-counts-by-type"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/security-center/insights/{issue_id}/audit-log": {
+      "operationId": "get-security-center-issue-audit-log",
+      "group": "security-insights.audit-logs",
+      "method": "get",
+      "tags": ["Security Center Audit Log"],
+      "aliases": ["get-zone-security-center-issue-audit-log"]
+    },
+    "PATCH /{account_or_zone}/{account_or_zone_id}/security-center/insights/{issue_id}/classification": {
+      "operationId": "update-security-center-insight-classification",
+      "group": "security-insights",
+      "method": "classify",
+      "tags": ["Security Center Insights"],
+      "aliases": ["update-zone-security-center-insight-classification"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/security-center/insights/{issue_id}/dismiss": {
+      "operationId": "archive-security-center-insight",
+      "group": "security-insights",
+      "method": "dismiss",
+      "tags": ["Security Center Insights"],
+      "aliases": ["archive-zone-security-center-insight"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/stream/usage": {
+      "operationId": "usage-analytics-get-account-stream-usage",
+      "group": "stream.usage",
+      "method": "get",
+      "tags": ["Usage Analytics"],
+      "aliases": ["usage-analytics-get-zone-stream-usage"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/subscriptions": {
+      "operationId": "account-subscriptions-list-subscriptions",
+      "group": "accounts.subscriptions",
+      "method": "get",
+      "tags": ["Account Subscriptions"]
+    },
+    "POST /{account_or_zone}/{account_or_zone_id}/subscriptions": {
+      "operationId": "account-subscriptions-create-subscription",
+      "group": "accounts.subscriptions",
+      "method": "create",
+      "tags": ["Account Subscriptions"],
+      "aliases": ["zone-subscription-create-zone-subscriptions"]
+    },
+    "DELETE /{account_or_zone}/{account_or_zone_id}/tags": {
+      "operationId": "tags-delete",
+      "group": "tags.account-resources",
+      "method": "delete",
+      "tags": ["Resource Tagging"],
+      "aliases": ["tags-zone-delete"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/tags": {
+      "operationId": "tags-get",
+      "group": "tags.account-resources",
+      "method": "get",
+      "tags": ["Resource Tagging"],
+      "aliases": ["tags-zone-get"]
+    },
+    "PUT /{account_or_zone}/{account_or_zone_id}/tags": {
+      "operationId": "tags-set",
+      "group": "tags.account-resources",
+      "method": "update",
+      "tags": ["Resource Tagging"],
+      "aliases": ["tags-zone-set"]
+    },
+    "GET /{account_or_zone}/{account_or_zone_id}/waiting_rooms": {
+      "operationId": "waiting-room-list-waiting-rooms-account",
+      "group": "waiting-rooms.account-waiting-rooms",
+      "method": "list",
+      "tags": ["Waiting Room"],
+      "aliases": ["waiting-room-list-waiting-rooms"]
+    }
+  }
+}

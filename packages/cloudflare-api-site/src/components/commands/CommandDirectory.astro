@@ -4,20 +4,19 @@
  * over its rows, the command column as wide as the longest command so every
  * group lines up, each command with the first sentence of what it does.
  */
-import type { CommandRouter } from '../../command-reference/routing.ts';
+import { withBase } from '@cloudflare/nimbus-docs/runtime';
 import type { CommandMetadata } from '../../command-reference/schema.ts';
-import { commandTitle } from '../../command-reference/routing.ts';
+import { commandHref, commandTitle } from '../../command-reference/routing.ts';
 import CommandRows from './CommandRows.astro';
 import { summaryHtml } from './fields.ts';
 import '@/components/ui/api-field-row/field-list.css';
 
 interface Props {
-  router: CommandRouter;
-  commands?: readonly CommandMetadata[];
+  commands: readonly CommandMetadata[];
+  descriptions: Readonly<Record<string, string>>;
 }
 
-const { router, commands = router.commands } = Astro.props;
-const { descriptions } = router;
+const { commands, descriptions } = Astro.props;
 const standalone = commands.filter((command) => command.fullPath.length === 1);
 const grouped = new Map<string, CommandMetadata[]>();
 for (const command of commands) {
@@ -54,7 +53,7 @@ const widest = Math.max(...commands.map((command) => command.command.length));
         <CommandRows
           rows={section.commands.map((command) => ({
             command: command.command,
-            href: router.commandHref(command),
+            href: withBase(commandHref(command), import.meta.env.BASE_URL),
             html: summaryHtml(command.description),
           }))}
         />

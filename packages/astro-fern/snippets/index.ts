@@ -25,6 +25,7 @@ export interface SnippetParam {
   type: string;
   enumValues?: Array<string | number | boolean>;
   default?: string | number | boolean;
+  example?: unknown;
   /** Object properties, array items, and union alternatives retain their schema shape. */
   children?: SnippetParam[];
   items?: SnippetParam;
@@ -39,6 +40,7 @@ export interface SnippetRequestRepresentation {
   mediaType: string;
   /** Resolved request schema; absent when the representation has no schema. */
   schema?: SnippetParam;
+  example?: unknown;
 }
 
 /** Request-body metadata exposed to execution-target snippet renderers. */
@@ -145,6 +147,7 @@ export function interpolatePath(path: string, replacer: (name: string) => string
 
 /** A representative placeholder value for a parameter, for request samples. */
 export function placeholderValue(p: SnippetParam): unknown {
+  if (p.example !== undefined) return p.example;
   if (p.enumValues && p.enumValues.length > 0) return p.enumValues[0];
   if (p.default !== undefined) return p.default;
   const variant = p.variants?.[0];

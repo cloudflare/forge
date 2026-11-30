@@ -36,6 +36,15 @@ test('interpolatePath replaces slots with $ENV by default and honours a custom r
   );
 });
 
+test("placeholderValue uses the field's own example first", () => {
+  assert.equal(
+    placeholderValue({ name: 'type', required: true, type: 'string', enumValues: ['A', 'AAAA'], example: 'AAAA' }),
+    'AAAA',
+  );
+  assert.equal(placeholderValue({ name: 'on', required: true, type: 'boolean', example: false }), false);
+  assert.deepEqual(placeholderValue({ name: 'tags', required: true, type: 'string[]', example: ['a'] }), ['a']);
+});
+
 test('placeholderValue prefers enum, then default, then a type-appropriate value', () => {
   assert.equal(placeholderValue({ name: 'type', required: true, type: 'string', enumValues: ['A', 'AAAA'] }), 'A');
   assert.equal(placeholderValue({ name: 'ttl', required: true, type: 'number', enumValues: [600, 1800] }), 600);
