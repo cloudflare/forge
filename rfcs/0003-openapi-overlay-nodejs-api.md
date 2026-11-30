@@ -28,6 +28,9 @@ Both leak the implementation into every caller. The right boundary is a Node.js 
 - **Not a bundler.** This RFC covers `forge openapi overlay`. Other `openapi` subcommands (future `bundle`, `normalize` as a function) are out of scope but can live under the same subpath later.
 - **Not a file reader or writer.** The function does not open or create files on behalf of the caller beyond what the Rust overlay engine already reads for `extends` resolution, and only when the caller opted into that with a `Source.file(...)`. Writing the merged output to disk is the caller's job.
 - **No network I/O.** The overlay engine already refuses non-local URIs; this API inherits that rule.
+- **JSON output only.** `applyOverlay` returns the merged document as a parsed JavaScript value; the engine's native output path is JSON. Callers that need format-preserving YAML (comments, anchors, aliases) should keep using `forge openapi overlay --out …` on the CLI. A YAML round-trip in the API would need the engine to carry source formatting all the way through merge, which it does not today.
+- **No output validation.** `applyOverlay` returns whatever the overlay produced, even if the merged document is no longer valid OpenAPI. This matches the CLI. Callers that want validation should pipe the result into `forge inspect` (CLI) or `parse()` (library).
+- **Browser bundles in v1.** `io: 'memory'` could in principle run in a browser since it never touches `node:fs`, and we think it should — in-browser overlay application is a real use case for spec editors and docs sites. The v1 wrapper is Node-shaped (dynamic `readFileSync` import, `node:url` for `fileURLToPath`), and the right browser story needs its own design pass (how the WASM asset is loaded, whether `io: 'fs'` is simply unavailable or swapped for a `FileSystemFileHandle`, bundler integration, Workers vs. browser-main-thread). A follow-up RFC covers it.
 
 ## API
 
@@ -195,11 +198,11 @@ Mixing kinds within one call is supported; an overlay's `extends` or `$ref` may 
 
 ### Return value
 
-A parsed JavaScript value. The engine's output is JSON; the API calls `JSON.parse` once before returning. Callers that need the raw bytes or format-preserving YAML output should use the CLI with `--out`; a JSON round-trip loses YAML comments and anchors regardless of where the parsing happens.
+A parsed JavaScript value — the engine's JSON output, parsed once by the wrapper. See the JSON-output and no-output-validation non-goals for what this does and does not promise.
 
 ### Errors
 
-A rejected promise, with the engine's error message. The error message includes the URI of the offending source. When the engine omits the URI on apply-time errors, the wrapper prepends the overlay URI so the caller can tell which source failed. No additional error types; callers that care about structure can parse the message or branch on `message.includes('extends')` for now. A typed error hierarchy is a future addition if real callers ask for it.
+A rejected promise, with the engine's error message. The error message includes the URI of the offending source. When the engine omits the URI on apply-time errors, the wrapper prepends the overlay URI so the caller can tell which source failed. `AbortSignal` rejections throw `DOMException` with `name === 'AbortError'`, matching web and Node conventions. No additional error types beyond that; callers that care about structure can parse the message for now. A typed error hierarchy is a future addition if real callers ask for it.
 
 ## Implementation
 
@@ -267,7 +270,7 @@ Four PRs, each independently reviewable.
 
 1. **Relocate overlay to the library side.** Move `src/bin/forge/openapi/overlay/*` to `src/openapi/overlay/*`. CLI delegates to the new library module. No behaviour change; all Rust tests pass.
 2. **Introduce the `FileProvider` trait.** Add the trait, refactor the one filesystem call to use it, have the CLI construct a `RealFs`. Refactor only; no public API change.
-3. **Add the WIT interface, host import, and JS API.** `plugin/forge.wit` gains the `overlay` interface. Library crate gets `HostFs`. `src/openapi.ts` provides `applyOverlay` and `Source`, tested end-to-end in-process (file, inline, virtual, mixed, Mode A).
+3. **Add the WIT interface, host import, and JS API.** `plugin/forge.wit` gains the `overlay` interface. Library crate gets `HostFs`. `src/openapi.ts` provides `applyOverlay` and `Source`, tested end-to-end in-process (file, inline, virtual, mixed, Mode A, both `io` modes, `AbortSignal`, `onDiagnostic`, duplicate-URI rejection). `packages/docs` gets a new page for `@cloudflare/forge/openapi` in the same PR, per the repo's "docs move with the code" rule in `AGENTS.md`.
 4. **Release.** Version bump, CHANGELOG, signed tag. The WIT bump is called out in the release notes per [RFC 0002](./0002-versioning-and-compatibility.md).
 
 Each PR is small and self-contained; reviewers approve the parts they care about without a 2,000-line "add JS API" diff.
@@ -298,3 +301,7 @@ Each PR is small and self-contained; reviewers approve the parts they care about
 - **Timing of the cf migration.** The companion PR on `cloudflare/cf` currently uses its own subprocess wrapper. It can either wait for `forge@0.5.0` and shrink to a one-liner calling `applyOverlay`, or land with the subprocess wrapper now and migrate afterwards. Not a decision this RFC needs to make.
 - **Typed errors.** This RFC throws plain `Error`s with the engine's message. If callers need to distinguish "unresolved extends" from "invalid JSONPath" from "apply conflict" programmatically, a typed error hierarchy is additive and can land later.
 - **Custom I/O provider.** `io: 'custom'` + a caller-supplied `readFile(uri)` function would cover sandboxed environments, in-memory ZIPs, and registry-backed providers. Additive to the current discriminant; no caller change required unless they opt in. Defer until a real caller asks.
+
+## Future work
+
+- **Browser support.** Running `applyOverlay` in a browser bundle is a real goal — in-browser spec editors, docs sites with live overlay preview, Workers-based pipelines all want it. The v1 wrapper is Node-shaped; browser support needs its own design pass (WASM asset loading, whether `io: 'fs'` becomes `io: 'opfs'` via `FileSystemFileHandle`, bundler integration across Vite/webpack/esbuild/Rollup, Workers vs. main-thread). A follow-up RFC will cover it. The current `io` discriminant is forward-compatible: a browser build can simply refuse `io: 'fs'` at the type level by shipping a different `.d.ts`, with no API change for Node callers.
