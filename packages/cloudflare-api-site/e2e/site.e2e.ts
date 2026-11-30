@@ -66,12 +66,12 @@ test("home keeps its title, description and the sidebar's top entries", async ({
   await expect(page).toHaveTitle('API Reference | Cloudflare API');
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     'content',
-    'API reference generated from the Cloudflare OpenAPI spec by Forge.',
+    'Reference for every Cloudflare API endpoint: parameters, request and response schemas, permissions and code samples.',
   );
   const header = page.locator('main [data-slot="page-header"]');
   await expect(header.locator('h1')).toHaveText('API Reference');
   await expect(header.locator('[data-slot="page-description"]')).toHaveText(
-    'API reference generated from the Cloudflare OpenAPI spec by Forge.',
+    'Reference for every Cloudflare API endpoint: parameters, request and response schemas, permissions and code samples.',
   );
   await expect(header).not.toContainText('Welcome to Cloudflare');
   await expect(page.locator('main')).toContainText("Welcome to Cloudflare's API documentation site");
@@ -182,7 +182,7 @@ test('a resource page lists its endpoints, then its child resources', async ({ p
   await page.goto('/api/zero-trust/devices/');
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     'content',
-    'Devices API resources and endpoints.',
+    'Devices endpoints in Zero Trust: List devices, Get device, Update device and 1 more.',
   );
   const headings = page.locator('main h2');
   await expect(headings.nth(0)).toHaveText(/^Endpoints\s*4 endpoints$/);

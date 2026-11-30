@@ -6,7 +6,16 @@ import { defineConfig } from 'astro/config';
 import { forgeApi, prepareForgeSpec } from './src/forge-api.ts';
 import { forgeOpenApiSource } from './src/openapi-source.ts';
 
-const site = 'https://docs.cf-api-docs.workers.dev';
+function siteUrl(value = '') {
+  if (!value.trim()) return 'https://docs.cf-api-docs.workers.dev';
+  const url = URL.parse(value.trim());
+  if (!url || url.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error(`SITE_URL must be an https origin such as https://developers.cloudflare.com, not "${value}"`);
+  }
+  return url.origin;
+}
+
+const site = siteUrl(process.env['SITE_URL']);
 
 const internalSiteDomain = process.env['INTERNAL_SITE_DOMAIN']?.trim();
 // `*.cloudflare.com` only one sub domain on purpose
@@ -25,7 +34,8 @@ const base = '/api';
 const nimbusConfig = defineNimbusConfig({
   site,
   title: 'Cloudflare API',
-  description: 'API reference generated from the Cloudflare OpenAPI spec by Forge.',
+  description:
+    'Reference for every Cloudflare API endpoint: parameters, request and response schemas, permissions and code samples.',
   locale: 'en',
   github: null,
   search: false,

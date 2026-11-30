@@ -16,7 +16,7 @@ import {
   cloudflareOperationRoutingPreference,
   cloudflareSnippets,
 } from './cloudflare.ts';
-import { prepareForgeApi, TERRAFORM_EXTENSION } from './forge-api.ts';
+import { prepareForgeApi, TERRAFORM_EXTENSION, tokenPermissions } from './forge-api.ts';
 import { TERRAFORM_EXTENSION_NAME, terraformOperationDataSchema } from './terraform.ts';
 
 const SNAPSHOT = '2026-11-30.air';
@@ -115,7 +115,7 @@ const spec: Record<string, unknown> = {
     '/alpha/settings': {
       get: operation('alpha.settings.get', ['alpha', 'settings'], 'get', {
         description: 'Reads the settings.',
-        'x-api-token-group': ['Settings Read', 'Settings_Write'],
+        'x-api-token-group': ['Settings_Read', 'Access: Organizations, Identity Providers, and Groups Write'],
         responses: {
           '200': {
             description: 'ok',
@@ -565,7 +565,14 @@ test("an operation's token permissions follow its description, any one of them e
   const paths = document.paths as Record<string, Record<string, Record<string, unknown>>>;
   assert.equal(
     paths['/alpha/settings']!.get!.description,
-    'Reads the settings.\n\nAccepted token permissions (at least one required): Settings Read, Settings\\_Write.',
+    'Reads the settings.\n\nAccepted token permissions (at least one required): `Settings_Read`, `Access: Organizations, Identity Providers, and Groups Write`.',
   );
   assert.equal(paths['/alpha/items/{id}']!.get!.description, undefined);
+});
+
+test('a permission name holding backticks keeps one code span', () => {
+  assert.equal(
+    tokenPermissions(['Access``Read', '`Edit`']),
+    'Accepted token permissions (at least one required): ``` Access``Read ```, `` `Edit` ``.',
+  );
 });
