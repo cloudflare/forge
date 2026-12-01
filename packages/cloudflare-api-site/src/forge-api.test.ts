@@ -18,6 +18,7 @@ import {
   cloudflareSnippets,
 } from './cloudflare.ts';
 import {
+  addMissingSdkNames,
   addZoneSamples,
   mergedOperationSnippets,
   nameMergedOperations,
@@ -471,6 +472,39 @@ test('a tag the spec spells two ways for one section is given one spelling, and 
   assert.equal(unified.paths['/b'].get, source.paths['/b'].get);
   assert.equal(unified.paths['/c'].get, source.paths['/c'].get);
   assert.deepEqual(source.paths['/a'].get.tags, ['brand_protection']);
+});
+
+test('an operation the spec leaves unnamed gets its SDK names; a stale entry warns and changes nothing', () => {
+  const get = { operationId: 'nel-settings-get', tags: ['NEL Settings'] };
+  const named = { operationId: 'fonts-get', 'x-fern-sdk-group-name': 'zones.fonts', 'x-fern-sdk-method-name': 'get' };
+  const source = {
+    paths: {
+      '/zones/{zone_id}/settings/nel': { get },
+      '/zones/{zone_id}/settings/fonts': { get: named },
+    },
+  };
+  const warnings: string[] = [];
+  const result = addMissingSdkNames(
+    source,
+    {
+      'GET /zones/{zone_id}/settings/nel': { group: 'zones.nel', method: 'get' },
+      'GET /zones/{zone_id}/settings/fonts': { group: 'zones.other', method: 'get' },
+      'PATCH /zones/{zone_id}/settings/gone': { group: 'zones.gone', method: 'edit' },
+    },
+    (message) => warnings.push(message),
+  ) as typeof source;
+  assert.deepEqual(result.paths['/zones/{zone_id}/settings/nel'].get, {
+    ...get,
+    'x-fern-sdk-group-name': 'zones.nel',
+    'x-fern-sdk-method-name': 'get',
+  });
+  assert.equal(result.paths['/zones/{zone_id}/settings/fonts'].get, named);
+  assert.deepEqual(warnings, [
+    'GET /zones/{zone_id}/settings/fonts: the spec now gives SDK names; remove its entry from MISSING_SDK_NAMES',
+    'PATCH /zones/{zone_id}/settings/gone: not in the spec; remove its entry from MISSING_SDK_NAMES',
+  ]);
+  assert.equal(get.tags.length, 1, 'the source is not changed');
+  assert.equal('x-fern-sdk-group-name' in get, false);
 });
 
 test('a merged account-or-zone operation gets its old names and tags, and its request is untouched', () => {

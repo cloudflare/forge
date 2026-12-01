@@ -17,6 +17,7 @@ import {
   cloudflareFormatIdentifier,
   cloudflareOperationRoutingPreference,
   cloudflareSnippets,
+  MISSING_SDK_NAMES,
 } from './cloudflare.ts';
 import { assertToolingRouteNamespace } from './command-reference/routing.ts';
 import { planStainlessRedirects, type StainlessSnapshot } from './stainless-redirects.ts';
@@ -404,6 +405,31 @@ export function unifyTagSpellings(source: Record<string, unknown>): Record<strin
   });
 }
 
+/**
+ * Gives each operation in `names` (by `METHOD path`) the SDK group and method the spec leaves out.
+ * Warns for an entry the spec now names, or whose operation it no longer has, so it can be removed.
+ */
+export function addMissingSdkNames(
+  source: Record<string, unknown>,
+  names: Record<string, { group: string; method: string }>,
+  onWarning: (message: string) => void = () => {},
+): Record<string, unknown> {
+  const unused = new Set(Object.keys(names));
+  const result = mapOperations(source, (operation, method, path) => {
+    const key = `${method.toUpperCase()} ${path}`;
+    const name = names[key];
+    if (!name) return operation;
+    unused.delete(key);
+    if (operation['x-fern-sdk-group-name'] !== undefined || operation['x-fern-sdk-method-name'] !== undefined) {
+      onWarning(`${key}: the spec now gives SDK names; remove its entry from MISSING_SDK_NAMES`);
+      return operation;
+    }
+    return { ...operation, 'x-fern-sdk-group-name': name.group, 'x-fern-sdk-method-name': name.method };
+  });
+  for (const key of unused) onWarning(`${key}: not in the spec; remove its entry from MISSING_SDK_NAMES`);
+  return result;
+}
+
 export interface MergedOperationName {
   operationId: string;
   group: string | string[];
@@ -550,8 +576,9 @@ export function addZoneSamples(
 
 export function prepareForgeSpec(source: Record<string, unknown>): Record<string, unknown> {
   const mergedNames = readMergedOperationNames();
+  const warn = (message: string) => console.warn(`[forge-api] ${message}`);
   const document = hoistForgeCommands(
-    nameMergedOperations(unifyTagSpellings(source), mergedNames, (message) => console.warn(`[forge-api] ${message}`)),
+    addMissingSdkNames(nameMergedOperations(unifyTagSpellings(source), mergedNames, warn), MISSING_SDK_NAMES, warn),
   );
   const data = buildFernContent({
     source: { kind: 'snapshots', snapshots: [{ id: air.wire, source: document, label: air.label, default: true }] },
