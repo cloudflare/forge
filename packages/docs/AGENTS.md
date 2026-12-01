@@ -80,21 +80,41 @@ Rules:
   | `reference`       | The surface's name                   | Every entry, uniformly; a table first if readers scan it |
   | `troubleshooting` | Troubleshooting, then the area       | Each error or symptom, its cause and its fix             |
 
-  Every page but an overview ends with **Related resources**, linking the pages the style guide's
+  Every page except an overview ends with **Related resources**, linking the pages the style guide's
   [cross-linking table](https://developers.cloudflare.com/style-guide/style-and-grammar/formatting/structure/links/#cross-linking-requirements)
-  asks for. Get-started and how-to pages then end with **Next steps**, for onward tasks only. In
-  prose: no contractions, no semicolons (split the sentence), and "refer to" rather than "see" before
-  a link.
+  asks for. Get-started and how-to pages then end with **Next steps**, for onward tasks only. Write
+  list links with Cloudflare's standard phrasing (`To <action>, refer to [Title](/path/).` or
+  `For <topic>, refer to [Title](/path/).`).
 
-- **Every claim is checked against the source.** The pages describe Forge's behaviour precisely:
+  Apply these Cloudflare style rules in every page:
+
+  - **Voice and grammar**: Use plain language, active voice, present tense, second person (`you`),
+    and American English spelling. Keep sentences short and direct. Expand less familiar acronyms
+    (such as `Model Context Protocol (MCP)`, `WebAssembly Interface Type (WIT)`, and
+    `continuous integration (CI)`) on first use.
+  - **Punctuation and phrasing**: Use the Oxford comma. Do not use contractions, semicolons (split
+    the sentence), em dashes, `--` in prose, or Latin abbreviations (`e.g.`, `i.e.`, `etc.`). Use
+    "refer to" rather than "see" before a link.
+  - **Frontmatter descriptions**: Write 1-2 complete, self-contained sentences naming Forge or the
+    feature and stating what the page helps the reader do or understand. Quote a `description` that
+    contains `: `.
+  - **Headings**: Use sentence case with no trailing punctuation. Avoid gerunds (leading `-ing`
+    words) and questions in titles and headings.
+  - **Lists**: Use numbered lists for sequential steps and bulleted lists for unordered items. Keep
+    items parallel. For bold lead-in items, place the colon outside bold and capitalize the
+    description (`- **Term**: Description.`).
+  - **Accessibility**: Introduce every table and code block with a complete lead-in sentence (never
+    place a table or code block directly under a heading). Give every table column a descriptive
+    header (no blank header cells). Avoid directional language (`above`, `below`, `left`, `right`).
+    Write descriptive link text.
+
+- **Every claim is checked against the source.** The pages describe Forge's behavior precisely:
   which errors, which order, which defaults. Read the Rust doc comments (`src/lib.rs`,
   `src/types.rs`, `src/method.rs`, `src/link.rs`) or run `forge` on a small document before writing
   one. Output shown on a page is real output.
 - **Every internal link must resolve.** `nimbus/internal-link` is an error, so a broken link fails
   `pnpm build`, which lints the pages after building them. It does not check `#anchors`; check
   those against the built HTML.
-- **Quote a `description` that contains `: `.** YAML reads it as a mapping otherwise, and the build
-  fails.
 - **Components must be PascalCase and registered in `src/components.ts`.**
 - **Partials use `<Render file="..." />`.** Don't import `.mdx` directly.
 - **Nimbus's components first.** Use what the starter and registry have (`Aside`, `CardGrid`,
@@ -106,13 +126,12 @@ Rules:
 - **Other generators live under Compatibility Modes.** Forge's own conventions (methods named by a
   dotted `operationId`, models by schema name, fields by wire name) are what every page describes.
   Extensions that Forge reads for compatibility with another generator are described only on that
-  generator's page in `src/content/docs/compatibility/`, and no other page, component or file in
+  generator's page in `src/content/docs/compatibility/`, and no other page, component, or file in
   this package names that generator. Elsewhere, say "a compatibility mode" and point at the sidebar
   group. Check with a case-insensitive grep for the generator's name before finishing.
 
-House style: no em dashes, and no `--` either, since it renders as two hyphens; every code fence
-gets a language; no code block directly under a heading, so say what it is first. Plugins are
-first-class: when a page describes a built-in target, say that it is a plugin like any other.
+House style: every code fence gets a language, and plugins are first-class (when a page describes a
+built-in target, state that it is a plugin like any other).
 
 ## Public content
 
