@@ -64,6 +64,8 @@ sidebar:
 Content here. The H1 comes from `title`; don't repeat it in the body.
 ```
 
+The rules below apply to the published pages under `src/content/docs/`, not to this file.
+
 Rules:
 
 - **Follow the [Cloudflare docs style guide](https://developers.cloudflare.com/style-guide/).**

@@ -33,7 +33,7 @@ forge openapi overlay openapi.json patch.yaml | forge normalize - | forge genera
 
 Keeping preparation outside the core parser keeps the model pure and filesystem-free across the CLI, the Rust library, and the WebAssembly package.
 
-## 1. Read
+## Read
 
 The input reader deserializes the source document into internal representations of its paths, operations, parameters, schemas, and other components. Forge keeps only the fields it uses, so large documents carry minimal overhead. Extensions that Forge does not interpret are preserved whole so plugins can read them.
 
@@ -43,7 +43,7 @@ This stage catches **structural** errors where a value has the wrong JSON type, 
 forge: openapi.json: invalid type: string "yes", expected a boolean at line 1 column 98
 ```
 
-## 2. Link
+## Link
 
 Linking converts the parsed source document into the [model](/concepts/the-model/). In one pass over `paths`, Forge:
 
@@ -65,13 +65,13 @@ schema "U": fields "user_id" and "userId" have equal names
 
 A plugin never runs on a document that has errors. If linking reports any errors, Forge stops. For error causes and fixes, refer to [Troubleshooting OpenAPI documents](/openapi/errors/).
 
-## 3. Run
+## Run
 
 Forge calls the plugin's `generate` function **once** with the complete model and receives all output files. The plugin walks the model as needed: `forge.groups` contains every group depth first, starting with the root, and each group exposes its methods, models, and parent.
 
 A WebAssembly plugin runs in a fresh instance on a single thread, so no state carries over between runs. A native Rust plugin can generate groups in parallel, just like the built-in targets do, because the model is safe to share across threads.
 
-## 4. Write
+## Write
 
 `forge::write` writes the returned files to the output directory. Before writing anything to disk, it validates every file path:
 

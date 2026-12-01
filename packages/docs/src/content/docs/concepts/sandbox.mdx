@@ -1,6 +1,6 @@
 ---
-title: Sandboxing
-description: Forge runs WebAssembly plugins in an isolated Wasmtime sandbox with access only to the API model, standard error, clocks, and random numbers, and validates every output path before writing.
+title: Sandbox
+description: Forge runs WebAssembly plugins in an isolated Wasmtime sandbox with access only to the API model, and validates every output path before writing.
 content_type: concept
 sidebar:
   order: 8
@@ -46,7 +46,7 @@ forge: "../evil.txt" is not a relative path with `/` separators
 
 Forge validates path strings rather than filesystem links, so it writes through any symbolic link already inside `--out`. Point `--out` at a directory you control, such as a clean build directory, rather than one containing untrusted symlinks.
 
-If a plugin returns an error or traps, Forge aborts before writing anything. For details, refer to [The pipeline](/concepts/pipeline/#4-write).
+If a plugin returns an error or traps, Forge aborts before writing anything. For details, refer to [The pipeline](/concepts/pipeline/#write).
 
 ## Resource limits
 

@@ -8,7 +8,7 @@ sidebar:
 
 `@cloudflare/forge/ts` formats TypeScript source files and automatically computes relative and package imports. For usage examples and a Zod schema plugin walkthrough, refer to [TypeScript printer](/plugins/ts-printer/).
 
-## module
+## `module`
 
 Constructs `Module` handles representing generated files or external packages that another file can import from:
 
@@ -32,7 +32,7 @@ interface Module {
 
 Generated modules (`.ts`) are imported with relative `.js` specifiers. Package modules are imported with their specifier unchanged.
 
-## ident
+## `ident`
 
 Creates `Ident` references that trigger automatic imports when printed inside another file:
 
@@ -64,7 +64,7 @@ interface Ident {
 
 Dotted names import their leading identifier segment: `Temporal.Instant` imports `Temporal`.
 
-## file
+## `file`
 
 Creates a printable `File` bound to an output module path:
 
