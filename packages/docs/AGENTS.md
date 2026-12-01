@@ -67,7 +67,9 @@ Content here. The H1 comes from `title`; don't repeat it in the body.
 Rules:
 
 - **Follow the [Cloudflare docs style guide](https://developers.cloudflare.com/style-guide/).**
-  Every page has one of its
+  Fetch its [`llms.txt`](https://developers.cloudflare.com/style-guide/llms.txt) index to read the
+  relevant rule pages (voice and tone, grammar, formatting, accessibility, and content types) as
+  Markdown rather than guessing from memory. Every page sets one of its
   [content types](https://developers.cloudflare.com/style-guide/documentation-content-strategy/content-types/)
   in `content_type`, and follows that type's rules for its title and shape:
 
@@ -82,31 +84,7 @@ Rules:
 
   Every page except an overview ends with **Related resources**, linking the pages the style guide's
   [cross-linking table](https://developers.cloudflare.com/style-guide/style-and-grammar/formatting/structure/links/#cross-linking-requirements)
-  asks for. Get-started and how-to pages then end with **Next steps**, for onward tasks only. Write
-  list links with Cloudflare's standard phrasing (`To <action>, refer to [Title](/path/).` or
-  `For <topic>, refer to [Title](/path/).`).
-
-  Apply these Cloudflare style rules in every page:
-
-  - **Voice and grammar**: Use plain language, active voice, present tense, second person (`you`),
-    and American English spelling. Keep sentences short and direct. Expand less familiar acronyms
-    (such as `Model Context Protocol (MCP)`, `WebAssembly Interface Type (WIT)`, and
-    `continuous integration (CI)`) on first use.
-  - **Punctuation and phrasing**: Use the Oxford comma. Do not use contractions, semicolons (split
-    the sentence), em dashes, `--` in prose, or Latin abbreviations (`e.g.`, `i.e.`, `etc.`). Use
-    "refer to" rather than "see" before a link.
-  - **Frontmatter descriptions**: Write 1-2 complete, self-contained sentences naming Forge or the
-    feature and stating what the page helps the reader do or understand. Quote a `description` that
-    contains `: `.
-  - **Headings**: Use sentence case with no trailing punctuation. Avoid gerunds (leading `-ing`
-    words) and questions in titles and headings.
-  - **Lists**: Use numbered lists for sequential steps and bulleted lists for unordered items. Keep
-    items parallel. For bold lead-in items, place the colon outside bold and capitalize the
-    description (`- **Term**: Description.`).
-  - **Accessibility**: Introduce every table and code block with a complete lead-in sentence (never
-    place a table or code block directly under a heading). Give every table column a descriptive
-    header (no blank header cells). Avoid directional language (`above`, `below`, `left`, `right`).
-    Write descriptive link text.
+  asks for. Get-started and how-to pages then end with **Next steps**, for onward tasks only.
 
 - **Every claim is checked against the source.** The pages describe Forge's behavior precisely:
   which errors, which order, which defaults. Read the Rust doc comments (`src/lib.rs`,
@@ -115,6 +93,8 @@ Rules:
 - **Every internal link must resolve.** `nimbus/internal-link` is an error, so a broken link fails
   `pnpm build`, which lints the pages after building them. It does not check `#anchors`; check
   those against the built HTML.
+- **Quote a `description` that contains `: `.** YAML reads it as a mapping otherwise, and the build
+  fails.
 - **Components must be PascalCase and registered in `src/components.ts`.**
 - **Partials use `<Render file="..." />`.** Don't import `.mdx` directly.
 - **Nimbus's components first.** Use what the starter and registry have (`Aside`, `CardGrid`,
@@ -130,8 +110,10 @@ Rules:
   this package names that generator. Elsewhere, say "a compatibility mode" and point at the sidebar
   group. Check with a case-insensitive grep for the generator's name before finishing.
 
-House style: every code fence gets a language, and plugins are first-class (when a page describes a
-built-in target, state that it is a plugin like any other).
+Forge house overrides: no em dashes (Cloudflare's general style allows them, Forge does not), no
+`--` in prose, and no semicolons (split the sentence); every code fence gets a language; no code
+block directly under a heading, so say what it is first. Plugins are first-class: when a page
+describes a built-in target, say that it is a plugin like any other.
 
 ## Public content
 
