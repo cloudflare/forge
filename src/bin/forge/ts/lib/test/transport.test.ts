@@ -732,3 +732,72 @@ describe('Transport paginate', () => {
     assert.deepEqual(seen, [1]);
   });
 });
+
+describe('multipart uploads and binary downloads', () => {
+  const upload: Operation = {
+    method: 'POST',
+    route: '/files/{id}',
+    body: 'nested',
+    contentType: 'multipart/form-data',
+    response: null,
+  };
+
+  test('lets fetch create the boundary and preserves files, repeated parts and wire names', async () => {
+    const { fetch, calls } = fake(json({ id: 'uploaded' }));
+    const form = new FormData();
+    const bytes = new Uint8Array([0, 128, 255, 13, 10]);
+    form.append('image_file', new Blob([bytes], { type: 'image/png' }), 'logo.png');
+    form.append('tag', 'one');
+    form.append('tag', 'two');
+    const result = await client(fetch, { headers: { 'content-type': 'application/json' } }).send(
+      upload,
+      { id: 'a/b', body: form },
+      { headers: { 'Content-Type': 'multipart/form-data', 'Idempotency-Key': 'upload-123' } },
+    );
+    assert.deepEqual(result, { id: 'uploaded' });
+    const call = calls[0]!;
+    assert.equal(call.url.pathname, '/v1/files/a%2Fb');
+    assert.equal(call.body, form);
+    assert.equal(call.headers.has('content-type'), false);
+    assert.equal(call.headers.get('idempotency-key'), 'upload-123');
+    const wire = new Request(call.url, { method: call.method!, headers: call.headers, body: form });
+    assert.match(wire.headers.get('content-type')!, /^multipart\/form-data; boundary=/);
+    const decoded = await wire.formData();
+    const file = decoded.get('image_file') as File;
+    assert.equal(file.name, 'logo.png');
+    assert.deepEqual(new Uint8Array(await file.arrayBuffer()), bytes);
+    assert.deepEqual(decoded.getAll('tag'), ['one', 'two']);
+  });
+
+  test('omits an optional multipart body and rejects objects before fetching', async () => {
+    const { fetch, calls } = fake(json({}));
+    const transport = client(fetch);
+    await transport.send(upload, { id: 'x' }, undefined);
+    assert.equal(calls[0]!.body, undefined);
+    await assert.rejects(transport.send(upload, { id: 'x', body: { file: 'x' } }, undefined), TypeError);
+    assert.equal(calls.length, 1);
+  });
+
+  test('preserves non-UTF8 binary bytes and empty downloads', async () => {
+    const bytes = new Uint8Array([0, 128, 255, 37, 80, 68, 70]);
+    const { fetch, calls } = fake(
+      new Response(bytes),
+      new Response(new Uint8Array()),
+      new Response(null, { status: 204 }),
+    );
+    const operation: Operation = { method: 'GET', route: '/file', responseType: 'bytes' };
+    const transport = client(fetch);
+    assert.deepEqual(await transport.send(operation, undefined, undefined), bytes);
+    assert.deepEqual(await transport.send(operation, undefined, undefined), new Uint8Array());
+    assert.equal(await transport.send(operation, undefined, undefined), undefined);
+    assert.equal(calls[0]!.headers.get('accept'), '*/*');
+  });
+
+  test('uses normal JSON error handling for a binary operation', async () => {
+    const { fetch } = fake(json({ message: 'expired' }, { status: 401 }));
+    await assert.rejects(
+      client(fetch).send({ method: 'GET', route: '/file', responseType: 'bytes' }, undefined, undefined),
+      (error: unknown) => error instanceof ApiError && error.status === 401 && error.message === 'expired',
+    );
+  });
+});

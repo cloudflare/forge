@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use forge::ts::{File, Fragment, Ident, Module, frag, p};
-use forge::{Field, Group, Location, Method, Model, Type};
+use forge::{Field, Group, Location, Method, Model, Scalar, Type};
 
 use super::models::print_fields;
 use super::operation::operation;
@@ -23,7 +23,7 @@ pub(super) fn client(group: Group<'_>) -> File {
     let groups: Vec<Group<'_>> = group.children().collect();
     let group_names: HashMap<String, Group<'_>> = groups.iter().map(|&sub| (group_name(sub), sub)).collect();
 
-    // A method that is not JSON is left out (specs/13-non-json-operations.md).
+    // Leave out methods whose bodies the runtime cannot serialize or read.
     let methods: Vec<(Method<'_>, Request<'_>)> = group
         .methods()
         .filter(|&m| !skipped(m))
@@ -288,6 +288,14 @@ fn request_type(f: &mut File, m: Method<'_>, request: &Request<'_>) {
     p!(f, "export interface ", name, " {");
     print_params(f, params);
     if let Some(body) = &request.body {
+        if body.multipart() {
+            f.indent(|f| {
+                f.doc(body.description);
+                p!(f, "body", if body.required { ": " } else { "?: " }, "FormData;");
+            });
+            p!(f, "}");
+            return;
+        }
         match body.ty {
             Type::Object(object) if request.flat => print_fields(f, object),
             ty => f.indent(|f| {
@@ -311,6 +319,18 @@ fn request_type(f: &mut File, m: Method<'_>, request: &Request<'_>) {
 /// none.
 fn response_type(f: &mut File, m: Method<'_>) {
     let name = response_ident(f, m);
+    if binary_response(m) {
+        let optional = m.responses().any(|r| r.contents().len() == 0);
+        p!(
+            f,
+            "export type ",
+            name,
+            " = Uint8Array",
+            if optional { " | undefined" } else { "" },
+            ";"
+        );
+        return;
+    }
     let (types, optional) = response(m);
     match types[..] {
         [] => p!(f, "export type ", name, " = void;"),
@@ -341,8 +361,7 @@ pub(super) fn response(m: Method<'_>) -> (Vec<Type<'_>>, bool) {
     (types, optional)
 }
 
-/// The request of a method: its parameters that have a field, and its JSON
-/// body.
+/// The request of a method: its parameters that have a field, and its body.
 pub(crate) struct Request<'f> {
     /// The parameters, path parameters first.
     pub(super) params: Vec<Param<'f>>,
@@ -359,12 +378,18 @@ pub(super) struct Param<'f> {
     pub(super) location: Location,
 }
 
-/// The JSON request body of a method.
+/// A JSON or multipart request body.
 pub(super) struct Body<'f> {
     pub(super) ty: Type<'f>,
     pub(super) media_type: &'f str,
     pub(super) required: bool,
     pub(super) description: &'f str,
+}
+
+impl Body<'_> {
+    fn multipart(&self) -> bool {
+        self.media_type.eq_ignore_ascii_case("multipart/form-data")
+    }
 }
 
 impl<'f> Request<'f> {
@@ -389,7 +414,10 @@ impl<'f> Request<'f> {
             .collect();
 
         let body = m.body().and_then(|body| {
-            let content = body.json()?;
+            let content = body.json().or_else(|| {
+                body.contents()
+                    .find(|c| c.media_type().eq_ignore_ascii_case("multipart/form-data"))
+            })?;
             Some(Body {
                 ty: content.ty(),
                 media_type: content.media_type(),
@@ -399,6 +427,7 @@ impl<'f> Request<'f> {
         });
         let flat = match &body {
             None => false,
+            Some(body) if body.multipart() => false,
             Some(body) if located.is_empty() => object_like(body.ty, &mut HashSet::new()),
             Some(_) => matches!(request, Some(Type::Intersection(_))),
         };
@@ -496,15 +525,46 @@ pub(crate) fn method_doc(m: Method<'_>) -> String {
     text
 }
 
-/// Reports whether `m` is left out of the SDK: its request body, or a
-/// success response, has content, and none of it is JSON
-/// (specs/13-non-json-operations.md).
+/// Whether every nonempty success response is raw binary, with no JSON
+/// alternative. Models may name the binary schema.
+pub(super) fn binary_response(m: Method<'_>) -> bool {
+    fn binary(mut ty: Type<'_>) -> bool {
+        let mut seen = HashSet::new();
+        while let Type::Model(model) = ty {
+            if !seen.insert(model) {
+                return false;
+            }
+            ty = model.ty();
+        }
+        matches!(ty, Type::Scalar(Scalar::Binary))
+    }
+    let mut found = false;
+    for response in m.responses() {
+        if response.json().is_some() {
+            return false;
+        }
+        for content in response.contents() {
+            found = true;
+            if !binary(content.ty()) {
+                return false;
+            }
+        }
+    }
+    found
+}
+
+/// Reports whether a method has a body that the runtime cannot handle.
+/// JSON takes precedence over multipart. Mixed JSON and binary success
+/// responses remain unsupported.
 pub(crate) fn skipped(m: Method<'_>) -> bool {
     if let Some(body) = m.body()
         && body.json().is_none()
+        && !body
+            .contents()
+            .any(|c| c.media_type().eq_ignore_ascii_case("multipart/form-data"))
         && body.contents().len() > 0
     {
         return true;
     }
-    m.responses().any(|r| r.json().is_none() && r.contents().len() > 0)
+    !binary_response(m) && m.responses().any(|r| r.json().is_none() && r.contents().len() > 0)
 }

@@ -177,16 +177,39 @@ part the document's schemas describe unwraps each JSON body passed to it.
 Forge writes `_/hooks/envelope.ts` again on every run, so a changed version is overwritten unless it
 is copied back after each run.
 
+## Multipart uploads and binary downloads
+
+When a request body offers `multipart/form-data` and no JSON media type, its request has a
+`body: FormData` field. Use the schema's wire names for parts. The body is optional when the
+OpenAPI request body is optional. The runtime passes it to `fetch`, which sets the multipart
+boundary. Client and per-call `Content-Type` headers are removed for these requests.
+
+For an operation named `upload` with a required multipart body, pass a form:
+
+```ts
+const body = new FormData();
+body.append('image_file', new Blob([imageBytes], { type: 'image/png' }), 'logo.png');
+await client.upload({ body });
+```
+
+FormData controls filenames, repeated parts and each part's media type. The SDK does not apply
+JSON codecs to multipart parts or validate them against the schema. A JSON media type takes
+precedence when a request offers both JSON and multipart.
+
+When every nonempty success response has a `string` schema with `format: binary`, the result is a
+`Uint8Array`. An empty `204` or `205` response returns `undefined`. Download bytes are read with
+`Response.arrayBuffer()` and never decoded as text. Error responses still throw `ApiError`.
+Use `onResponse` to read the response's headers.
+
 ## Limitations
 
-The SDK only speaks JSON. A method whose request body, or any one of its success responses, has
-content but no JSON media type gets no function: a `multipart/form-data` upload, a raw download, or
-a method with one JSON and one non-JSON success response. The rest of its group is generated as
-usual.
+Raw request bodies other than multipart remain unsupported. A method with a non-JSON success
+body that is not a binary schema, or with separate JSON and binary success responses, gets no
+function. The rest of its group is generated as usual.
 
 ## Requirements
 
-The SDK uses `fetch`, `URLSearchParams`, `AbortSignal` and `Temporal`, all as globals. Node.js 26
+The SDK uses `fetch`, `FormData`, `Blob`, `URLSearchParams`, `AbortSignal` and `Temporal`, all as globals. Node.js 26
 has all of them. In runtimes without `Temporal`, load a polyfill that defines the global before using
 the SDK.
 

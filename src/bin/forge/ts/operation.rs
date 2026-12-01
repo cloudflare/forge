@@ -4,7 +4,7 @@
 use forge::ts::{File, frag, join, p};
 use forge::{Location, Method};
 
-use super::client::{Param, Request, operation_ident, response};
+use super::client::{Param, Request, binary_response, operation_ident, response};
 use super::codec::{codec, members_codec};
 use super::runtime;
 use super::types::{js_string, key};
@@ -48,10 +48,17 @@ pub(super) fn operation(f: &mut File, m: Method<'_>, request: &Request<'_>) {
             if body.media_type != "application/json" {
                 p!(f, "contentType: ", js_string(body.media_type), ",");
             }
-            let codec = codec(body.ty, true);
+            let codec = if body.media_type.eq_ignore_ascii_case("multipart/form-data") {
+                frag!("")
+            } else {
+                codec(body.ty, true)
+            };
             if !codec.is_empty() {
                 p!(f, "request: ", codec, ",");
             }
+        }
+        if binary_response(m) {
+            p!(f, r#"responseType: "bytes","#);
         }
         let (types, _) = response(m);
         if !types.is_empty() {
