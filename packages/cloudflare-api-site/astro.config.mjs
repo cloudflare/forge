@@ -1,5 +1,6 @@
 // @ts-check
 import cloudflare from '@astrojs/cloudflare';
+import { cacheCloudflare } from '@astrojs/cloudflare/cache';
 import nimbus, { defineConfig as defineNimbusConfig } from '@cloudflare/nimbus-docs';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'astro/config';
@@ -9,7 +10,7 @@ import { forgeOpenApiSource } from './src/openapi-source.ts';
 function siteUrl(value = '') {
   if (!value.trim()) return 'https://docs.cf-api-docs.workers.dev';
   const url = URL.parse(value.trim());
-  if (!url || url.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash) {
+  if (url?.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash) {
     throw new Error(`SITE_URL must be an https origin such as https://developers.cloudflare.com, not "${value}"`);
   }
   return url.origin;
@@ -50,6 +51,8 @@ export default defineConfig({
   trailingSlash: 'always',
   adapter: cloudflare({ prerenderEnvironment: 'node' }),
   security: { allowedDomains },
+  // Cloudflare's Worker cache, filled by src/middleware.ts; enables `cache` on the Worker.
+  cache: { provider: cacheCloudflare() },
   vite: {
     plugins: [tailwindcss()],
   },
