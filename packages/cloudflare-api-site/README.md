@@ -11,7 +11,7 @@ Cloudflare data to the spec and never renders anything itself.
 ## Data flow
 
 ```text
-openapi.forge.json (latest stable Forge release)
+openapi.json (cloudflare/api-schemas, main)
    Nimbus URL source, .nimbus/sources/forge/
                  |
                  v
@@ -32,8 +32,9 @@ openapi.forge.json (latest stable Forge release)
  pages  Markdown  llms.txt
 ```
 
-The spec is the `openapi.forge.json` asset on the latest stable Forge GitHub
-release. `src/openapi-source.ts` declares it as a Nimbus URL source, which
+The spec is `openapi.json` on the `main` branch of
+[cloudflare/api-schemas](https://github.com/cloudflare/api-schemas).
+`src/openapi-source.ts` declares it as a Nimbus URL source, which
 Nimbus saves under `.nimbus/sources/forge/` and checks with one conditional
 request on each build, downloading it only when it changed. Fern SDK group and method
 metadata defines each public product, resource hierarchy, and method route.
@@ -393,14 +394,18 @@ production. Every push to another branch that changes this package deploys a
 Worker Preview, and the Cloudflare bot comments its URL on the pull request.
 Forks get no preview, so CI builds every pull request too.
 
-`.github/workflows/deploy-docs.yml` also deploys the site on each stable Forge
-release that carries `openapi.forge.json`, and on manual dispatch.
+`.github/workflows/deploy-docs.yml` also deploys the site when `openapi.json`
+changes on the `main` branch of cloudflare/api-schemas, pinned to that commit.
+It checks hourly and on an `api-schemas-updated` `repository_dispatch`, and
+skips a commit it already deployed. Manual dispatch deploys `main`'s latest
+spec commit, or the commit it is given.
 
 Build-time environment variables:
 
-- `FORGE_OPENAPI_RELEASE`: a release tag such as `openapi@<api-schemas-commit>`,
-  to build against that exact spec, as a release-triggered deploy does.
-- `FORGE_OPENAPI_SPEC`: a spec file, to build from it instead of a release.
+- `FORGE_OPENAPI_REVISION`: a cloudflare/api-schemas commit, to build against
+  that exact spec, as `deploy-docs.yml` does.
+- `FORGE_OPENAPI_SPEC`: a spec file, to build from it instead of
+  cloudflare/api-schemas.
 - `SITE_URL`: the origin the reference is published at, such as
   `https://developers.cloudflare.com`. Canonical URLs, `og:url`, the share
   cards' `og:image`, the sitemap and the links in `llms.txt` and the Markdown
@@ -418,5 +423,5 @@ Build-time environment variables:
 `test:visual` compares screenshots of key pages against local baselines. It
 serves the last build with `astro preview`, or uses `VISUAL_BASE_URL` when set.
 Build the known-good revision and run it with `--update-snapshots` to record
-baselines, then build the change and run it again. Pin `FORGE_OPENAPI_RELEASE`
+baselines, then build the change and run it again. Pin `FORGE_OPENAPI_REVISION`
 for both builds; baselines and results are not committed.

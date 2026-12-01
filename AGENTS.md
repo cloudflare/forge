@@ -6,7 +6,7 @@ API documentation site for Forge OpenAPI specs, built on Astro.
 
 - **`packages/astro-fern`**: Generic Astro engine for rendering Fern-based API documentation.
 - **`packages/fern-forge`**: `astro-fern` extension that validates and adapts Forge OpenAPI metadata.
-- **`packages/cloudflare-api-site`**: API documentation website consuming `astro-fern` and `fern-forge`. The OpenAPI spec is fetched from the `openapi.forge.json` GitHub release asset (or a local file via `FORGE_OPENAPI_SPEC`).
+- **`packages/cloudflare-api-site`**: API documentation website consuming `astro-fern` and `fern-forge`. The OpenAPI spec is fetched from `openapi.json` in the `cloudflare/api-schemas` GitHub repository (or a local file via `FORGE_OPENAPI_SPEC`).
 - **`packages/cloudflare-terraform-docs`**: Generator for the site's Terraform documentation data, derived from the released Cloudflare Terraform provider. Temporary: removed once Forge supports Terraform natively (see the site's README).
 - **`packages/cloudflare-stainless-site`**: Generator for the site's data ported from the retired Stainless API reference: the redirects snapshot of its pages, and its TypeScript, Python and Go samples. Run by hand, since its source is private. Temporary: removed once Forge generates SDK samples and the redirects are retired (see the site's README).
 - **`packages/docs`**: The documentation site for Forge itself (the generator, its model and its plugins), built with Astro and Nimbus. `packages/docs/AGENTS.md` has its rules.

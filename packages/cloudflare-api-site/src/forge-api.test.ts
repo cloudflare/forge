@@ -542,6 +542,52 @@ test('a merged account-or-zone operation gets its old names and tags, and its re
   );
 });
 
+test('a placeholder id counts as none, and the account and zone operations a merged one replaced are dropped', () => {
+  const names = {
+    'GET /{account_or_zone}/{account_or_zone_id}/rulesets': {
+      operationId: 'listAccountRulesets',
+      group: 'rulesets',
+      method: 'list',
+      tags: ['Account Rulesets'],
+      aliases: ['listZoneRulesets'],
+    },
+  };
+  const replaced = { operationId: 'listAccountRulesets', 'x-fern-ignore': true, 'x-forge-skip': true };
+  const source = {
+    paths: {
+      '/{account_or_zone}/{account_or_zone_id}/rulesets': {
+        get: { operationId: 'generated:get:/account_or_zone/account_or_zone_id/rulesets', tags: [] },
+      },
+      '/accounts/{account_id}/rulesets': { get: replaced, post: { operationId: 'createAccountRuleset' } },
+      '/zones/{zone_id}/rulesets': { parameters: [], get: { ...replaced, operationId: 'listZoneRulesets' } },
+      '/zones/{zone_id}/other': { get: { operationId: 'generated:get:/zones/zone_id/other' } },
+      '/zones/{zone_id}/empty': { parameters: [] },
+    },
+  };
+  const result = nameMergedOperations(source, names) as {
+    paths: Record<string, Record<string, Record<string, unknown>>>;
+  };
+  assert.deepEqual(result.paths['/{account_or_zone}/{account_or_zone_id}/rulesets']!.get, {
+    operationId: 'listAccountRulesets',
+    tags: ['Account Rulesets'],
+    'x-fern-sdk-group-name': 'rulesets',
+    'x-fern-sdk-method-name': 'list',
+  });
+  assert.deepEqual(result.paths['/accounts/{account_id}/rulesets'], { post: { operationId: 'createAccountRuleset' } });
+  assert.equal(result.paths['/zones/{zone_id}/rulesets'], undefined, 'a path left with no operations is removed');
+  assert.deepEqual(result.paths['/zones/{zone_id}/other']!.get, {}, 'a placeholder id is removed everywhere');
+  assert.deepEqual(result.paths['/zones/{zone_id}/empty'], { parameters: [] });
+
+  const unmerged = nameMergedOperations({ paths: { '/accounts/{account_id}/rulesets': { get: replaced } } }, names) as {
+    paths: Record<string, Record<string, unknown>>;
+  };
+  assert.equal(
+    unmerged.paths['/accounts/{account_id}/rulesets']!.get,
+    replaced,
+    'an operation is only dropped when its merged operation is in the spec',
+  );
+});
+
 test('names the spec gives are kept field by field, and an id the spec uses elsewhere is not taken', () => {
   const names = {
     'GET /{account_or_zone}/{account_or_zone_id}/rulesets': {

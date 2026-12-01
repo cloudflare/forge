@@ -364,8 +364,8 @@ function terraformSample(terraform: TerraformOperationData): string {
 }
 
 /**
- * Nimbus's transform for the API: prepares the spec it reads (from the Forge
- * release, or `FORGE_OPENAPI_SPEC`) for rendering, and writes the products and
+ * Nimbus's transform for the API: prepares the spec it reads (from
+ * cloudflare/api-schemas, or `FORGE_OPENAPI_SPEC`) for rendering, and writes the products and
  * redirects the site reads to `.forge/`. Nimbus runs it in Node at each build
  * and dev start, and `astro preview` reuses the last build's result.
  */
@@ -412,17 +412,69 @@ export interface MergedOperationName {
   aliases?: string[];
 }
 
+/** Fern's stand-in `operationId` for an operation the spec gives none, as in `generated:get:/accounts/account_id`. */
+function isPlaceholderId(operationId: unknown): boolean {
+  return typeof operationId === 'string' && operationId.startsWith('generated:');
+}
+
+/** `/accounts/{account_id}/x` or `/zones/{zone_id}/x` → `/{account_or_zone}/{account_or_zone_id}/x`. */
+function mergedPath(path: string): string | undefined {
+  const match = /^\/(?:accounts|zones)\/\{[^}]+\}(\/.*)?$/.exec(path);
+  return match ? `/{account_or_zone}/{account_or_zone_id}${match[1] ?? ''}` : undefined;
+}
+
+/**
+ * Names each merged account-or-zone operation from `names`, filling only what the spec leaves out.
+ * Fern's placeholder `operationId` counts as none. The account and zone operations a merged
+ * operation replaced, which the spec may still carry under their old IDs, are dropped.
+ */
 export function nameMergedOperations(
   source: Record<string, unknown>,
   names: Record<string, MergedOperationName>,
   onWarning: (message: string) => void = () => {},
 ): Record<string, unknown> {
+  const sourcePaths = (source.paths ?? {}) as Record<string, Record<string, unknown> | undefined>;
+  const replaced = (operation: SpecOperation, method: string, path: string) => {
+    const merged = mergedPath(path);
+    const name = merged === undefined ? undefined : names[`${method.toUpperCase()} ${merged}`];
+    return (
+      name !== undefined &&
+      sourcePaths[merged!]?.[method] !== undefined &&
+      [name.operationId, ...(name.aliases ?? [])].includes(operation.operationId as string)
+    );
+  };
+  const paths: Record<string, Record<string, unknown> | undefined> = {};
+  for (const [path, item] of Object.entries(sourcePaths)) {
+    if (!item) {
+      paths[path] = item;
+      continue;
+    }
+    const kept = Object.fromEntries(
+      Object.entries(item).filter(
+        ([key, value]) =>
+          !(HTTP_METHODS as readonly string[]).includes(key) ||
+          !value ||
+          typeof value !== 'object' ||
+          !replaced(value as SpecOperation, key, path),
+      ),
+    );
+    const emptied =
+      Object.keys(kept).length < Object.keys(item).length &&
+      !Object.keys(kept).some((key) => (HTTP_METHODS as readonly string[]).includes(key));
+    if (!emptied) paths[path] = kept;
+  }
+  const withoutReplaced = mapOperations({ ...source, paths }, (operation) => {
+    if (!isPlaceholderId(operation.operationId)) return operation;
+    const { operationId: _placeholder, ...rest } = operation;
+    return rest;
+  });
+
   const specIds = new Set<string>();
-  mapOperations(source, (operation) => {
+  mapOperations(withoutReplaced, (operation) => {
     if (typeof operation.operationId === 'string') specIds.add(operation.operationId);
     return operation;
   });
-  return mapOperations(source, (operation, method, path) => {
+  return mapOperations(withoutReplaced, (operation, method, path) => {
     const key = `${method.toUpperCase()} ${path}`;
     const name = names[key];
     if (!name) return operation;
