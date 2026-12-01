@@ -1,85 +1,66 @@
 ---
 title: How plugins work
-description: A Forge plugin is one function from Forge's checked API model to a list of files. The ways to write one, what it may do, and how it is run.
+description: Learn how a Forge plugin transforms the checked API model into output files, compare WebAssembly and native Rust plugins, and see how Forge runs them.
 content_type: concept
 sidebar:
   order: 3
 ---
 
-A plugin is one function: Forge calls it with the checked [model](/concepts/the-model/) of an API,
-and it returns the files to write. Forge reads and validates the source before that, then writes the
-returned files after. The plugin API is the model, not the source format.
+A Forge plugin is a single function: Forge passes the checked [model](/concepts/the-model/) of an API, and the plugin returns the files to write. Forge parses and validates the input beforehand and writes the returned files afterward. Plugins interact only with the model, never with raw input files.
 
-The built-in targets are plugins too. The TypeScript SDK generator, the Cap'n Web server generator
-and the MCP tool generator implement the same `Plugin` trait you would implement, and receive the
-same model. Forge's own test suite compiles the TypeScript target to WebAssembly and checks that it writes
-exactly the same files as the native build. So when a built-in target is close to what you want,
-you can start from its source and change it, without changing Forge.
+Every built-in target is a plugin like any other. The TypeScript SDK generator, the Cap'n Web server generator, and the Model Context Protocol (MCP) tool generator implement the same `Plugin` trait and read the same model as custom plugins. Forge's test suite compiles the TypeScript target to WebAssembly and verifies that it emits identical output to the native build. If a built-in target is close to what you need, you can fork its source and customize it without modifying Forge itself.
 
-## Two ways to write one
+## Plugin authoring options
 
-A plugin is a WebAssembly component, in TypeScript, Rust or another language, or a Rust binary that
-uses Forge as a library. `forge-plugin build` makes the component for TypeScript and JavaScript.
+You can write a plugin as a sandboxed WebAssembly component (in TypeScript, Rust, or another language) or as a native Rust binary using Forge as a library. For TypeScript and JavaScript, `forge-plugin build` bundles and compiles the component.
 
-| | [WebAssembly, from TypeScript](/plugins/typescript/) | [WebAssembly, from Rust](/plugins/rust/) | [A Rust library](/plugins/rust/#use-forge-as-a-library) |
+The following table compares the three main options:
+
+| Aspect | [WebAssembly (TypeScript)](/plugins/typescript/) | [WebAssembly (Rust)](/plugins/rust/) | [Rust library](/plugins/rust/#use-forge-as-a-library) |
 | --- | --- | --- | --- |
-| You write                | A module that calls `definePlugin`          | A `cdylib` that implements the WIT          | A binary that implements `forge::Plugin` |
-| You build                | `forge-plugin build plugin.ts`              | `cargo build --target wasm32-wasip2`        | `cargo build`                            |
-| You run                  | `forge generate --target wasm://plugin.wasm`         | `forge generate --target wasm://plugin.wasm`         | Your own binary                          |
-| API                      | Objects and arrays, like the Rust API       | Raw ids and records, from the WIT           | The full Rust API                        |
-| Sandbox                  | Yes                                         | Yes                                         | No: ordinary native code                 |
-| Typical size             | About 1.7 MB (QuickJS inside)               | Tens of KB                                  | Part of your binary                      |
-| Good for                 | Most generators, text templates and JS tooling | Small, fast plugins you distribute          | Generators that need files, network, or a CLI of their own |
+| Implementation | Module calling `definePlugin` | `cdylib` crate implementing the WebAssembly Interface Type (WIT) | Binary implementing `forge::Plugin` |
+| Build command | `forge-plugin build plugin.ts` | `cargo build --target wasm32-wasip2` | `cargo build` |
+| Execution | `forge generate --target wasm://plugin.wasm` | `forge generate --target wasm://plugin.wasm` | Your own binary |
+| Model API | High-level objects and arrays mirroring Rust | Low-level IDs and records from the WIT | Full Rust API |
+| Sandbox | Yes | Yes | No (native process access) |
+| Typical binary size | About 1.7 MB (includes QuickJS) | Tens of KB | Part of your binary |
+| Best suited for | Most generators, templates, and JavaScript tooling | Small, fast, distributable plugins | Generators needing filesystem, network, or a custom CLI |
 
-[Plugins in other languages](/plugins/other-languages/) work through the same WebAssembly interface: anything
-that can build a component of Forge's `plugin` world, such as Go, Python or C, can be a plugin.
+Any language whose toolchain builds a WebAssembly component for Forge's `plugin` world (such as Go, Python, or C) works through the same interface. For details, refer to [Plugins in other languages](/plugins/other-languages/).
 
-## The contract
+## The plugin contract
 
-Whatever the language, a plugin is one function:
+Regardless of language, a plugin implements one entry point:
 
 ```ts
-generate(forge) // called once, with the whole model
+generate(forge) // called once with the complete model
 ```
 
-It returns a list of files: a path relative to the output directory, and the content. It can fail,
-and the run stops before anything is written.
+The function returns a list of files, each with a path relative to the output directory and its content. If the plugin returns an error or throws, Forge stops before writing any files.
 
-That is all. A plugin does not parse the source description, resolve `$ref`s, decide which operations
-are methods or assign names. It receives a checked model, returns files, and Forge writes them. Forge
-refuses a returned path that would leave the output directory, as
-[Sandboxing](/concepts/sandbox/#what-forge-checks) explains. A native plugin is ordinary code, with
-the file system and the network. A WebAssembly plugin reaches only what Sandboxing lists.
+A plugin does not parse OpenAPI documents, resolve `$ref` pointers, determine which operations become methods, or normalize names. It receives a validated model and returns files. Forge validates every returned path so no plugin can write outside `--out`, as explained in [Sandboxing](/concepts/sandbox/#what-forge-checks). Native Rust plugins have normal process permissions, whereas WebAssembly plugins have only the capabilities listed in [Sandboxing](/concepts/sandbox/).
 
-## Where each file goes
+## Output file layout
 
-Most plugins write one set of files per [group](/concepts/groups-and-methods/), by walking
-`forge.groups`, and a few for the whole API, such as an entry point or a README.
+Most plugins iterate over `forge.groups` to emit one set of files per [group](/concepts/groups-and-methods/), along with root-level files such as an entry point or `README.md`.
 
-A complete SDK generator can also return package metadata, compiler configuration, automation
-workflows and any other files needed at the output root. Forge treats them like every other returned
-file.
+A complete SDK generator can also emit package manifests, compiler configurations, continuous integration (CI) workflows, and other root files. Forge writes them the same way as generated source files.
 
-Each model is [placed in exactly one group](/concepts/models/): the deepest one that every method
-using it shares. Writing each group's `models` alongside its methods writes every model exactly
-once. The root group comes first in `forge.groups`, and holds the methods without a group name and
-the models that more than one top-level group uses.
+Because each model is [placed in exactly one group](/concepts/models/) (the deepest group shared by every method that uses it), emitting `group.models` alongside each group's methods guarantees every model is written once. The root group appears first in `forge.groups` and holds ungrouped methods along with models shared across multiple top-level groups.
 
-## Running a plugin
+## Run a plugin
 
-Forge runs a WebAssembly plugin named by `--target`, with a `wasm://` prefix:
+Pass a WebAssembly plugin to `forge generate` with the `wasm://` prefix on `--target`:
 
 ```sh
 forge generate openapi.json --target wasm://plugin.wasm --out sdk
 ```
 
-`wasm://` takes a path to a component, relative to the working directory. The `forge` package
-includes WebAssembly support. A `forge` built with Cargo needs the `wasm` feature. Refer to
-[Install Forge](/start/install/).
+`wasm://` accepts a relative or absolute path to the compiled `.wasm` component. Prebuilt binaries in the `@cloudflare/forge` npm package include WebAssembly support. If you build `forge` from source with Cargo, enable the `wasm` feature. For installation steps, refer to [Install Forge](/start/install/).
 
 ## Related resources
 
-- To write your first plugin, refer to [Get started with plugins](/plugins/get-started/).
-- For every type and function a plugin uses, refer to the [Plugin API](/reference/plugin-api/) and
-  the [Rust API](/reference/rust-api/).
-- For what a WebAssembly plugin can reach, refer to [Sandboxing](/concepts/sandbox/).
+- To write and run your first plugin, refer to [Get started with plugins](/plugins/get-started/).
+- For all TypeScript plugin types and methods, refer to [Plugin API (TypeScript)](/reference/plugin-api/).
+- For the Rust crate's types and traits, refer to [Rust API](/reference/rust-api/).
+- For WebAssembly sandbox capabilities and path checks, refer to [Sandboxing](/concepts/sandbox/).

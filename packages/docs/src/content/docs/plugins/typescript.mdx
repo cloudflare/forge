@@ -1,19 +1,16 @@
 ---
 title: Write a plugin in TypeScript
-description: Write a Forge plugin in TypeScript or JavaScript with definePlugin, build it into a WebAssembly component, and run it with forge generate --target wasm://.
+description: Write a Forge plugin in TypeScript or JavaScript with definePlugin, compile it into a WebAssembly component, and run it with forge generate --target wasm://.
 content_type: how-to
 sidebar:
   order: 4
 ---
 
-A TypeScript plugin is one module that exports `generate`, made by `definePlugin`. `forge-plugin build` bundles it with its dependencies and compiles it, with QuickJS
-inside, into a WebAssembly component that `forge` runs.
+A TypeScript plugin is a module that exports `generate`, created by calling `definePlugin`. `forge-plugin build` bundles your module and its JavaScript dependencies with QuickJS into a WebAssembly component that `forge` executes.
 
-## 1. Set up
+## 1. Install dependencies
 
-Install Forge and jco, the Bytecode Alliance's JavaScript component toolchain, which `forge-plugin
-build` uses. jco is large and only plugin authors need it, so it is an optional peer dependency
-rather than a dependency:
+Install `@cloudflare/forge` and `@bytecodealliance/jco`, the Bytecode Alliance JavaScript component toolchain used by `forge-plugin build`. Because `jco` is large and only needed by plugin authors, it is an optional peer dependency:
 
 <PackageManagers
   pkg="@cloudflare/forge @bytecodealliance/jco"
@@ -22,7 +19,7 @@ rather than a dependency:
 
 ## 2. Write the plugin
 
-This one writes a README, and a Markdown page per group with a table of its methods:
+Create `plugin.ts`. This example writes a `README.md` file and one Markdown reference page per group that has methods:
 
 ```ts title="plugin.ts"
 import { definePlugin, type Group, type Method } from '@cloudflare/forge/plugin';
@@ -48,24 +45,23 @@ export const { generate } = definePlugin({
 });
 ```
 
-The export must be called `generate`, which is why the example destructures it. `generate` is
-called once per run, with the whole model.
+Export the function under the exact name `generate`. Forge invokes `generate` once per run with the complete model.
 
-## 3. Build and run it
+## 3. Build and run the plugin
 
-Build the plugin into a WebAssembly component:
+1. Compile `plugin.ts` into a WebAssembly component (`--out` defaults to `plugin.wasm`):
 
-<PackageManagers type="exec" pkg="forge-plugin" args="build plugin.ts --out plugin.wasm" />
+   <PackageManagers type="exec" pkg="forge-plugin" args="build plugin.ts --out plugin.wasm" />
 
-Building takes about a second, and the component is about 1.7 MB, most of it the JavaScript
-engine. `--out` defaults to `plugin.wasm`. Then run it on a document, such as the pet store document
-from [Get started](/start/get-started/#1-write-a-document):
+   Building takes about a second and produces a component of about 1.7 MB, most of which is the embedded QuickJS engine.
 
-<PackageManagers type="exec" pkg="forge" args="generate openapi.json --target wasm://plugin.wasm --out docs" />
+2. Run the plugin against an OpenAPI document, such as the pet store document from [Get started](/start/get-started/#1-write-a-document):
+
+   <PackageManagers type="exec" pkg="forge" args="generate openapi.json --target wasm://plugin.wasm --out docs" />
 
 ## 4. Check the result
 
-`docs/` has a README and one page, since only `pets` has methods:
+Inspect `docs/pets.md` to confirm that Forge wrote the README and the `pets` page:
 
 ```md title="docs/pets.md"
 # Pets
@@ -77,10 +73,9 @@ from [Get started](/start/get-started/#1-write-a-document):
 | `list` | `GET /pets` | List pets |
 ```
 
-## The API
+## Plugin API overview
 
-`@cloudflare/forge/plugin` mirrors the [model](/concepts/the-model/) as plain read-only objects and
-arrays. These are the fields most plugins start with:
+`@cloudflare/forge/plugin` exposes the [model](/concepts/the-model/) as read-only objects and arrays. Most plugins start with these properties:
 
 ```ts
 forge.groups; // every group, depth first, starting with the root
@@ -102,10 +97,9 @@ model.name;
 model.type;
 ```
 
-See the [plugin API reference](/reference/plugin-api/) for every field and method.
+For every field and method, refer to [Plugin API (TypeScript)](/reference/plugin-api/).
 
-Types are a union on `kind`. A `switch` with no `default` is checked for exhaustiveness, so a plugin
-that compiles handles every type:
+`Type` is a discriminated union on `kind`. An exhaustive `switch` statement with no `default` branch lets TypeScript verify at compile time that your plugin handles every type kind:
 
 ```ts
 import type { Type } from '@cloudflare/forge/plugin';
@@ -113,7 +107,7 @@ import type { Type } from '@cloudflare/forge/plugin';
 function ts(type: Type): string {
   switch (type.kind) {
     case 'scalar':
-      // Dates, UUIDs and bytes are strings in JSON.
+      // Dates, UUIDs, and bytes are strings in JSON.
       return ['number', 'boolean', 'null', 'unknown'].includes(type.scalar) ? type.scalar : 'string';
     case 'enum':
       return type.values.map((v) => JSON.stringify(v)).join(' | ');
@@ -131,28 +125,19 @@ function ts(type: Type): string {
 }
 ```
 
-It is a sketch: it ignores an object's additional properties (`type.extra`), and a real target also
-decides how to name and import models.
+This sketch omits additional properties (`type.extra`) and model imports. Production targets handle both.
 
-A scalar's `scalar` is one of `unknown`, `null`, `boolean`, `string`, `number`, `date-time`, `date`,
-`bytes`, `binary` or `uuid`. A number also has `number`, its [format](/concepts/types/#numbers), such as
-`int64`. Names have `camel()`, `pascal()`, `snake()`, `kebab()`, `words` and `equals()`. Refer to
-[Names](/concepts/names/).
+A scalar's `scalar` property is one of `unknown`, `null`, `boolean`, `string`, `number`, `date-time`, `date`, `bytes`, `binary`, or `uuid`. Numbers also carry `number`, their [numeric format](/concepts/types/#numbers) such as `int64`. Every `Name` exposes `camel()`, `pascal()`, `snake()`, `kebab()`, `words`, and `equals()`. For details, refer to [Names](/concepts/names/).
 
 ### Identity
 
-Forge passes the whole model to the plugin when it calls it. The library wraps each part the first
-time the plugin reads it, and keeps it until the call ends, so reading a part twice is free, and the
-same part is always the same object. Compare groups, methods and models with `===`, and use them as
-`Map` keys.
+Forge passes the whole model to your plugin at invocation time. The library wraps each part lazily on first access and caches it for the duration of the call, so repeated lookups are free and the same part always returns the same object instance. You can compare groups, methods, and models with `===` and use them as `Map` keys.
 
 ## Files
 
-A file is `{ path, content }`. The path is relative to the output directory and uses `/`. The content
-is a string, written as UTF-8, or a `Uint8Array`. A file with empty content is not written, so a
-plugin can return a file unconditionally and let it disappear when there is nothing in it.
+Return files as `{ path, content }` objects. `path` must be relative to the output directory with `/` separators. `content` is either a UTF-8 string or a `Uint8Array`. Forge skips files with empty content, so you can return optional files unconditionally without extra checks.
 
-Return any iterable: an array, or a generator function.
+`generate` accepts any iterable, including an array or a generator function:
 
 ```ts
 *generate(forge) {
@@ -165,54 +150,44 @@ Return any iterable: an array, or a generator function.
 },
 ```
 
-For TypeScript output, [the TypeScript printer](/plugins/ts-printer/) builds files that work out
-their own imports, and returns them in this shape.
+For TypeScript output, the [TypeScript printer](/plugins/ts-printer/) produces files in this exact shape while managing imports automatically.
 
 ## Errors
 
-Throw to fail. Forge stops before writing anything, prints the error's message, and exits with
-status 1:
+Throw an `Error` to abort generation. Forge stops before writing any files, prints the error message, and exits with status `1`:
 
 ```ts
 if (!forge.baseUrl) throw new Error('the document has no servers');
 ```
 
+Running the plugin produces the following output:
+
 ```text
 forge: the document has no servers
 ```
 
-There is no `console` in the sandbox, so throwing is also the way to see a value while debugging:
-`throw new Error(JSON.stringify(group.path.map(String)))`.
+Because `console` is unavailable inside the sandbox, throwing an error is also a quick way to inspect values during debugging, such as `throw new Error(JSON.stringify(group.path.map(String)))`.
 
-## Things to know
+## Runtime constraints
 
-<Aside type="caution" title="generate must be synchronous">
-Do not make `generate` async or return a `Promise`. Return the files directly.
+<Aside type="caution" title="Keep generate synchronous">
+Do not declare `generate` as `async` or return a `Promise`. Return the files synchronously.
 </Aside>
 
-- **One call, one instance.** `generate` runs once per run, in a fresh instance, so module state
-  starts empty every time. Refer to [Sandboxing](/concepts/sandbox/#instances).
-- **QuickJS, not Node.** The engine is QuickJS: modern JavaScript, but no Node or web APIs beyond
-  the language's own. `Date`, `Math`, `JSON`, `Map` and regular expressions are there. `fs`, `fetch`,
-  `process`, `TextEncoder` and `console` are not.
-- **Dependencies are bundled.** Import npm packages that are plain JavaScript, such as a template
-  engine or a casing library, and the build bundles them in. Packages that use Node APIs will not
-  work.
-- **Do not mention `process` or `console`.** jco treats a reference to either, even
-  `typeof console`, as a request for a Node API. The build still succeeds, but it adds an import to
-  the `forge.wit` inside `node_modules/@cloudflare/forge/plugin/`, and `forge` refuses to run the
-  component: `component imports instance jco:node/console@0.1.0, but a matching implementation was
-  not found`. Every later build carries the same import. Reinstall the package to repair it.
-- **TypeScript is stripped, not checked.** Run `tsc --noEmit` yourself to type-check.
+- **One call, one instance**: `generate` runs once per invocation in a fresh WebAssembly instance, so module state always starts empty. For details, refer to [Sandboxing](/concepts/sandbox/#instances).
+- **QuickJS runtime**: Plugins run in QuickJS, which provides standard JavaScript built-ins (`Date`, `Math`, `JSON`, `Map`, and regular expressions) but no Node.js or Web APIs (`fs`, `fetch`, `process`, `TextEncoder`, and `console` are unavailable).
+- **Bundled dependencies**: Pure JavaScript npm packages (such as template engines or casing helpers) are bundled automatically. Packages that depend on Node.js APIs will not run.
+- **Avoid `process` and `console` references**: `jco` treats any reference to `process` or `console`, including `typeof console`, as a request for a Node.js API. The build succeeds but adds an import to `forge.wit` inside `node_modules/@cloudflare/forge/plugin/`, causing `forge` to reject the component with `component imports instance jco:node/console@0.1.0, but a matching implementation was not found`. Subsequent builds keep that import until you reinstall the package.
+- **No type checking during build**: `forge-plugin build` strips TypeScript types without checking them. Run `tsc --noEmit` to type-check your plugin.
 
 ## Related resources
 
-- [How plugins work](/plugins/how-plugins-work/): the ways to write one, and what a plugin does.
-- [Plugin API (TypeScript)](/reference/plugin-api/): every type and function a TypeScript plugin uses.
-- [Sandboxing](/concepts/sandbox/): what a WebAssembly plugin can reach.
-- [TypeScript printer](/plugins/ts-printer/): write TypeScript files with their imports worked out.
-- [Troubleshooting OpenAPI documents](/openapi/errors/): each error, including a plugin's, and its fix.
+- To understand how Forge executes plugins, refer to [How plugins work](/plugins/how-plugins-work/).
+- For every exported type and method, refer to [Plugin API (TypeScript)](/reference/plugin-api/).
+- For sandbox capabilities and path checks, refer to [Sandboxing](/concepts/sandbox/).
+- To generate TypeScript with automatic imports, refer to [TypeScript printer](/plugins/ts-printer/).
+- For OpenAPI and plugin error diagnostics, refer to [Troubleshooting OpenAPI documents](/openapi/errors/).
 
 ## Next steps
 
-- [Test a plugin](/plugins/testing/): snapshot the output and check that it compiles.
+- To add fixture, snapshot, and compiler tests, refer to [Test a plugin](/plugins/testing/).

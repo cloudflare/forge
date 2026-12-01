@@ -1,136 +1,96 @@
 ---
 title: Target design
-description: Every Forge generator decides its layout, naming, requests, types and errors, and the built-in TypeScript and MCP targets show one way to decide each.
+description: Review the layout, naming, request, type, error, and determinism choices every Forge generator makes, using the built-in TypeScript and Model Context Protocol (MCP) targets as examples.
 content_type: concept
 sidebar:
   order: 9
 ---
 
-Forge gives every target a parsed, validated API model. What is left is design: what your output
-should look like to the people who use it. This page lists the decisions every target makes, and how
-the two built-in targets make them, so you can copy or deliberately differ.
+Forge hands every target a parsed, validated API model. Designing a target means deciding how to turn that model into idiomatic output for your users. This page outlines the core design decisions every generator makes and compares how the built-in TypeScript SDK and Model Context Protocol (MCP) tool plugins answer each one. Both built-in targets are plugins like any other.
 
-## Layout: one file, or one per group?
+## File layout
 
-The model is a tree, so the natural layout is a directory or module per group. The TypeScript
-target writes a `client.ts`, `models.ts` and `index.ts` per group, and its runtime once, in `_/`.
-The MCP target writes a `tools.ts`, `schemas.ts` and `outputs.ts` per group with tools, and one
-`index.ts` that lists every tool. [Model placement](/concepts/models/) means each group's models can
-import from above, never sideways.
+Because the model is a tree of groups, most targets emit one directory or module per group. The TypeScript target writes `client.ts`, `models.ts`, and `index.ts` per group plus a shared runtime in `_/`. The MCP target writes `tools.ts`, `schemas.ts`, and `outputs.ts` per group plus a root `index.ts` listing every tool. Because of [model placement](/concepts/models/), each group's models import only from ancestor groups rather than sibling groups.
 
-Each group's files depend only on that group, so both targets build them in parallel inside
-`generate`. Some outputs are one artifact instead: docs sites, route tables and CLIs often want a
-single file, built by walking `forge.groups()` once.
+When each group's files depend only on that group, a native plugin can build them in parallel inside `generate`. Other targets (such as documentation sites, route tables, or single-file CLIs) emit one artifact by walking `forge.groups()` once.
 
-## Naming
+## Name conventions
 
-Decide a casing for each kind of identifier, and spell [names](/concepts/names/) in it.
+Choose a casing convention for each identifier kind and render [names](/concepts/names/) consistently. The following table compares how the built-in targets format names:
 
-| Thing          | TypeScript                 | MCP                                    |
-| -------------- | -------------------------- | -------------------------------------- |
-| Group          | `camelCase` property and directory | Part of the tool name          |
-| Method         | `camelCase` function       | `camelCase`, joined to the group path by `_`: `accounts_members_list` |
-| Model          | `PascalCase` type          | A schema constant, by schema name       |
-| Field          | `camelCase`, mapped to the wire name by a codec | The wire name, as sent |
+| Element | TypeScript SDK | MCP tools |
+| --- | --- | --- |
+| Group | `camelCase` property and directory | Part of the tool name |
+| Method | `camelCase` function | `camelCase`, joined to the group path with `_` (such as `accounts_members_list`) |
+| Model | `PascalCase` type | Schema constant named after the schema |
+| Field | `camelCase`, mapped to the wire name by a codec | Raw wire name |
 
-The model does not name the output package, files, entry points or root client. Pick those for your
-target. The TypeScript target exports `createClient` from `index.ts`.
+The model does not prescribe package names, file names, entry points, or root client names. Choose those conventions for your target (for example, the TypeScript target exports `createClient` from `index.ts`).
 
-Then decide what happens when two names collide **in your output**. Forge catches collisions within
-a group or object, but a casing can create new ones: a digit belongs to the word before it, so
-`x1b` and `x_1b` are both `x1b` in camelCase. The MCP target keeps the tool name for the first
-method by name and gives the other no tool. Decide what yours does, and do it on purpose.
+Decide how to handle name collisions **in your generated output**. Forge catches collisions within a group or object, but casing rules can still produce identical identifiers. For example, because digits stay attached to the preceding word, `x1b` and `x_1b` both render as `x1b` in camelCase. The MCP target assigns the tool name to the first method in sorted order and skips the colliding method. Handle collisions deliberately rather than silently overwriting identifiers.
 
-Reserved words are yours to handle. A method named `delete` is fine as a TypeScript property but
-not as a Rust function.
+Handle reserved keywords in your plugin. For example, a method named `delete` is valid as a TypeScript object property but must be escaped as a Rust function name.
 
-## The request
+## Request shape
 
-[`method.request()`](/concepts/requests-and-responses/) is a single type for everything a caller
-passes, and `location()` routes each field. Most targets take it as one argument. Decide:
+[`method.request()`](/concepts/requests-and-responses/) merges path parameters, query parameters, and the JSON body into one type, and `location()` identifies where each parameter goes. Consider four request design choices:
 
-- **Flat or nested body?** Forge already merges an object body into the request when it can, and
-  falls back to a `body` field. The TypeScript target follows that exactly. The MCP target does not:
-  its tools take separate `path`, `query`, `headers` and `body` arguments.
-- **Headers.** They are apart from the request. The TypeScript client sets `Authorization` from a
-  token and lets a caller pass other headers per call. The MCP target makes header parameters an
-  argument of their own, `headers`, beside `path`, `query` and `body`.
-- **Read-only fields.** A model is the same in requests and responses. The MCP target leaves
-  `readOnly` fields out of tool input schemas. The TypeScript target keeps one interface for both.
-- **Non-JSON bodies.** Every media type is typed, but supporting `multipart/form-data` or raw
-  uploads is work, so choose what to do with a method you cannot encode. The TypeScript target leaves
-  it out: a method whose request body, or any one of its success responses, has content but no JSON
-  gets no function. The MCP target keeps it: a tool's `body` takes any of the method's media types,
-  sent as text, a form or multipart.
+- **Flat or nested body**: Forge merges object bodies into the request type when possible and falls back to a `body` field otherwise. The TypeScript target follows that merged shape directly. The MCP target keeps `path`, `query`, `headers`, and `body` as separate top-level arguments instead.
+- **Headers**: Header parameters live on `method.headers()`, separate from `method.request()`. The TypeScript client configures `Authorization` from a token and accepts per-call header overrides. The MCP target exposes header parameters under a `headers` argument alongside `path`, `query`, and `body`.
+- **Read-only fields**: Models are shared between requests and responses. The MCP target omits `readOnly` fields from tool input schemas, whereas the TypeScript target keeps a single interface for both directions.
+- **Non-JSON bodies**: Every declared media type is typed, so decide how to handle payloads your target does not encode (such as `multipart/form-data` or raw binary streams). The TypeScript target omits methods whose request body or any success response has content without a JSON media type. The MCP target accepts all declared media types as text, form data, or multipart payloads.
 
-## Types
+## Type mapping
 
-Map the [seven kinds](/concepts/types/) and ten scalars. The TypeScript target's choices:
+Map Forge's [seven type kinds](/concepts/types/) and ten scalars to your target language. The following table shows the TypeScript target's mappings:
 
-| Model                       | TypeScript                |
-| --------------------------- | ------------------------- |
-| `Unknown`                   | `unknown`                 |
-| `Number(Int64)`             | `bigint`                  |
-| any other `Number`          | `number`                  |
-| `DateTime` / `Date`         | `Temporal.Instant` / `Temporal.PlainDate` |
-| `Bytes`                     | `Uint8Array`              |
-| `Binary`                    | `string`                  |
-| `Uuid`                      | `string`                  |
-| `Union`                     | `A \| B`                  |
-| `Intersection`              | `A & B`                   |
-| An object with no fields    | a map, `{ [key: string]: T }` |
+| Model type | TypeScript mapping |
+| --- | --- |
+| `Unknown` | `unknown` |
+| `Number(Int64)` | `bigint` |
+| Other `Number` variants | `number` |
+| `DateTime` / `Date` | `Temporal.Instant` / `Temporal.PlainDate` |
+| `Bytes` | `Uint8Array` |
+| `Binary` | `string` |
+| `Uuid` | `string` |
+| `Union` | `A \| B` |
+| `Intersection` | `A & B` |
+| Object with no fields | Map (`{ [key: string]: T }`) |
 
-When the wire type and the language type differ, as for `bigint`, `Temporal` and `Uint8Array`, a
-target needs a codec that converts on the way in and out. The TypeScript target generates one per
-model only when it has something to convert, so `PetCodec` maps `born_at` to `bornAt` and decodes
-an instant, while a model of strings has none.
+When wire types differ from language types (as with `bigint`, `Temporal`, and `Uint8Array`), generate codecs to convert values in both directions. The TypeScript target emits a codec only for models that need conversion, so `PetCodec` renames `born_at` to `bornAt` and decodes instants, whereas a model containing only unrenamed strings needs no codec.
 
-The MCP target maps types back to JSON Schema instead, with each model's schema a constant in its
-group's `schemas.ts` or `outputs.ts`, so recursive models work.
+By contrast, the MCP target emits JSON Schema constants in each group's `schemas.ts` and `outputs.ts` so recursive models reference each other cleanly.
 
 ## Errors
 
-`method.errors()` lists the declared non-`2XX` responses. The TypeScript target throws an `ApiError`
-with the `status`, the `response`, and `details`, which is the body decoded as the error the API
-declares for that status. An MCP tool returns an error result, `HTTP <status>: <body>`, so an agent can read
-what went wrong.
+`method.errors()` returns all declared non-`2XX` responses. The TypeScript target throws an `ApiError` carrying `status`, `response`, and `details` (the decoded error body for that status). An MCP tool returns an error result formatted as `HTTP <status>: <body>` so agents can inspect the API failure directly.
 
 ## Safety and lifecycle metadata
 
-Forge carries metadata for agents and CLIs. Use it:
+Forge attaches metadata that CLIs, SDKs, documentation sites, and agents can act on:
 
-- `is_hidden()`: leave it out of listings, such as a CLI's help. Neither built-in target reads it.
-- `confirmation()`: the MCP target marks the tool destructive, never read-only, and adds "Confirm
-  with the user before calling this tool." and the sentence to its description. A CLI might prompt.
-- `is_deprecated()`: the TypeScript target writes `@deprecated` in the doc comment of deprecated
-  methods, models and fields. The MCP target gives a deprecated method no tool.
-- `availability()`: the MCP target adds "This method is beta." or "This method is in preview."
-  to the description. A docs site might badge beta methods. A CLI might hide alpha ones behind a flag.
-- The HTTP method: the MCP target derives `readOnlyHint`, `destructiveHint` and `idempotentHint`
-  from it, so `GET` is read-only, and `PUT` and `DELETE` are destructive and idempotent.
+- **`is_hidden()`**: Omit hidden methods from listings such as CLI help. Neither built-in target filters hidden methods out.
+- **`confirmation()`**: The MCP target marks methods with confirmation text as destructive and non-read-only, and appends `"Confirm with the user before calling this tool."` along with the custom prompt to the tool description. A CLI can prompt interactively.
+- **`is_deprecated()`**: The TypeScript target emits `@deprecated` JSDoc tags on deprecated methods, models, and fields. The MCP target skips deprecated methods.
+- **`availability()`**: The MCP target adds stage notes such as `"This method is beta."` or `"This method is in preview."` to tool descriptions. Documentation sites can render stage badges, and CLIs can gate alpha commands behind a flag.
+- **HTTP method**: The MCP target derives `readOnlyHint`, `destructiveHint`, and `idempotentHint` from the HTTP method (`GET` is read-only, while `PUT` and `DELETE` are destructive and idempotent).
 
-## Your own extensions
+## Custom extensions
 
-When a target needs data the model does not have, such as a CLI's table columns, add an `x-`
-extension to the operations and read it with [`method.extension()`](/concepts/groups-and-methods/#extensions-for-plugins).
-Extensions on parameters, schemas, bodies, responses and media types reach a plugin too, on the
-field, model or content they belong to. Refer to [Extensions for plugins](/openapi/extensions/#extensions-for-plugins).
-Validate an extension in the plugin and fail with the method's path when it is wrong. Forge does not
-know its shape.
+When a target needs metadata not present in the core model (such as CLI table columns), add custom `x-` keys to your OpenAPI document and read them with [`method.extension()`](/concepts/groups-and-methods/#extensions-for-plugins). Unread extensions on parameters, schemas, bodies, responses, and media types also pass through on the corresponding field, model, or content. For the complete list, refer to [Extensions for plugins](/openapi/extensions/#extensions-for-plugins). Validate custom extension values inside your plugin and fail with the method path if invalid, because Forge does not validate custom schemas.
 
 ## Determinism
 
-Generated code is reviewed as diffs. Keep output stable:
+Generated code is reviewed in diffs and checked in continuous integration (CI). Keep output deterministic:
 
-- Sort what the model leaves unsorted: fields, union members, a group's models. The TypeScript
-  target sorts fields by wire name and models by schema name.
-- Do not write timestamps or versions of the generator into files.
-- Write a "generated, do not edit" header. Both built-in targets do.
+- Sort collections whose order Forge leaves unspecified: object fields, union members, and models in a group. For example, the TypeScript target sorts fields by wire name and models by schema name.
+- Never write timestamps or generator build numbers into generated files.
+- Include a generated-file header warning contributors not to edit files by hand, as both built-in targets do.
 
 ## Related resources
 
-- [How plugins work](/plugins/how-plugins-work/): the ways to write one, and what a plugin does.
-- [TypeScript SDK](/targets/typescript/): everything `--target ts` generates.
-- [MCP tools](/targets/mcp/): everything `--target mcp` generates.
-- [Plugin API (TypeScript)](/reference/plugin-api/): every type and function a TypeScript plugin uses.
-- [Get started with plugins](/plugins/get-started/): write, build and run a plugin in TypeScript.
+- To compare WebAssembly and native plugin formats, refer to [How plugins work](/plugins/how-plugins-work/).
+- For everything `--target ts` generates, refer to [TypeScript SDK](/targets/typescript/).
+- For everything `--target mcp` generates, refer to [MCP tools](/targets/mcp/).
+- For every TypeScript plugin type and method, refer to [Plugin API (TypeScript)](/reference/plugin-api/).
+- To write and run your first plugin, refer to [Get started with plugins](/plugins/get-started/).

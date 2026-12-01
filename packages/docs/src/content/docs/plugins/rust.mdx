@@ -1,62 +1,60 @@
 ---
 title: Write a plugin in Rust
-description: Write a Forge plugin in Rust, either as a WebAssembly component that any forge runs, or by depending on Forge as a library and implementing the Plugin trait.
+description: Write a Forge plugin in Rust either as a sandboxed WebAssembly component run by forge generate or as a native Rust binary depending on Forge as a library.
 content_type: how-to
 sidebar:
   order: 6
 ---
 
-Rust gets two ways in:
+You can write a Forge plugin in Rust in two ways:
 
-- **As a WebAssembly component.** Build a `cdylib` against Forge's WIT for `wasm32-wasip2`, and run
-  it with `forge generate --target wasm://`. It is sandboxed, small (tens of KB), and runs with the `forge`
-  your users already have.
-- **As a library.** Depend on the `forge` crate, implement `forge::Plugin`, and ship your own binary.
-  You get the full, typed Rust API, the same one the built-in targets use, and no sandbox.
+- **WebAssembly component**: Build a `cdylib` crate against Forge's WebAssembly Interface Type (WIT) for `wasm32-wasip2`, and run it with `forge generate --target wasm://`. The component is sandboxed, small (tens of KB), and runs with any user's `forge` binary.
+- **Rust library**: Depend on the `forge` crate, implement `forge::Plugin`, and ship your own binary. You get the full typed Rust API used by Forge's built-in targets, without sandbox restrictions.
 
-## As a WebAssembly component
+## Write a WebAssembly component
 
-### Set up
+### 1. Set up the crate
 
-You need the `wasm32-wasip2` target, and Forge's WIT, which `forge-plugin` prints:
+1. Add the `wasm32-wasip2` target, create a library crate, and add `wit-bindgen`:
 
-```sh
-rustup target add wasm32-wasip2
-cargo new --lib forge-plugin-routes
-cd forge-plugin-routes
-mkdir wit
-cargo add wit-bindgen
-```
+   ```sh
+   rustup target add wasm32-wasip2
+   cargo new --lib forge-plugin-routes
+   cd forge-plugin-routes
+   mkdir wit
+   cargo add wit-bindgen
+   ```
 
-Then write the WIT into `wit/`:
+2. Export Forge's WIT definition into `wit/forge.wit`:
 
-<PackageManagers type="exec" pkg="forge-plugin" args="wit > wit/forge.wit" />
+   <PackageManagers type="exec" pkg="forge-plugin" args="wit > wit/forge.wit" />
 
-```toml title="Cargo.toml"
-[package]
-name = "forge-plugin-routes"
-version = "0.1.0"
-edition = "2024"
+3. Configure `Cargo.toml` to build a size-optimized `cdylib`:
 
-[lib]
-crate-type = ["cdylib"]
+   ```toml title="Cargo.toml"
+   [package]
+   name = "forge-plugin-routes"
+   version = "0.1.0"
+   edition = "2024"
 
-[dependencies]
-wit-bindgen = "0.57"
+   [lib]
+   crate-type = ["cdylib"]
 
-[profile.release]
-opt-level = "s"
-lto = true
-strip = true
-```
+   [dependencies]
+   wit-bindgen = "0.57"
 
-### Write it
+   [profile.release]
+   opt-level = "s"
+   lto = true
+   strip = true
+   ```
 
-`wit_bindgen::generate!` makes a `Guest` trait from the `plugin` world. Implement its one function,
-`generate`, which receives the model as a `Forge` record.
+### 2. Implement the plugin
+
+`wit_bindgen::generate!` generates a `Guest` trait for the `plugin` world. Implement its single `generate` function, which receives the model as a `Forge` record:
 
 ```rust title="src/lib.rs"
-//! Writes one `routes.txt`: every method's HTTP method, path and name.
+//! Writes one `routes.txt`: every method's HTTP method, path, and name.
 
 mod wit {
     wit_bindgen::generate!({ path: "wit/forge.wit", world: "plugin" });
@@ -107,14 +105,16 @@ fn http(method: &HttpMethod) -> String {
 wit::export!(Plugin with_types_in wit);
 ```
 
-### Build and run it
+### 3. Build and run the component
 
-Build for `wasm32-wasip2`, then pass the component to `forge`:
+Compile for `wasm32-wasip2`, then pass the resulting `.wasm` file to `forge generate`:
 
 ```sh
 cargo build --release --target wasm32-wasip2
 forge generate openapi.json --target wasm://target/wasm32-wasip2/release/forge_plugin_routes.wasm --out out
 ```
+
+Verify that `out/routes.txt` lists each method sorted by group order:
 
 ```text title="out/routes.txt"
 GET     /status                                       status
@@ -125,36 +125,29 @@ GET     /accounts/{account_id}/members                accounts.members.list
 GET     /pets                                         pets.list
 ```
 
-`status` has no group name, so it is in the root group, which `group_order` lists first.
+Because `status` has no group name, it belongs to the root group, which appears first in `group_order`.
 
-### Working with the WIT
+### WIT structure
 
-The WIT is lower level than the Rust or TypeScript APIs, on purpose: it is what every language
-shares.
+The WIT interface is intentionally low-level so every WebAssembly language shares the same contract:
 
-- Every part is a `u32` id: its index in the `groups`, `methods`, `models` or `types` list of the
-  `Forge` record. A part's record has its data, with ids for the parts inside it.
-- A name is `list<string>`, its lower-case words. Join them for the casing you want.
-- A JSON value, such as an extension or a field's default, is its JSON text.
-- A method's `params` is the object type of its path and query parameters, and `locations` says
-  where each of that object's leading fields is sent, in field order.
-- A trap, such as a panic, fails the run.
+- Every group, method, model, and type is a `u32` ID indexing into the corresponding list on the `Forge` record.
+- Every name is a `list<string>` of lowercase words that you join in your desired casing.
+- JSON values (such as extensions and field defaults) are passed as raw JSON text.
+- A method's `params` points to the object type of its path and query parameters, and `locations` maps each leading field to its wire location in field order.
+- A WebAssembly trap (such as a panic) aborts generation before any files are written.
 
-Since the WIT mirrors the Rust API, the [Rust API docs](/reference/rust-api/) give the meaning and
-order of every field. The [WIT reference](/reference/wit/) has the whole file.
+Because the WIT mirrors the Rust API, refer to [Rust API](/reference/rust-api/) for the exact semantics of each field and [WIT](/reference/wit/) for the interface summary.
 
-Standard error is passed through, so `eprintln!` and panic messages show up in your terminal while
-you debug.
+Standard error is inherited by the component, so `eprintln!` output and panic messages appear in your terminal during debugging.
 
 ## Use Forge as a library
 
-When your generator needs more than the sandbox gives it (reading templates from disk, formatting the
-output with a tool, a CLI of its own), depend on Forge and run it in your own binary.
+Choose the library approach when your generator needs capabilities outside the sandbox, such as reading templates from disk, invoking external formatters, or exposing a custom CLI.
 
-### Set up
+### 1. Add the dependency
 
-Forge is not currently distributed through crates.io. Depend on it from Git. Rename the package to
-`forge` and turn off the default `cli` feature, which only the `forge` command needs:
+Because Forge is not currently published to crates.io, depend on the Git repository. Rename the package to `forge` and disable default features to omit the `cli` feature:
 
 ```toml title="Cargo.toml"
 [dependencies]
@@ -166,14 +159,11 @@ git = "https://github.com/cloudflare/forge"
 default-features = false
 ```
 
-Add `features = ["wasm"]` to run WebAssembly plugins from your binary, with
-`forge::wasm::WasmPlugin`.
+To run WebAssembly plugins from your binary using `forge::wasm::WasmPlugin`, add `features = ["wasm"]`.
 
-### Write it
+### 2. Implement `forge::Plugin`
 
-A `Forge` is read with Serde. Linking happens during deserialization, so a document with errors fails
-there, with every error in the message. Implement `Plugin` with a `File` type of your own, then pass
-what `generate` returns to `write`:
+Deserialize a `Forge` with Serde. Linking runs during deserialization, so invalid documents fail immediately with all errors reported. Implement `forge::Plugin` and `forge::File`, then pass the generated iterator to `forge::write`:
 
 ```rust title="src/main.rs"
 use std::borrow::Cow;
@@ -233,16 +223,11 @@ fn main() -> Result<(), Err> {
 }
 ```
 
-`write` checks every path before it writes anything, then calls `File::content` for every file in
-parallel, so a file type can leave expensive rendering until then. If any file fails to render,
-nothing is written. A file whose content is empty is skipped.
+`forge::write` validates every path first, then calls `File::content` across all files in parallel so rendering can stay lazy. If any file fails to render, nothing is written to disk. Files with empty content are skipped.
 
-### The Rust TypeScript printer
+### Rust TypeScript printer
 
-`forge::ts` is the printer the built-in TypeScript target uses, and the original of
-[`@cloudflare/forge/ts`](/plugins/ts-printer/). It has the same `Module`, `Ident` and `File`, with
-the `p!` macro to print a line and `frag!` for a fragment, where JavaScript uses tagged templates.
-A `ts::File` implements `forge::File`.
+`forge::ts` is the Rust TypeScript printer used by the built-in TypeScript target and mirrored by [`@cloudflare/forge/ts`](/plugins/ts-printer/). It provides `Module`, `Ident`, and `File` (which implements `forge::File`), along with the `p!` and `frag!` macros:
 
 ```rust
 use forge::ts::{self, p};
@@ -257,20 +242,18 @@ f.indent(|f| {
 p!(f, "}");
 ```
 
-## Which one?
+## Choose an approach
 
-Start with WebAssembly if users will run your plugin with their own `forge`, or if you would rather
-not ship binaries for six platforms. Use the library when the generator is part of a larger tool, or
-needs the file system or network.
+Start with a WebAssembly component if users will invoke your plugin through their existing `forge` installation or if you want to avoid distributing binaries for six platforms. Use the Rust library when your generator belongs inside a larger tool or needs filesystem or network access.
 
-The two share the model, so moving between them is a change of plumbing, not of logic.
+Both options read the same underlying model, so switching between them changes only the wrapper plumbing.
 
 ## Related resources
 
-- [How plugins work](/plugins/how-plugins-work/): the ways to write one, and what a plugin does.
-- [Rust API](/reference/rust-api/): the forge crate's types and functions.
-- [WIT](/reference/wit/): a summary of the interface, and where the complete file is.
+- To compare plugin options and contracts, refer to [How plugins work](/plugins/how-plugins-work/).
+- For the Rust crate's types and functions, refer to [Rust API](/reference/rust-api/).
+- For the WebAssembly component interface definition, refer to [WIT](/reference/wit/).
 
 ## Next steps
 
-- [Test a plugin](/plugins/testing/): snapshot the output and check that it compiles.
+- To add fixture, snapshot, and compiler tests, refer to [Test a plugin](/plugins/testing/).

@@ -1,20 +1,18 @@
 ---
 title: OpenAPI documents
-description: Forge reads OpenAPI 3.0, 3.1 and 3.2 documents as JSON and needs only a dotted operationId for each method. Extensions and standard fields shape what it generates.
+description: Forge reads OpenAPI 3.0, 3.1, and 3.2 documents as JSON, requiring only a dotted operationId per method while supporting standard fields and optional extensions to refine output.
 content_type: concept
 sidebar:
   order: 1
 ---
 
-Forge reads OpenAPI **3.0, 3.1 and 3.2**, as **JSON**. Swagger 2.0 and YAML are not read. Convert a
-YAML document to JSON first, with any YAML tool.
+Forge reads OpenAPI **3.0, 3.1, and 3.2** documents in **JSON** format. Swagger 2.0 and YAML are not read directly, so convert YAML documents to JSON before running Forge.
 
-It needs very little: for each operation you want in an SDK, the group it is in and its name.
-Everything else is optional, and improves the output.
+At minimum, Forge only requires a group and method name for each operation you want to generate. All other fields and extensions are optional and refine the generated output.
 
-## What every method needs
+## Minimum method requirements
 
-An operation becomes a method when its `operationId` is written as `<group>.<method>`:
+An operation becomes a method when it has an `operationId` in `<group>.<method>` format:
 
 ```json
 "/zones/{zone_id}/dns_records": {
@@ -25,79 +23,60 @@ An operation becomes a method when its `operationId` is written as `<group>.<met
 }
 ```
 
-That is a method `list` in group `records` in group `dns`: `client.dns.records.list()` in
-TypeScript, and the tool `dns_records_list` in MCP. [Method names](/openapi/naming/) has the rules.
+This operation creates the `list` method in the `records` group under `dns`, which becomes `client.dns.records.list()` in the TypeScript SDK and `dns_records_list` in Model Context Protocol (MCP) tools. For full naming rules, refer to [Method names](/openapi/naming/).
 
 ## Large documents
 
-Operations with `x-forge-skip: true`, or with no `operationId`, are left out, without error, and so
-are the schemas only they use. So a large document can be adopted a group at a time: skip its
-operations, name one group, generate, and repeat. [Adopt Forge on an existing API](/guides/adopting/)
-walks through it.
+Operations with `x-forge-skip: true` or without an `operationId` (and without `x-forge-method-name`) are omitted without error, along with schemas referenced only by them. You can adopt Forge incrementally on a large API by skipping unready operations, naming one group at a time, and generating as you go. For a step-by-step workflow, refer to [Adopt Forge on an existing API](/guides/adopting/).
 
-Every method is checked in full. Operations that are not methods are not built, so a dangling `$ref`
-or an unsupported parameter style in a part you have not converted yet does not block you. The
-exception is a value of the wrong JSON type, such as `"deprecated": "no"`, or a negative `maxItems`:
-those are caught while reading, anywhere in the document.
+Forge validates every active method in full. Skipped or unnamed operations are not linked, so a dangling `$ref` or unsupported parameter style in an unmigrated section does not block generation. Structural JSON type errors (such as `"deprecated": "no"` or a negative `maxItems`) are still caught during reading anywhere in the document.
 
-If your document is already annotated for another tool, Forge does not read those annotations
-directly: run [`forge normalize`](/reference/cli/#forge-normalize) first, which rewrites the ones
-it has an equivalent of into its own. **Compatibility Modes** in the sidebar lists them.
+If your document uses extensions from another generator, run [`forge normalize`](/reference/cli/#forge-normalize) first to rewrite supported extensions into native `x-forge-*` keys. For supported compatibility modes, refer to **Compatibility Modes** in the sidebar.
 
-## Shaping the output
+## Shape the output
 
-These extensions refine what Forge builds. All are optional. The [extensions reference](/openapi/extensions/)
-has the exact rules.
+The following optional extensions refine how Forge builds the model. For exact schemas and rules, refer to [Extensions](/openapi/extensions/):
 
-| Goal                                    | Extension                      | On              |
-| --------------------------------------- | ------------------------------ | --------------- |
-| Describe a group                        | `x-forge-commands`             | Document root   |
-| Expose one operation as several methods | `x-forge-aliases`              | Operation       |
-| Keep a method out of listings           | `x-forge-hidden`               | Operation       |
-| Ask before calling a method             | `x-forge-require-confirmation` | Operation       |
-| Name a method or group                  | `x-forge-method-name`, `x-forge-group-name` | Operation |
-| Leave an operation out                  | `x-forge-skip`                 | Operation       |
-| Rename a model, field or parameter      | `x-forge-model-name`, `x-forge-property-name`, `x-forge-parameter-name` | Schema, property schema, parameter |
-| Mark a field as a secret                | `x-forge-sensitive`            | Property schema |
-| Leave a property out                    | `x-forge-skip`                 | Property schema |
-| Pass data to your own plugin            | Any other `x-` key             | Operation, parameter, schema, body, response, media type or document root |
+| Goal | Extension | Location |
+| --- | --- | --- |
+| Describe a group | `x-forge-commands` | Document root |
+| Expose one operation as multiple methods | `x-forge-aliases` | Operation |
+| Hide a method from listings | `x-forge-hidden` | Operation |
+| Require confirmation before calling a method | `x-forge-require-confirmation` | Operation |
+| Name a method or group without changing `operationId` | `x-forge-method-name`, `x-forge-group-name` | Operation |
+| Omit an operation | `x-forge-skip` | Operation |
+| Rename a model, field, or parameter | `x-forge-model-name`, `x-forge-property-name`, `x-forge-parameter-name` | Schema, property schema, parameter |
+| Mark a field as secret | `x-forge-sensitive` | Property schema |
+| Omit a property | `x-forge-skip` | Property schema |
+| Pass custom metadata to a plugin | Any other `x-` key | Operation, parameter, schema, body, response, media type, or document root |
 
 ## Standard fields that matter
 
-Forge reads standard OpenAPI too, and these make the largest difference to the output:
+Forge reads standard OpenAPI fields to produce idiomatic output:
 
-- **`servers`** sets the base URL: the first server's URL, with its variables replaced by their
-  defaults.
-- **`summary` and `description`** on operations become doc comments and tool descriptions.
-- **`description`** on schemas and properties becomes doc comments. A schema's `title` is used when
-  it has no description.
-- **`required`** on schemas and parameters decides what is optional.
-- **`format`** decides dates, instants, bytes and number sizes, as [Types](/concepts/types/)
-  explains.
-- **`readOnly`** keeps a field out of what a client sends, in the targets that honour it.
-- **`deprecated`** on operations, schemas, properties and parameters is carried into the model, for
-  targets to mark.
-- **`discriminator`** on a union names the property that tells its members apart.
+- **`servers`**: Sets the base URL from the first server entry, replacing server variables with their defaults.
+- **`summary` and `description` on operations**: Populates doc comments and MCP tool descriptions.
+- **`description` on schemas and properties**: Populates model and field doc comments. Schemas fall back to `title` when `description` is absent.
+- **`required`**: Determines whether schema fields and parameters are required or optional.
+- **`format`**: Maps strings and numbers to dates, instants, bytes, and sized numeric types. For details, refer to [Types](/concepts/types/).
+- **`readOnly`**: Omits server-managed fields from client inputs in targets that honor it.
+- **`deprecated`**: Marks deprecated operations, schemas, properties, and parameters in the model.
+- **`discriminator`**: Identifies the tag property and mapping for discriminated unions.
 
-## What is not read
+## Ignored fields
 
-Forge ignores, without error: security schemes and requirements, webhooks, callbacks, response
-headers, cookie parameters, examples, links, tags, `externalDocs`, and extensions it does not read,
-except those on operations, which it passes to plugins.
+Forge ignores these fields without error: security schemes and requirements, webhooks, callbacks, response headers, cookie parameters, examples, links, tags, `externalDocs`, and unread extensions on ignored objects. Unread extensions on modeled objects pass through to plugins.
 
-[OpenAPI support](/openapi/support/) lists what is read in detail, and what is read but not covered
-yet, which is an error rather than silently wrong output.
+For a complete breakdown of read, ignored, and unsupported keywords, refer to [OpenAPI support](/openapi/support/).
 
-## Checking a document
+## Validate a document
 
-Running any target checks the document. A document with errors stops before any plugin runs, and
-Forge lists every error at once. [Troubleshooting OpenAPI documents](/openapi/errors/) explains each
-one and its fix.
+Running any target validates the document before invoking a plugin. If Forge finds errors, it stops before writing files and reports all linking errors together. For causes and fixes, refer to [Troubleshooting OpenAPI documents](/openapi/errors/).
 
 ## Related resources
 
-- [Input support](/start/input-support/): current formats and file layouts, and future direction.
-- [Method names](/openapi/naming/): how operationIds become groups and methods.
-- [Extensions](/openapi/extensions/): every extension Forge reads.
-- [Troubleshooting OpenAPI documents](/openapi/errors/): each error, and its fix.
-- [Adopt Forge on an existing API](/guides/adopting/): a large document, a group at a time.
+- For current input formats, file layouts, and future direction, refer to [Input support](/start/input-support/).
+- For `operationId` grouping and method naming rules, refer to [Method names](/openapi/naming/).
+- For every `x-forge-*` extension Forge reads, refer to [Extensions](/openapi/extensions/).
+- To resolve validation and generation errors, refer to [Troubleshooting OpenAPI documents](/openapi/errors/).
+- To onboard a large API document one group at a time, refer to [Adopt Forge on an existing API](/guides/adopting/).

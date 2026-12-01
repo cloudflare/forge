@@ -1,27 +1,25 @@
 ---
 title: Extensions
-description: Every OpenAPI extension Forge reads, where it goes, what values it takes, and what it does.
+description: Reference every x-forge-* OpenAPI extension Forge reads, its valid locations and value types, and how unread custom extensions pass through to plugins.
 content_type: reference
 sidebar:
   order: 3
 ---
 
-Forge extensions add generation controls and metadata that standard fields do not provide.
-They are optional. Other `x-` keys are passed to plugins, unread, on the part of the model they
-belong to. Refer to [Extensions for plugins](#extensions-for-plugins).
+Forge extensions add generation controls and metadata that standard OpenAPI fields do not express. All extensions are optional. Any other `x-` key passes through unread to plugins on the corresponding part of the model. For details, refer to [Extensions for plugins](#extensions-for-plugins).
 
-Forge reads only these. A document annotated for another tool can have that tool's extensions
-rewritten into these with [`forge normalize`](/reference/cli/#forge-normalize). Refer to **Compatibility
-Modes** in the sidebar.
+Forge reads only the native `x-forge-*` extensions listed on this page. To rewrite extensions from supported third-party generators into native Forge extensions, run [`forge normalize`](/reference/cli/#forge-normalize) and refer to **Compatibility Modes** in the sidebar.
 
-A value of the wrong JSON type, such as a string where a boolean goes, is an error, wherever it is.
+Any extension value with the wrong JSON type (such as a string where a boolean is expected) causes a reading error regardless of where it appears in the document.
 
-| Extension | On | Value |
+The following table summarizes every extension Forge reads:
+
+| Extension | Location | Value type |
 | --- | --- | --- |
 | [`x-forge-method-name`](#x-forge-method-name-and-x-forge-group-name) | Operation, alias | String |
 | [`x-forge-group-name`](#x-forge-method-name-and-x-forge-group-name) | Operation, alias | Dotted string, or array of strings |
 | [`x-forge-skip`](#x-forge-skip) | Operation, alias, property schema | Boolean |
-| [`x-forge-availability`](#x-forge-availability) | Operation, alias | `alpha`, `beta`, `preview`, `generally-available` or `deprecated` |
+| [`x-forge-availability`](#x-forge-availability) | Operation, alias | `alpha`, `beta`, `preview`, `generally-available`, or `deprecated` |
 | [`x-forge-hidden`](#x-forge-hidden) | Operation, alias | Boolean |
 | [`x-forge-require-confirmation`](#x-forge-require-confirmation) | Operation, alias | String |
 | [`x-forge-aliases`](#x-forge-aliases) | Operation | Array of alias objects |
@@ -33,16 +31,13 @@ A value of the wrong JSON type, such as a string where a boolean goes, is an err
 
 ## On operations
 
-These go on an Operation Object, or on an alias in `x-forge-aliases`.
+Place these extensions on an Operation Object or on an alias object inside `x-forge-aliases`.
 
 ### x-forge-method-name and x-forge-group-name
 
-The method's name, and its group, instead of the `operationId`'s. The method name is a string. The
-group is names separated by dots, top level first, or an array of names. They take effect together
-with a non-empty `x-forge-method-name`: with it, the method is named by these two, and a method name
-with no group name is a method of the root group. Without it, or with `""`, `x-forge-group-name` is
-ignored, and both names come from the `operationId`. Refer to
-[Groups and methods](/concepts/groups-and-methods/).
+Overrides the method name and group path without modifying `operationId`. `x-forge-method-name` takes a string. `x-forge-group-name` takes either a dot-separated string (top level first) or an array of group names.
+
+Both take effect together when `x-forge-method-name` is non-empty: if `x-forge-group-name` is omitted, the method belongs to the root group. When `x-forge-method-name` is absent or `""`, Forge ignores `x-forge-group-name` and reads both names from `operationId`. For details, refer to [Groups and methods](/concepts/groups-and-methods/).
 
 ```json
 "x-forge-group-name": "accounts.members",
@@ -51,38 +46,31 @@ ignored, and both names come from the `operationId`. Refer to
 
 ### x-forge-skip
 
-`true` to leave the operation out: it is not a method, and its parameters, body and responses are
-never built. A boolean.
+Set to `true` (boolean) to exclude an operation from the model. Forge does not build its parameters, request body, or responses.
 
-On an operation with [`x-forge-aliases`](#x-forge-aliases), only the aliases make methods, so the
-operation's own `x-forge-skip` stops none of them. Put it on each alias to leave out.
+When an operation also defines [`x-forge-aliases`](#x-forge-aliases), only the aliases create methods, so `x-forge-skip` on the parent operation has no effect. Place `x-forge-skip` on individual aliases to exclude them.
 
 ### x-forge-availability
 
-The method's stage: `alpha`, `beta`, `preview`, `generally-available` or `deprecated`. Separate from
-OpenAPI's `deprecated`. Refer to [Groups and methods](/concepts/groups-and-methods/).
+Sets the method's lifecycle stage to `alpha`, `beta`, `preview`, `generally-available`, or `deprecated`. This field is independent of OpenAPI's `deprecated` flag. For details, refer to [Groups and methods](/concepts/groups-and-methods/).
 
 ### x-forge-hidden
 
-`true` to leave the method out of listings, such as a CLI's help, while keeping it callable. A
-boolean. A hidden operation is still a method, and the MCP target still makes a tool for it.
+Set to `true` (boolean) to hide the method from listings such as CLI help while keeping it callable. Hidden operations remain methods in the model, and the MCP target still generates tools for them.
 
 ### x-forge-require-confirmation
 
-A sentence to show before the method is called, because it changes or deletes something
-irreversibly:
+Provides a confirmation prompt (string) to display before executing destructive or irreversible operations:
 
 ```json
 "x-forge-require-confirmation": "This deletes the zone and every record in it."
 ```
 
-A string, kept as written. An empty string means the method needs confirmation, with no sentence of
-its own. The MCP target marks the tool destructive and appends the sentence to its description.
+Forge keeps the string verbatim. An empty string (`""`) indicates that confirmation is required without additional text. The MCP target marks the tool destructive and appends this prompt to the tool description.
 
 ### x-forge-aliases
 
-Exposes one operation as several methods. An array of objects, each an alias, named by its own
-`operationId`:
+Exposes a single HTTP operation as multiple methods. Accepts an array of alias objects, each defining its own `operationId` or `x-forge-method-name`:
 
 ```json
 "patch": {
@@ -95,44 +83,37 @@ Exposes one operation as several methods. An array of objects, each an alias, na
 }
 ```
 
-With aliases, the operation's own `operationId` makes no method. Each alias says, as an operation
-would, its `operationId`, `x-forge-hidden`, `x-forge-require-confirmation` and other extensions, and
-takes **none** of them from the operation. The HTTP method, path, parameters, body and responses are
-the operation's, shared by every alias.
+When `x-forge-aliases` is present, the operation's own `operationId` does not create a method. Each alias specifies its own `operationId`, `x-forge-hidden`, `x-forge-require-confirmation`, and custom extensions, inheriting **none** of them from the parent operation. All aliases share the operation's HTTP method, path, parameters, body, and responses.
 
-An empty array makes no method. An element that is not an object is ignored, and a value that is not
-an array is an error. Aliases do not nest. An alias's error names its position:
+An empty array creates no methods. Non-object array entries are ignored, and a non-array value produces a reading error. Aliases cannot nest. Errors inside an alias include its array index:
 
 ```text
 POST /e: x-forge-aliases[0]: operationId has a group name with no letters or digits
 ```
 
-Each alias is a method of its own group, so a model one uses is [placed](/concepts/models/) as
-though each alias were a separate operation.
+Each alias is treated as an independent method in its target group for [model placement](/concepts/models/).
 
-### Anything else
+### Custom operation extensions
 
-Every other `x-` key on an operation, or alias, is kept for plugins, in the order written, as JSON:
+Any other `x-` key on an operation or alias passes through to plugins as raw JSON in declaration order:
 
 ```json
 "x-my-cli": { "aliases": ["ls"], "columns": ["id", "name"] }
 ```
 
-A plugin reads it by name:
+Plugins read the value by name:
 
 ```ts
 const cli = method.extension('x-my-cli');
 ```
 
-A key written twice keeps the last value, in the place of the first. Extensions on parameters,
-bodies, responses and schemas reach plugins on other parts of the model, as
-[Extensions for plugins](#extensions-for-plugins) lists.
+If a key appears more than once in the same object, Forge keeps the last value at the first key's position. Unread extensions on parameters, bodies, responses, and schemas also pass through on their respective model objects, as listed in [Extensions for plugins](#extensions-for-plugins).
 
 ## On parameters
 
 ### x-forge-parameter-name
 
-The parameter's field name, instead of its `name`, which stays what is sent. A string.
+Overrides the parameter's field name (string) in the model while keeping `name` unchanged on the wire:
 
 ```json
 { "name": "page_size", "in": "query", "x-forge-parameter-name": "limit", "schema": { "type": "integer" } }
@@ -142,30 +123,25 @@ The parameter's field name, instead of its `name`, which stays what is sent. A s
 
 ### x-forge-model-name
 
-The model's name, instead of the schema's name in `components.schemas`. A string, on the schema.
-Refer to [Models and placement](/concepts/models/).
+Overrides the model's `Name` (string) instead of deriving it from the schema's key in `components.schemas`. For details, refer to [Models and placement](/concepts/models/).
 
 ### x-forge-property-name
 
-The field's name, instead of the property's wire name, which stays what is sent. A string, on the
-property's schema.
+Overrides the field's `Name` (string) on a property schema while keeping the JSON wire name unchanged.
 
 ### x-forge-sensitive
 
-`true` on a property's schema to mark its value a secret, such as a password or token, that a client
-should mask. A boolean. It counts next to a `$ref`, in any version, and along a chain of `$ref`s.
-On a parameter, it goes on the parameter's schema, not the Parameter Object.
+Set to `true` (boolean) on a property schema to flag its value as a secret (such as a password or API token) that clients should mask in logs. Applies alongside a `$ref` in every OpenAPI version and propagates through `$ref` chains. For parameters, place `x-forge-sensitive` on the parameter's `schema`, not on the Parameter Object.
 
 ### x-forge-skip
 
-`true` on a property's schema to leave the property out of its object. A boolean.
+Set to `true` (boolean) on a property schema to omit the property from its enclosing object.
 
 ## At the root
 
 ### x-forge-commands
 
-Descriptions for groups, which have no object of their own in OpenAPI. An object with an entry per
-top-level group, each with a `description` and nested `groups`:
+Provides descriptions for groups, which have no dedicated OpenAPI object. Each key names a top-level group with a `description` and optional nested `groups`:
 
 ```json
 "x-forge-commands": {
@@ -179,43 +155,32 @@ top-level group, each with a `description` and nested `groups`:
 }
 ```
 
-A key with dots is a path from where it is: `dns.records` at the root, or `records` under `dns`'s
-`groups`, describe the same group. Keys match groups when they are equal as names. Two entries for
-the same group are an error. Entries for groups that do not exist are ignored.
+Dotted keys address nested groups relative to their location: `"dns.records"` at the root and `records` inside `dns.groups` describe the same group. Keys match groups by word-based `Name` equality. Duplicate descriptions for the same group produce an error. Entries for nonexistent groups are ignored.
 
 ## Extensions for plugins
 
-Every `x-` key that Forge does not read itself is kept, as JSON, on the part of the model that the
-object it is written on becomes. A plugin reads them with `extensions`, in order, or with
-`extension(name)`, which returns the first one with that name:
+Every unread `x-` key is preserved as JSON on the model part produced from that OpenAPI object. Plugins iterate over them in order with `extensions` or look up the first matching key with `extension(name)`.
 
-| Written on | Read from |
+The following table maps each OpenAPI location to its model accessor:
+
+| OpenAPI location | Model accessor |
 | --- | --- |
 | OpenAPI Object, then Info Object | `forge.extensions()` |
 | Operation, or alias | `method.extensions()` |
-| Parameter Object, then its schema | The parameter's field: `field.extensions()` |
+| Parameter Object, then its schema | Parameter field: `field.extensions()` |
 | Property schema | `field.extensions()` |
 | Request Body Object | `body.extensions()` |
 | Response Object | `response.extensions()` |
 | Media Type Object, then its schema | `content.extensions()` |
-| Schema in `components.schemas` that a method uses | `model.extensions()` |
+| Reachable schema in `components.schemas` | `model.extensions()` |
 
-The extensions Forge reads are left out, such as `x-forge-commands` at the root and
-`x-forge-property-name` on a schema. A key written twice in one object keeps the last value, in the
-place of the first.
+Extensions that Forge interprets itself (such as `x-forge-commands` at the root or `x-forge-property-name` on a schema) are omitted from `extensions()`. When a key appears twice in the same object, Forge keeps the last value at the first key's position.
 
-### Schemas inside a part
+### Nested schemas
 
-A schema's extensions belong to the field, model or content its type is part of. That includes the
-schemas inside it that Forge reads in place: `allOf`, `anyOf` and `oneOf` members, even those with
-no shape that the type leaves out, `items`, `additionalProperties`, the `unevaluatedProperties` of a
-schema with members, the target of a `$ref` that is not a model, and a model that Forge copies in place to make a field
-required. The schema of a property inside it is a field of its own, and keeps its own. So does the
-schema of a model that a `$ref` refers to: its extensions are the model's, and a plugin reaches them
-through the field's type. A key next to a `$ref` belongs to the schema with the `$ref`, in every
-version of OpenAPI.
+Extensions on inline schemas attach to the enclosing field, model, or content. This includes schemas read in place: `allOf`, `anyOf`, and `oneOf` members (even shape-less ones omitted from the resulting type), `items`, `additionalProperties`, `unevaluatedProperties` on composed schemas, non-model `$ref` targets, and models copied inline to satisfy `required`. Property schemas inside an object become their own fields and keep their own extensions. Referenced models keep their extensions on the `Model`, reachable via the field's type. Extensions next to a `$ref` attach to the schema containing the `$ref` in every OpenAPI version.
 
-In this document, each extension ends up on a different part:
+In the following example, each extension lands on a different part of the model:
 
 ```json
 "Monitor": {
@@ -232,34 +197,28 @@ In this document, each extension ends up on a different part:
 "Id": { "type": "string", "x-format": "hex" }
 ```
 
-| Part | `extensions` |
+The following table shows where each extension attaches:
+
+| Model part | `extensions` |
 | --- | --- |
 | Model `Monitor` | `x-table` |
-| Field `method`, whose type is the model `Method` | `x-label` |
+| Field `method` (type is model `Method`) | `x-label` |
 | Model `Method` | `x-mode`: `computed_optional` |
-| Field `namespace_id` | `x-mode`: `computed`, from the `allOf` member written in place |
+| Field `namespace_id` | `x-mode`: `computed` (from the inline `allOf` member) |
 | Model `Id` | `x-format` |
 
-Each schema's extensions come after those of the schema it is inside, so a part's own come first.
-A key on more than one schema of a part is kept once for each, nearest first, so `extension(name)`
-returns the nearest, and a plugin that merges them another way reads them all from `extensions`.
+Outer schema extensions come before inner schema extensions, so a part's own keys appear first. If the same key appears on multiple nested schemas for one part, Forge preserves each occurrence nearest first: `extension(name)` returns the nearest value, while `extensions()` exposes every occurrence for custom merging.
 
-### Not kept
+### Extensions not kept
 
-Extensions on objects Forge does not read are not kept: path items, servers, tags, response
-headers, security schemes, webhooks and callbacks. Nor are those on parts that do not become part
-of the model: an operation that makes no method, an operation whose aliases are its methods, a
-property with `x-forge-skip`, a schema that no method uses, and the Parameter Object and media type
-of an `in: querystring` parameter, whose properties are fields of their own.
+Forge does not retain extensions on ignored OpenAPI objects: path items, servers, tags, response headers, security schemes, webhooks, and callbacks. It also drops extensions on excluded parts: unnamed or skipped operations, parent operations whose methods come from `x-forge-aliases`, properties marked with `x-forge-skip`, unreachable schemas, and the Parameter Object and media type wrapper of an `in: querystring` parameter (whose properties become individual fields).
 
-## Not read
+## Third-party extensions
 
-Other tools' extensions have no effect, such as `x-codeSamples`. `forge normalize` rewrites the ones
-with an equivalent here into it. **Compatibility Modes** in the sidebar lists them.
+Extensions from other tools (such as `x-codeSamples`) have no built-in effect in Forge. Run [`forge normalize`](/reference/cli/#forge-normalize) to rewrite supported third-party extensions into native `x-forge-*` keys. For supported compatibility modes, refer to **Compatibility Modes** in the sidebar.
 
 ## Related resources
 
-- [OpenAPI documents](/openapi/overview/): what Forge reads, and what each method needs.
-- [Method names](/openapi/naming/): how operationIds become groups and methods.
-- [Adopt Forge on an existing API](/guides/adopting/): a large document, a group at a time.
-- [Convert Fern extensions](/compatibility/fern/): rewrite Fern extensions into Forge's own.
+- For an overview of OpenAPI authoring in Forge, refer to [OpenAPI documents](/openapi/overview/).
+- For `operationId` grouping and naming rules, refer to [Method names](/openapi/naming/).
+- To onboard a large API document incrementally, refer to [Adopt Forge on an existing API](/guides/adopting/).

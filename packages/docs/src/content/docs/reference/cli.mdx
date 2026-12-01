@@ -1,40 +1,46 @@
 ---
 title: CLI
-description: The forge generate, forge normalize, forge openapi overlay, forge inspect and forge-plugin commands, with each one's arguments, options, environment variables and exit status.
+description: Reference the forge generate, forge normalize, forge openapi overlay, forge inspect, and forge-plugin commands, including arguments, options, environment variables, and exit codes.
 content_type: reference
 sidebar:
   order: 1
 ---
 
-| Command | What it does |
+The `@cloudflare/forge` package provides the `forge` CLI for OpenAPI preparation, inspection, and code generation, along with `forge-plugin` for building plugins.
+
+The following table summarizes all available commands:
+
+| Command | Purpose |
 | --- | --- |
-| [`forge generate`](#forge-generate) | Generates files from a prepared, self-contained OpenAPI document with a target. |
-| [`forge normalize`](#forge-normalize) | Rewrites other tools' extensions into Forge's own. |
-| [`forge openapi overlay`](#forge-openapi-overlay) | Applies one or more OpenAPI Overlay documents to a spec. |
-| [`forge inspect methods`](#forge-inspect-methods) | Prints the methods a document makes, as JSON. |
-| [`forge-plugin build`](#build) | Builds a JavaScript or TypeScript plugin into a WebAssembly component. |
-| [`forge-plugin wit`](#wit) | Prints the WIT that plugins are built against. |
+| [`forge generate`](#forge-generate) | Generates files from a prepared, self-contained OpenAPI document using a target plugin. |
+| [`forge normalize`](#forge-normalize) | Rewrites supported third-party extensions into native `x-forge-*` extensions. |
+| [`forge openapi overlay`](#forge-openapi-overlay) | Applies one or more OpenAPI Overlay documents to an OpenAPI specification. |
+| [`forge inspect methods`](#forge-inspect-methods) | Prints the methods produced by a document as a JSON array. |
+| [`forge-plugin build`](#build) | Bundles and compiles a JavaScript or TypeScript plugin into a WebAssembly component. |
+| [`forge-plugin wit`](#wit) | Prints the WebAssembly Interface Type (WIT) file that plugins target. |
 
 ## forge generate
 
-Generates files from a prepared, self-contained OpenAPI document with a target. Document transforms
-such as [`forge normalize`](#forge-normalize) and [`forge openapi overlay`](#forge-openapi-overlay)
-run upstream and can pipe into `-`. `forge` on its own lists the commands, and `forge --version`
-prints the version, such as `forge 0.2.0`.
+Generates files from a prepared, self-contained OpenAPI JSON document using the specified target plugin. Upstream transforms such as [`forge normalize`](#forge-normalize) and [`forge openapi overlay`](#forge-openapi-overlay) can pipe into `-`. Running `forge` with no arguments prints the command list, and `forge --version` prints the installed version (such as `forge 0.2.0`).
+
+Command syntax:
 
 ```text
 forge generate --target <TARGET> --out <OUT> <SPEC>
 ```
 
-| Argument            | Meaning                                                                    |
-| ------------------- | -------------------------------------------------------------------------- |
-| `<SPEC>`            | The prepared, self-contained OpenAPI JSON document, or `-` to read it from standard input. |
-| `--target <TARGET>` | `ts` for the [TypeScript SDK](/targets/typescript/), `capnweb` for a Cap'n Web server of that SDK, which it imports from `#sdk`, `mcp` for the [tools of an MCP server](/targets/mcp/), or `wasm://PATH` for the [plugin](/plugins/overview/) compiled to a WebAssembly component at `PATH`. |
-| `--out <OUT>`       | The directory to write to. Created if it does not exist.                   |
-| `--help`            | Prints help.                                                               |
+The following table lists the arguments and options for `forge generate`:
 
-Both `--target` and `--out` are required. `PATH` in `wasm://PATH` is a file path, relative to the
-working directory or absolute (`wasm:///opt/plugins/docs.wasm`).
+| Argument | Description |
+| --- | --- |
+| `<SPEC>` | Path to the prepared, self-contained OpenAPI JSON document, or `-` to read from standard input. |
+| `--target <TARGET>` | Target plugin: `ts` for the [TypeScript SDK](/targets/typescript/), `capnweb` for a Cap'n Web server over that SDK (imported from `#sdk`), `mcp` for [Model Context Protocol (MCP) tools](/targets/mcp/), or `wasm://PATH` for a [WebAssembly plugin](/plugins/overview/) at `PATH`. |
+| `--out <OUT>` | Output directory. Created automatically if it does not exist. |
+| `--help` | Prints command help. |
+
+Both `--target` and `--out` are required. `PATH` in `wasm://PATH` accepts either a relative path or an absolute path (such as `wasm:///opt/plugins/docs.wasm`).
+
+Example invocations:
 
 ```sh
 forge generate openapi.json --target ts --out sdk
@@ -42,60 +48,63 @@ forge generate - --target mcp --out tools < openapi.json
 forge generate openapi.json --target wasm://plugin.wasm --out out
 ```
 
-### Output
+### Output behavior
 
-Files are written under `--out`, creating directories as needed. Existing files with the same paths
-are overwritten. **Other files are left alone**, so remove the directory first to regenerate from
-scratch. A file with no content is not written. Nothing is written if the document, the plugin, or
-any file's content fails.
+Forge writes files under `--out`, creating subdirectories as needed and overwriting files at matching paths. **Unrelated files in `--out` are left untouched**, so remove the directory first to regenerate from scratch. Files with empty content are not written. Nothing is written to disk if document validation, plugin execution, or file rendering fails.
 
-With `wasm://`, the plugin is compiled while the document is read, in parallel.
+When running a `wasm://` target, Forge compiles the WebAssembly component in parallel with reading the document.
 
 ### Exit status
 
-| Status | Meaning                                                                       |
-| ------ | ----------------------------------------------------------------------------- |
-| `0`    | Generated.                                                                    |
-| `1`    | An error: a missing or invalid document, a plugin failure, or a write failure. The message is on standard error, after `forge: `. |
-| `2`    | Invalid arguments, such as a missing `--out` or an unknown target.            |
+The following table lists the exit codes returned by `forge`:
 
-### Environment
+| Status | Meaning |
+| --- | --- |
+| `0` | Command succeeded. |
+| `1` | Missing or invalid document, plugin failure, or file write error. Diagnostics print to standard error prefixed with `forge: `. |
+| `2` | Invalid CLI arguments, such as a missing `--out` flag or unknown target. |
 
-| Variable       | Meaning                                                                   |
-| -------------- | ------------------------------------------------------------------------- |
-| `FORGE_BINARY` | Read by the package's launcher, `bin/forge.cjs`: the native binary to run instead of the one for this platform. |
-| `FORGE_LOG`    | Diagnostic log level on standard error (`error`, `warn`, `info`, `debug`, `trace`). Defaults to `warn`, and `--log-level` overrides it. |
+### Environment variables
+
+The following table lists environment variables recognized by `forge`:
+
+| Variable | Description |
+| --- | --- |
+| `FORGE_BINARY` | Read by the npm package launcher (`bin/forge.cjs`) to execute a custom native binary instead of the bundled platform binary. |
+| `FORGE_LOG` | Sets diagnostic log verbosity on standard error (`error`, `warn`, `info`, `debug`, or `trace`). Defaults to `warn` and is overridden by `--log-level`. |
 
 ### Without WebAssembly support
 
-A `forge` built with Cargo without the `wasm` feature rejects `wasm://`:
+A `forge` binary compiled with Cargo without the `wasm` feature rejects `wasm://` targets with the following error:
 
 ```text
 error: invalid value 'wasm://plugin.wasm' for '--target <TARGET>': this forge was built without wasm plugins; build it with `--features wasm`
 ```
 
-The npm package's binaries are built with it.
+Prebuilt binaries shipped in the `@cloudflare/forge` npm package always include WebAssembly support.
 
 ## forge normalize
 
-Rewrites extensions from the supported compatibility modes into native `x-forge-*` keys. The pages
-under **Compatibility Modes** list them. An existing destination key is never overwritten.
+Rewrites extensions from supported compatibility modes into native `x-forge-*` keys. For supported source formats, refer to **Compatibility Modes** in the sidebar. Existing native `x-forge-*` keys are never overwritten.
+
+Command syntax:
 
 ```text
 forge normalize [OPTIONS] <INPUTS>...
 ```
 
-| Argument                 | Meaning                                                                       |
-| ------------------------ | ----------------------------------------------------------------------------- |
-| `<INPUTS>...`            | The OpenAPI JSON documents, as paths, or `-` to read one from standard input. |
-| `-w`, `--write`          | Rewrite the files in place, each only if there is something to rewrite in it. |
-| `--check`                | Say what would be rewritten, and write nothing. Fails if there is anything to rewrite. |
-| `--from <SOURCE>`        | Rewrite only keys from one source. `forge normalize --help` lists them. May be repeated. |
-| `--leave-old-extensions` | Keep each rewritten key beside the native one, for tools that still read it.  |
-| `--log-level <LEVEL>`    | Set diagnostic logging on standard error (`info` lists each rewritten key).   |
+The following table lists the arguments and options for `forge normalize`:
 
-Without `--write`, nothing is changed, and one document is printed to standard output, with the
-same indentation as the input:
+| Argument | Description |
+| --- | --- |
+| `<INPUTS>...` | One or more OpenAPI JSON file paths, or `-` to read a single document from standard input. |
+| `-w`, `--write` | Rewrites files in place, writing only files that have keys to update. |
+| `--check` | Reports files that need rewriting without modifying disk, exiting with status `1` if changes are needed. |
+| `--from <SOURCE>` | Restricts rewriting to keys from one compatibility source. Run `forge normalize --help` for valid values. Repeatable. |
+| `--leave-old-extensions` | Retains rewritten third-party keys alongside the native `x-forge-*` keys. |
+| `--log-level <LEVEL>` | Sets diagnostic logging on standard error (`info` logs each rewritten key). |
+
+Without `--write`, Forge leaves files untouched and prints a single normalized document to standard output, preserving the input indentation:
 
 ```sh
 forge normalize openapi.json > normalized.json
@@ -103,8 +112,7 @@ forge normalize --write specs/*.json
 forge normalize --check specs/*.json
 ```
 
-`--check` exits with status 1 when a document has keys to rewrite, so CI can keep documents
-normalized:
+When `--check` finds keys to rewrite, it exits with status `1` so continuous integration (CI) can enforce normalized documents:
 
 ```text
 openapi.json: would rewrite 2 keys
@@ -113,23 +121,23 @@ forge: 1 of 1 file would be rewritten
 
 ## forge openapi overlay
 
-Applies one or more OpenAPI Overlay documents (1.0, 1.1 or 1.2) to an OpenAPI document, in JSON or
-YAML. With one positional argument, the overlay's `extends` field names the local spec file. With
-two or more positional arguments, the first is the spec (or `-` for standard input) and the rest are
-overlays applied in order.
+Applies one or more OpenAPI Overlay documents (versions 1.0, 1.1, or 1.2) to an OpenAPI specification in JSON or YAML format. With one positional argument, Forge reads the local specification referenced by the overlay's `extends` field. With two or more arguments, the first argument is the specification (or `-` for standard input) and the remaining arguments are overlays applied in order.
+
+Command syntax:
 
 ```text
 forge openapi overlay [OPTIONS] <INPUTS>...
 ```
 
-| Argument              | Meaning                                                                                |
-| --------------------- | -------------------------------------------------------------------------------------- |
-| `<INPUTS>...`         | Either `<OVERLAY>` (resolved through its `extends`) or `<SPEC> <OVERLAY>...`.          |
-| `-o`, `--out <PATH>`  | Write the overlaid document to `PATH` instead of standard output. Rewrites in place atomically when `PATH` is the spec itself, skipping the write on a no-op. |
-| `--log-level <LEVEL>` | Set diagnostic logging on standard error (`info` logs summaries, `debug` logs actions). |
+The following table lists the arguments and options for `forge openapi overlay`:
 
-Without `--out`, the overlaid document is printed to standard output so it can pipe into
-`forge generate -`:
+| Argument | Description |
+| --- | --- |
+| `<INPUTS>...` | Either `<OVERLAY>` (resolved via `extends`) or `<SPEC> <OVERLAY>...`. |
+| `-o`, `--out <PATH>` | Writes the result to `PATH` instead of standard output. Rewrites atomically in place when `PATH` equals the input spec, skipping the write on a no-op. |
+| `--log-level <LEVEL>` | Sets diagnostic logging on standard error (`info` logs summaries, `debug` logs actions). |
+
+Without `--out`, the overlaid document prints to standard output so you can pipe it directly into `forge generate -`:
 
 ```sh
 forge openapi overlay overlay.yaml | forge generate - --target ts --out sdk
@@ -137,30 +145,32 @@ forge openapi overlay openapi.json a.yaml b.yaml | forge generate - --target ts 
 forge openapi overlay openapi.yaml patch.yaml --out merged.yaml
 ```
 
-Overlay resolution never opens a network connection. `extends` and `$self` allow local `file:` URIs,
-`urn:` identifiers and relative paths only.
+Overlay resolution never performs network requests. `extends` and `$self` accept only local `file:` URIs, `urn:` identifiers, and relative paths.
 
 ## forge inspect methods
 
-Prints the methods a document makes, as a JSON array. Each has the group path and name Forge gives
-it, in kebab-case, from `x-forge-group-name`, `x-forge-method-name` and the `operationId`, with its
-HTTP method and path, so a tool can compare two versions of a document without naming methods
-itself.
+Prints all methods produced by a document as a JSON array. Each entry includes the kebab-case group path and method name derived from `x-forge-group-name`, `x-forge-method-name`, and `operationId`, along with the HTTP method, path, and metadata, allowing external tools to diff API surfaces without reimplementing Forge's naming logic.
+
+Command syntax:
 
 ```text
 forge inspect methods <SPEC>
 ```
 
-| Argument | Meaning                                                           |
-| -------- | ----------------------------------------------------------------- |
-| `<SPEC>` | The OpenAPI JSON document, or `-` to read it from standard input. |
+The following table lists the argument for `forge inspect methods`:
 
-Other tools' extensions are not read, so normalize a document that has them first:
+| Argument | Description |
+| --- | --- |
+| `<SPEC>` | Path to the OpenAPI JSON document, or `-` to read from standard input. |
+
+Because `forge inspect methods` reads only native Forge extensions, normalize third-party extensions first:
 
 ```sh
 forge inspect methods openapi.json
 forge normalize openapi.json | forge inspect methods -
 ```
+
+Example JSON output:
 
 ```json
 [
@@ -176,15 +186,13 @@ forge normalize openapi.json | forge inspect methods -
 ]
 ```
 
-Methods come in the order of their groups, depth first from the root, and by name within a group.
-`availability` is read from `x-forge-availability`; otherwise it is `null`. A document with an
-error, such as two methods with the same name in a group, exits with status 1, as it does for
-`forge generate`.
+Methods appear in depth-first group order starting from the root, sorted by name within each group. `availability` comes from `x-forge-availability`, or is `null` if unset. Documents with validation errors exit with status `1`, matching `forge generate`.
 
 ## forge-plugin
 
-Builds JavaScript and TypeScript plugins, and prints the WIT for plugins in other languages. Ships in
-`@cloudflare/forge`.
+Ships inside `@cloudflare/forge` to compile JavaScript and TypeScript plugins and print the WIT definition for other languages.
+
+Command syntax:
 
 ```text
 forge-plugin build <entry> [--out plugin.wasm]
@@ -193,15 +201,15 @@ forge-plugin wit
 
 ### build
 
-Bundles the entry module and its imports, and compiles them with QuickJS into a WebAssembly
-component of the `plugin` world. The entry is a `.ts` or `.js` file that exports `generate`, from
-[`definePlugin`](/plugins/typescript/).
+Bundles the entry module and its JavaScript dependencies and compiles them with QuickJS into a WebAssembly component implementing the `plugin` world. The entry must be a `.ts` or `.js` module exporting `generate` from [`definePlugin`](/plugins/typescript/).
 
-| Option  | Meaning                                                    |
-| ------- | ---------------------------------------------------------- |
-| `-o`, `--out` | The component to write. Defaults to `plugin.wasm`.   |
+The following table lists the option for `forge-plugin build`:
 
-It needs `@bytecodealliance/jco`, found in the entry's project or next to `@cloudflare/forge`:
+| Option | Description |
+| --- | --- |
+| `-o`, `--out` | Output path for the compiled component. Defaults to `plugin.wasm`. |
+
+Building requires `@bytecodealliance/jco`, resolved from the entry project or alongside `@cloudflare/forge`. If missing, `forge-plugin build` prints:
 
 ```text
 forge-plugin: building a plugin needs jco; run npm install --save-dev @bytecodealliance/jco
@@ -209,14 +217,14 @@ forge-plugin: building a plugin needs jco; run npm install --save-dev @bytecodea
 
 ### wit
 
-Prints the WIT that plugins are built against to standard output:
+Prints the WIT definition that plugins target to standard output:
 
 <PackageManagers type="exec" pkg="forge-plugin" args="wit > wit/forge.wit" />
 
-Refer to the [WIT reference](/reference/wit/).
+For a summary of the interface, refer to [WIT](/reference/wit/).
 
 ## Related resources
 
-- [The pipeline](/concepts/pipeline/): how a document becomes files, step by step.
-- [Get started](/start/get-started/): generate a TypeScript SDK and MCP tools from a small document.
-- [Generate in CI](/guides/ci/): regenerate on every change, and fail on a stale SDK.
+- To trace each stage from input reading to file writing, refer to [The pipeline](/concepts/pipeline/).
+- To generate a TypeScript SDK and MCP tools from a sample document, refer to [Get started](/start/get-started/).
+- To run generation and drift checks automatically, refer to [Generate in CI](/guides/ci/).

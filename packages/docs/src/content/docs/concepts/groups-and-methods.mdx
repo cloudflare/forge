@@ -1,21 +1,18 @@
 ---
 title: Groups and methods
-description: A method is one callable operation, grouped by the dotted path of its name, and it carries the metadata SDKs, CLIs and agents use to call it safely.
+description: Forge turns OpenAPI operations into callable methods organized by dotted group paths and attaches lifecycle, visibility, and confirmation metadata for SDKs, CLIs, and agents.
 content_type: concept
 sidebar:
   order: 3
 ---
 
-OpenAPI organizes an API by path. SDKs organize it by resource: `client.accounts.members.list()`.
-Forge gets from one to the other with each operation's `operationId`, or the `x-forge-*` names
-that replace it, and nothing else. It never guesses a grouping from paths or tags.
+OpenAPI organizes an API by URL path, whereas SDKs organize it by resource, such as `client.accounts.members.list()`. Forge maps operations to groups and methods using each operation's `operationId` or `x-forge-*` naming extensions. It never guesses grouping from paths or tags.
 
 ## What makes a method
 
-An operation under `paths` becomes a method when it has an `operationId`, written as
-`<group>.<method>`. It is split at the last dot: the group path before it, top level first, and the
-method's name after it. An `operationId` with no dot, such as `status`, is a method of the
-[root group](/concepts/the-model/#the-forge).
+An operation under `paths` becomes a method when it defines an `operationId` in `<group>.<method>` format. Forge splits the `operationId` at the last dot: everything before it forms the group path from top level down, and everything after it is the method name. An `operationId` without a dot, such as `status`, creates a method on the [root group](/concepts/the-model/#the-forge).
+
+The following operation creates `accounts.members.list`:
 
 ```json
 "/accounts/{account_id}/members": {
@@ -25,38 +22,28 @@ method's name after it. An `operationId` with no dot, such as `status`, is a met
 }
 ```
 
-`x-forge-method-name` and `x-forge-group-name` name a method without touching the `operationId`.
-An operation with neither an `operationId` nor `x-forge-method-name`, or with `x-forge-skip: true`,
-is not a method. It is not an error: Forge leaves it out, and its parameters, body and responses are
-never built. That makes it easy to adopt Forge on a large document a group at a time.
+You can also name a method with `x-forge-method-name` and `x-forge-group-name` without changing `operationId`. An operation with neither `operationId` nor `x-forge-method-name`, or with `x-forge-skip: true`, does not become a method. Forge skips it without error and does not build its parameters, request body, or responses, which makes incremental adoption straightforward on large documents.
 
-Operations come from everywhere OpenAPI allows: the fixed methods of each path item, path items
-reached by `$ref`, and, from OpenAPI 3.2, `additionalOperations` and the `query` method. Webhooks
-and callbacks are not read.
+Forge reads operations from standard path item methods, path items resolved through `$ref`, and OpenAPI 3.2 `additionalOperations` and `query` methods. Forge does not read webhooks or callbacks.
 
 ## Names
 
-Group and method names are [`Name`s](/concepts/names/): words, not strings. `list_all`, `listAll`
-and `list-all` are the same name, and spelled however a target likes. Two consequences:
+Group and method names are [`Name`](/concepts/names/) values (lists of words) rather than raw strings. Because `list_all`, `listAll`, and `list-all` represent the same name, each target formats them in its own casing.
 
-- Two methods in a group whose names are equal as names are an error, even if they are written
-  differently.
-- Two groups whose names are equal as names are the same group: `abuse-reports` and `abuse_reports`
-  merge.
+This word-based equality has two effects:
 
-A name with no letters or digits, such as the empty middle part of `a..b.list`, is an error.
+- Two methods in the same group with equal names produce an error, even if spelled differently in the document.
+- Two groups with equal names merge into one group. For example, `abuse-reports` and `abuse_reports` combine into a single group.
+
+A name with no letters or digits, such as the empty middle segment in `a..b.list`, is an error.
 
 ## Order
 
-Groups and methods are sorted by name, at every level, so the model is the same from run to run and
-does not depend on the order of `paths`. `forge.groups()` walks depth first: each group comes before
-its subgroups, and all of them before its next sibling.
+Forge sorts groups and methods by name at every level so the model stays deterministic across runs regardless of the order in `paths`. `forge.groups()` traverses depth first: each group appears before its subgroups, and all subgroups appear before the next sibling.
 
 ## Descriptions
 
-Groups have no operation of their own to describe them, so their descriptions come from
-`x-forge-commands` at the root of the document. It has an entry per top-level group, with a
-`description` and nested `groups`:
+Because groups have no dedicated OpenAPI object, group descriptions come from `x-forge-commands` at the document root. Each entry describes a top-level group with a `description` and optional nested `groups`:
 
 ```json
 "x-forge-commands": {
@@ -69,16 +56,11 @@ Groups have no operation of their own to describe them, so their descriptions co
 }
 ```
 
-A dotted key reaches into nested groups from anywhere above them: `"accounts.members"` at the root
-describes the same group as `members` under `accounts`. Entries for groups that do not exist are
-ignored. Two entries for the same group are an error.
+A dotted key addresses a nested group from any parent level: `"accounts.members"` at the root describes the same group as `members` nested under `accounts`. Forge ignores entries for groups that do not exist and reports an error if two entries describe the same group.
 
 ## Aliases: one operation, several methods
 
-Sometimes one HTTP operation deserves more than one method. `PATCH /scripts/{id}/status` might be
-`scripts.status.edit` in an SDK, and also `scripts.pause` and `scripts.resume` in a CLI.
-`x-forge-aliases` makes that explicit: an array of objects, each a method of the operation, with its
-own `operationId` or `x-forge-method-name`.
+Sometimes a single HTTP operation maps to multiple methods. For example, `PATCH /scripts/{id}/status` might appear as `scripts.status.edit` in an SDK and also as `scripts.pause` and `scripts.resume` in a CLI. Use `x-forge-aliases` to declare an array of alias objects, each with its own `operationId` or `x-forge-method-name`:
 
 ```json
 "patch": {
@@ -89,33 +71,24 @@ own `operationId` or `x-forge-method-name`.
 }
 ```
 
-With aliases, the operation's own `operationId` makes no method. Only the aliases do. Each alias
-says, as an operation would, its name, availability, hidden flag, confirmation and other extensions,
-and inherits **none** of them from the operation. Everything about the request and
-response (the HTTP method, path, parameters, body and responses) is the operation's, shared by every
-alias. An empty array makes no method at all.
+When an operation defines `x-forge-aliases`, its own `operationId` does not create a method. Only the aliases become methods. Each alias defines its own name, availability, hidden flag, confirmation prompt, and custom extensions, inheriting **none** of them from the parent operation. All aliases share the operation's HTTP method, path, parameters, body, and responses. An empty `x-forge-aliases` array creates no methods.
 
-## Metadata a method carries
+## Method metadata
 
-These do not change how a method is called. They tell a target how to present it.
+Method metadata tells targets how to present and guard an operation without changing its HTTP wire format. The following table lists each metadata field:
 
-| Member         | From                                    | Meaning                                                                                       |
-| -------------- | --------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `is_deprecated`| `deprecated`                            | OpenAPI's own flag.                                                                           |
-| `availability` | `x-forge-availability`                  | `alpha`, `beta`, `preview`, `generally-available` or `deprecated`, or none. Separate from the above. |
-| `is_hidden`    | `x-forge-hidden`                        | Leave it out of listings, such as a CLI's help. It can still be called.                       |
-| `confirmation` | `x-forge-require-confirmation`          | A sentence to show before calling it, because it changes or deletes something irreversibly. An empty string means "confirm, with nothing to add". |
+| Member | Source | Description |
+| --- | --- | --- |
+| `is_deprecated` | `deprecated` | Standard OpenAPI deprecation flag. |
+| `availability` | `x-forge-availability` | Lifecycle stage: `alpha`, `beta`, `preview`, `generally-available`, `deprecated`, or none. Separate from `is_deprecated`. |
+| `is_hidden` | `x-forge-hidden` | Omits the method from listings such as CLI help while keeping it callable. |
+| `confirmation` | `x-forge-require-confirmation` | A prompt to display before calling a destructive or irreversible operation. An empty string requests confirmation without extra text. |
 
-`is_deprecated` and `availability` are deliberately apart: an operation can be `deprecated: true`
-with no availability, or have a `deprecated` availability without OpenAPI's flag, and a target can
-treat the two differently. [`forge normalize`](/reference/cli/) rewrites other tools' stage
-extensions into `x-forge-availability`.
+`is_deprecated` and `availability` remain independent: an operation can set `deprecated: true` without an availability stage, or set `x-forge-availability: deprecated` without the OpenAPI flag, allowing targets to handle each signal distinctly. To convert stage extensions from other tools into `x-forge-availability`, run [`forge normalize`](/reference/cli/#forge-normalize).
 
 ## Extensions for plugins
 
-Forge passes every `x-` key on an operation (or alias) that it does not read itself through to
-plugins, unread, in the order it was written. This is how a plugin gets data that only it understands, without Forge having
-to know about it:
+Forge passes every unread `x-` key on an operation or alias through to plugins in the order written. Plugins can read custom metadata without changing Forge itself:
 
 ```json
 "get": {
@@ -124,14 +97,11 @@ to know about it:
 }
 ```
 
-A plugin reads it with `method.extension("x-my-cli")`, which returns the JSON value, or nothing.
-Extensions on parameters, bodies, responses, media types and schemas reach plugins too, on the
-field, body, response, content or model they belong to. Extensions on path items do not. Refer to
-[Extensions for plugins](/openapi/extensions/#extensions-for-plugins).
+A plugin reads the value with `method.extension("x-my-cli")`, which returns the JSON value or nothing. Unread extensions on parameters, bodies, responses, media types, and schemas also pass through on the corresponding field, body, response, content, or model. Extensions on path items are not kept. For the full table, refer to [Extensions for plugins](/openapi/extensions/#extensions-for-plugins).
 
 ## Related resources
 
-- [Requests and responses](/concepts/requests-and-responses/): what a method takes and returns.
-- [Method names](/openapi/naming/): how operationIds become groups and methods.
-- [Extensions](/openapi/extensions/): every extension Forge reads.
-- [Get started](/start/get-started/): generate a TypeScript SDK and MCP tools from a small document.
+- To see how Forge merges parameters and bodies, refer to [Requests and responses](/concepts/requests-and-responses/).
+- For `operationId` naming rules and collision errors, refer to [Method names](/openapi/naming/).
+- For every `x-forge-*` extension Forge reads, refer to [Extensions](/openapi/extensions/).
+- To generate a TypeScript SDK and MCP tools from a sample document, refer to [Get started](/start/get-started/).

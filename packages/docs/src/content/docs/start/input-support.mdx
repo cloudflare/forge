@@ -1,36 +1,31 @@
 ---
 title: Input support
-description: The API description formats and file layouts Forge accepts today, and the broader input support it is designed to grow toward.
+description: Review the API description formats and file layouts that Forge accepts today and the broader input support it is designed to grow toward.
 content_type: concept
 sidebar:
   order: 2
 ---
 
-Forge turns an API description into its shared [model](/concepts/the-model/). Input readers own that
-conversion; targets and plugins consume the model instead of parsing source files.
+Forge converts an API description into its shared [model](/concepts/the-model/). Input readers own that conversion. Targets and plugins consume the checked model instead of parsing source files directly.
 
 ## Supported today
 
-Each generation or `parse` call accepts one bundled OpenAPI 3.0, 3.1 or 3.2 document as JSON.
+Each `forge generate` or `parse` call accepts one bundled OpenAPI 3.0, 3.1, or 3.2 document in JSON format.
 
-- Convert YAML to JSON before passing it to Forge.
-- Bundle descriptions split across files into one document. References to other files are not read.
-- Pass one document per run. Separate runs produce separate models; Forge does not combine them.
+- Convert YAML to JSON before passing the document to Forge.
+- Bundle descriptions split across files into one document. Forge does not read references to external files.
+- Pass one document per run. Separate runs produce separate models, and Forge does not combine them.
 
-The [OpenAPI section](/openapi/overview/) documents the fields, extensions and versions Forge reads.
+For the exact OpenAPI fields, extensions, and versions Forge reads, refer to [OpenAPI documents](/openapi/overview/).
 
 ## Future input support
 
-Forge aims to support AsyncAPI, other API description formats and multiple source files. None of
-those are supported inputs yet. Adding them may require both new readers and changes to the shared
-model; this page describes direction, not a compatibility promise.
+Forge is designed to grow toward AsyncAPI, other API description formats, and multi-file inputs. None of those inputs are supported yet. Adding them may require new readers and changes to the shared model. This section describes direction, not a compatibility promise.
 
-Keeping readers separate from targets means a generator can focus on groups, methods, models and
-types. As input support grows, plugins should continue to consume that checked model rather than
-each implementing source parsing independently.
+Keeping readers separate from targets lets generators focus on groups, methods, models, and types. As input support expands, plugins continue to consume the checked model instead of implementing their own source parsers.
 
 ## Related resources
 
-- [The pipeline](/concepts/pipeline/): where reading ends and the shared model begins.
-- [The model](/concepts/the-model/): what every target and plugin receives.
-- [Adopt Forge on an existing API](/guides/adopting/): convert, bundle and introduce Forge gradually.
+- To trace where input reading ends and the shared model begins, refer to [The pipeline](/concepts/pipeline/).
+- To explore what every target and plugin receives, refer to [The model](/concepts/the-model/).
+- To convert, bundle, and adopt Forge incrementally on an existing API, refer to [Adopt Forge on an existing API](/guides/adopting/).

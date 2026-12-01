@@ -1,82 +1,57 @@
 ---
 title: About Forge
-description: Forge builds one checked API model and hands it to plugins, so every SDK, tool and server it generates agrees on names and types.
+description: Forge builds one checked API model and passes it to plugins, so every SDK, CLI, tool, and server it generates agrees on names and types.
 content_type: concept
 sidebar:
   order: 1
 ---
 
-Forge is a schema-first code generator built around one typed, language-neutral API model. It hands
-that model to **plugins** that write files: SDKs, CLIs, MCP servers, documentation, or anything else
-you can derive from an API description.
+Forge is an open-source, schema-first code generator built around one typed, language-neutral API model. It passes that model to **plugins** that write files, including SDKs, CLIs, Model Context Protocol (MCP) servers, and documentation.
 
-It is open source under the Apache 2.0 license, and it is what Cloudflare uses to generate the
-surfaces of its own API, starting with the [`cf` CLI](https://blog.cloudflare.com/cloudflare-cf-cli-launch/).
+Forge is licensed under Apache 2.0. Cloudflare uses it to generate its own API surfaces, starting with the [`cf` CLI](https://blog.cloudflare.com/cloudflare-cf-cli-launch/).
 
 ## The problem
 
-An API with thousands of operations, owned by hundreds of teams, needs the same set of surfaces kept
-in step with every change: an SDK per language, a CLI, an MCP server, reference docs. Generators
-exist for each of those, but each one re-reads the API description its own way, disagrees with the
-others about edge cases, and is hard to extend past the targets its authors chose.
+Large APIs need multiple developer surfaces that stay in sync with every change: language SDKs, CLIs, MCP servers, and reference documentation. Standalone generators each parse the API description differently, disagree on edge cases, and are difficult to extend beyond their built-in targets.
 
-Forge splits the work in two:
+Forge splits generation into two layers:
 
-- **The shared part** is done once, in Forge's core. It reads the API description, follows every `$ref`,
-  decides which operations are methods and how they are grouped, turns schemas into types, places
-  each model in the group that uses it, and reports every problem in the input at once.
-- **The language part** is done by plugins. A plugin does not parse the source format. It sees
-  groups, methods, models and types, and returns a list of files.
+- **Shared core**: Forge parses the API description once. It resolves every `$ref`, groups operations into methods, normalizes schemas into types, places each model in the group that uses it, and reports all input errors at once.
+- **Pluggable targets**: Plugins do not parse the source format. Each plugin reads groups, methods, models, and types from the shared model and returns a list of files.
 
 ## Pluggable by design
 
-The generators that ship with Forge are plugins. The TypeScript SDK and the MCP server implement
-the same `Plugin` interface that you will, and read the same model through the same API. There is
-no privileged internal representation that only built-in targets can reach.
+The generators that ship with Forge are plugins like any other. The TypeScript SDK generator and the MCP tool generator implement the same `Plugin` interface as custom plugins and read the same model through the same API. Built-in targets have no private access to internal state.
 
-You can write a plugin two ways:
+You can write a plugin in two ways:
 
-- **As a WebAssembly component**, in any language that builds one. For TypeScript and JavaScript,
-  `forge-plugin build` does it for you. You run it with `--target wasm://plugin.wasm`.
-- **In Rust, against Forge as a library**, in a binary of your own.
+- **WebAssembly component**: Write a plugin in any language that compiles to a WebAssembly component. For TypeScript and JavaScript, `forge-plugin build` handles bundling and compilation. Run the component with `--target wasm://plugin.wasm`.
+- **Rust library**: Depend on Forge as a Rust crate and run your plugin inside your own binary.
 
-A WebAssembly plugin cannot read files, reach the network or see the environment. It gets the model
-and returns files, and Forge writes them, only under `--out`. Refer to
-[Plugins](/plugins/overview/).
+A WebAssembly plugin cannot read files, access the network, or inspect environment variables. It receives the model and returns files, and Forge writes those files only under `--out`. For more information, refer to [Plugins](/plugins/overview/).
 
 ## Input and output
 
-Today, Forge reads OpenAPI 3.0, 3.1 and 3.2 as one bundled JSON document. Convert YAML to JSON and
-bundle descriptions split across files before running Forge. Every version becomes the same shared
-model, so plugins do not need version-specific logic.
+Forge currently reads OpenAPI 3.0, 3.1, and 3.2 as a single bundled JSON document. Convert YAML to JSON and bundle multi-file descriptions before passing them to Forge. Every supported version produces the same shared model, so plugins do not need version-specific logic.
 
-Reading an API description is separate from generating output. Forge is designed to grow toward
-more formats and file layouts. [Input support](/start/input-support/) states the current boundary
-and what may come next.
+Input readers stay separate from output generators so Forge can expand to additional formats and file layouts over time. For the current input boundary and planned direction, refer to [Input support](/start/input-support/).
 
-## What exists today
+## Current capabilities
 
-Forge is early. It is being built for Cloudflare's own SDKs first and opened up as it goes, so
-expect the model and the plugin interface to grow.
+Forge is under active development for Cloudflare's own API surfaces, so expect the model and plugin interface to expand.
 
-Today:
+Today, Forge provides:
 
-- **Input:** refer to [Input support](/start/input-support/) for current formats and file layouts.
-- **Built-in targets:** a TypeScript SDK (`ts`), which is experimental, a Cap'n Web server over that
-  SDK (`capnweb`), and the tools of an MCP server, in TypeScript (`mcp`).
-- **Plugins:** WebAssembly components against a published WIT, with first-class libraries for
-  TypeScript authors, and native plugins in Rust.
-- **A JavaScript library:** `parse` from `@cloudflare/forge` reads a document into the same model,
-  in your own process. Refer to [Read an API description in JavaScript](/guides/parse/).
+- **Input**: One bundled OpenAPI 3.0, 3.1, or 3.2 JSON document. Refer to [Input support](/start/input-support/).
+- **Built-in targets**: An experimental TypeScript SDK (`ts`), a Cap'n Web server over that SDK (`capnweb`), and MCP server tools in TypeScript (`mcp`). All three are built-in plugins.
+- **Plugins**: Sandboxed WebAssembly components built against a published WebAssembly Interface Type (WIT) definition, first-class TypeScript libraries, and native Rust plugins.
+- **JavaScript library**: `parse` from `@cloudflare/forge` reads a supported document into the same model in your own process. Refer to [Read an API description in JavaScript](/guides/parse/).
 
 ## Related resources
 
-- [The pipeline](/concepts/pipeline/): how an input becomes a model and files.
-- [Plugins](/plugins/overview/): every way to extend Forge.
-- [CLI](/reference/cli/): every command and option.
-
-## Next steps
-
-- [Install Forge](/start/install/): the package, or a build from source.
-- [Input support](/start/input-support/): what Forge accepts today, and the direction beyond it.
-- [Get started](/start/get-started/): generate a TypeScript SDK and MCP tools from a small document.
+- To follow how an input becomes a model and output files, refer to [The pipeline](/concepts/pipeline/).
+- To check the formats and file layouts Forge accepts, refer to [Input support](/start/input-support/).
+- To install the CLI or build from source, refer to [Install Forge](/start/install/).
+- To generate a TypeScript SDK and MCP tools from a sample document, refer to [Get started](/start/get-started/).
+- To extend Forge with custom generators, refer to [Plugins](/plugins/overview/).
+- For all CLI commands and options, refer to [CLI](/reference/cli/).

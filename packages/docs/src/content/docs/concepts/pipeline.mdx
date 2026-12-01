@@ -1,58 +1,43 @@
 ---
 title: The pipeline
-description: Forge parses an API description, checks and organizes its operations and types, runs the chosen generator, and writes the generated files.
+description: Forge parses a prepared API description, validates and organizes its operations and types, runs the selected plugin, and writes the generated files.
 content_type: concept
 sidebar:
   order: 1
 ---
 
-Every run of Forge is the same four steps, whatever the target. Knowing them tells you what a plugin
-can rely on, and where an error comes from.
+Every Forge run follows the same four stages, regardless of the target. Understanding these stages shows what a plugin can rely on and where each kind of error originates.
 
 ```text
 API input ──read──► Doc ──link──► Forge ──run──► files ──write──► --out
                  (source-specific)  (the model)     (Plugin)
 ```
 
-The read and link steps are specific to the source format. The model, plugin and write steps form a
-shared boundary that other input readers can build toward. [Input support](/start/input-support/)
-lists what Forge accepts today and what remains direction.
+The read and link stages are specific to the source format. The model, plugin, and write stages form a shared boundary that future input readers can target. For what Forge accepts today and its planned direction, refer to [Input support](/start/input-support/).
 
 ## Prepared input
 
-`forge generate`, `forge inspect`, the Rust `Forge` parser, and `@cloudflare/forge`'s `parse` each
-accept a single, prepared, self-contained OpenAPI document. They do not resolve external files or
-apply transforms on the way in.
+`forge generate`, `forge inspect`, the Rust `Forge` parser, and `parse` from `@cloudflare/forge` each accept a single, prepared, self-contained OpenAPI document. They do not resolve external files or apply document transforms during parsing.
 
-OpenAPI-to-OpenAPI transforms live as separate commands and functions upstream of that boundary:
+OpenAPI-to-OpenAPI transforms run as separate commands and functions upstream of that boundary:
 
-- [`forge normalize`](/reference/cli/#forge-normalize) rewrites other tools' extensions into Forge's
-  own.
-- [`forge openapi overlay`](/reference/cli/#forge-openapi-overlay) applies OpenAPI Overlay documents
-  to a spec.
-- Future document transforms, such as bundling external `$ref` files into one document, follow the
-  same pattern.
+- [`forge normalize`](/reference/cli/#forge-normalize): Rewrites supported third-party extensions into native `x-forge-*` extensions.
+- [`forge openapi overlay`](/reference/cli/#forge-openapi-overlay): Applies OpenAPI Overlay documents to a specification.
+- **Future transforms**: Upcoming document transforms, such as bundling external `$ref` files into one document, follow the same composable pattern.
 
-In the CLI, these commands print to standard output by default so they compose in a pipeline with
-`-`:
+In the CLI, transform commands print to standard output by default so you can pipe them into `forge generate -`:
 
 ```sh
 forge openapi overlay openapi.json patch.yaml | forge normalize - | forge generate - --target ts --out sdk
 ```
 
-Keeping preparation outside the core parser keeps the model pure and filesystem-free across the CLI,
-the Rust library, and the WebAssembly package.
+Keeping preparation outside the core parser keeps the model pure and filesystem-free across the CLI, the Rust library, and the WebAssembly package.
 
 ## 1. Read
 
-The current reader deserializes the source into internal representations of its paths, operations,
-parameters, schemas and other components. Only what Forge uses is kept, so a large input costs
-little more than the parts that matter. Extensions that Forge does not read are kept whole, because
-plugins can read them.
+The input reader deserializes the source document into internal representations of its paths, operations, parameters, schemas, and other components. Forge keeps only the fields it uses, so large documents carry minimal overhead. Extensions that Forge does not interpret are preserved whole so plugins can read them.
 
-This step catches **structural** errors, the ones where a value has the wrong JSON type: a boolean
-where a string goes, an `x-forge-aliases` that is not an array, a key Forge reads written twice.
-These stop at the first one, with its line and column:
+This stage catches **structural** errors where a value has the wrong JSON type, such as a boolean where a string is expected, a non-array `x-forge-aliases`, or a duplicate key that Forge reads. Forge stops at the first structural error and prints its line and column:
 
 ```text
 forge: openapi.json: invalid type: string "yes", expected a boolean at line 1 column 98
@@ -60,21 +45,17 @@ forge: openapi.json: invalid type: string "yes", expected a boolean at line 1 co
 
 ## 2. Link
 
-Linking turns the parsed source into the [model](/concepts/the-model/). In one pass over `paths`, it:
+Linking converts the parsed source document into the [model](/concepts/the-model/). In one pass over `paths`, Forge:
 
-- Decides which operations are **methods**, from their group and method name, and which group each
-  belongs to, creating groups as it meets them.
-- Follows every `$ref` to a parameter, body, response, path item or schema.
-- Builds the **type** of every parameter, request body and response.
+- Identifies which operations are **methods** from their group and method names, creating groups as it encounters them.
+- Resolves every `$ref` to a parameter, request body, response, path item, or schema.
+- Builds the **type** of every parameter, request body, and response.
 - Turns each schema in `components.schemas` that a method reaches into a **model**.
-- Merges each method's path and query parameters, and its body, into one **request** type.
+- Merges each method's path parameters, query parameters, and JSON body into one **request** type.
 
-Then it sorts groups and methods by name, attaches group descriptions from `x-forge-commands`, and
-places each model in the deepest group that every method using it shares.
+Forge then sorts groups and methods by name, attaches group descriptions from `x-forge-commands`, and places each model in the deepest group shared by every method that uses it.
 
-Linking catches **semantic** errors: a `$ref` to nothing, a parameter style that is not covered, two
-methods with the same name in a group. These are collected rather than thrown, so one run reports
-all of them, one per line, each prefixed with where it is:
+Linking catches **semantic** errors, such as a dangling `$ref`, an unsupported parameter style, or two methods with the same name in one group. Forge collects all semantic errors in a single run and prints one per line, prefixed with its location:
 
 ```text
 forge: openapi.json: GET /a: operationId has a group name with no letters or digits
@@ -82,47 +63,37 @@ GET /b: query parameter "f" has style "deepObject", which is not covered: only f
 schema "U": fields "user_id" and "userId" have equal names
 ```
 
-A plugin never runs on a document with errors. If linking reports anything, Forge stops. Refer to
-[Troubleshooting OpenAPI documents](/openapi/errors/).
+A plugin never runs on a document that has errors. If linking reports any errors, Forge stops. For error causes and fixes, refer to [Troubleshooting OpenAPI documents](/openapi/errors/).
 
 ## 3. Run
 
-The plugin's `generate` is called **once**, with the whole model, and returns every file. It walks
-the model as it needs to: `forge.groups` has every group, depth first, starting with the root, and
-each group has its methods, its models and its parent.
+Forge calls the plugin's `generate` function **once** with the complete model and receives all output files. The plugin walks the model as needed: `forge.groups` contains every group depth first, starting with the root, and each group exposes its methods, models, and parent.
 
-A WebAssembly plugin runs in a fresh instance, on one thread, so nothing carries over from another
-run. A native Rust plugin can generate groups in parallel itself, as the built-in targets do: the
-model can be shared across threads.
+A WebAssembly plugin runs in a fresh instance on a single thread, so no state carries over between runs. A native Rust plugin can generate groups in parallel, just like the built-in targets do, because the model is safe to share across threads.
 
 ## 4. Write
 
-`forge::write` takes the files and an output directory. Before writing anything, it checks every
-path:
+`forge::write` writes the returned files to the output directory. Before writing anything to disk, it validates every file path:
 
-- It is relative, uses `/` as its separator, and has no empty, `.` or `..` parts, so it cannot
-  escape the output directory, on any platform.
-- No two files share it.
+- Each path must be relative, use `/` separators, and contain no empty, `.`, or `..` segments, preventing writes outside the output directory on any platform.
+- No two files may share the same path.
 
-It then renders every file's content, in parallel, and only once all of them have succeeded does it
-create directories and write. A plugin whose file fails to render leaves the directory untouched. The
-writes run in parallel too, so a write that fails (a full disk, say) can leave other files written.
+Forge renders all file contents in parallel. Only after every file renders successfully does Forge create directories and write files. If rendering fails for any file, the output directory stays untouched. Disk writes also run in parallel, so an I/O failure such as a full disk can leave some files written.
 
-Writing is additive. It creates the directory and any subdirectories it needs, overwrites files that
-exist, **skips files with no content**, and leaves everything else in the directory alone. Forge does
-not delete stale files. To regenerate from scratch, remove the directory first.
+Writing is additive. Forge creates needed directories, overwrites existing files at matching paths, **skips files with empty content**, and leaves unrelated files untouched. Forge does not delete stale files. To regenerate cleanly from scratch, remove the output directory first.
 
 ## What a plugin can rely on
 
-- The model is complete and valid: every `$ref` is resolved, every type is built, and every group
-  and method name has at least one letter or digit.
-- Groups and methods are sorted by name, and their order is stable from run to run.
-- `generate` runs exactly once, and every group, the root first, is in `forge.groups`.
-- Paths are checked for you, and an empty file is a way of saying "nothing to write here".
+Every plugin can assume the following guarantees:
+
+- The model is complete and valid: every `$ref` is resolved, every type is built, and every group and method name contains at least one letter or digit.
+- Groups and methods are sorted by name, keeping their order stable across runs.
+- `generate` runs once per invocation, and `forge.groups` includes every group starting with the root.
+- Forge validates all output paths and omits files with empty content.
 
 ## Related resources
 
-- [The model](/concepts/the-model/): the tree every plugin reads.
-- [Sandboxing](/concepts/sandbox/): what a WebAssembly plugin can reach.
-- [CLI](/reference/cli/): every command and option.
-- [Get started](/start/get-started/): generate a TypeScript SDK and MCP tools from a small document.
+- To inspect the structure every plugin reads, refer to [The model](/concepts/the-model/).
+- To see what capabilities a WebAssembly plugin can access, refer to [Sandboxing](/concepts/sandbox/).
+- For all CLI commands and options, refer to [CLI](/reference/cli/).
+- To run Forge's built-in targets on a sample document, refer to [Get started](/start/get-started/).

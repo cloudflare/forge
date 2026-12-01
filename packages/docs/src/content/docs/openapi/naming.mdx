@@ -1,14 +1,12 @@
 ---
 title: Method names
-description: Forge names each method from its operationId, written as group.method, and groups methods by the dotted path before the last dot.
+description: Forge derives each method's group path and name from its operationId in group.method format, or from x-forge-group-name and x-forge-method-name extensions.
 content_type: concept
 sidebar:
   order: 2
 ---
 
-Every method needs a group and a name: `client.accounts.members.list()` is the method `list` in the
-group `members` inside `accounts`. Forge reads both from the operation's `operationId`, which it
-expects to be written as **`<group>.<method>`**:
+Every method in Forge belongs to a group and has a name. For example, `client.accounts.members.list()` represents the `list` method in the `members` group inside `accounts`. Forge reads both from each operation's `operationId` using **`<group>.<method>`** syntax:
 
 ```json
 "/accounts/{account_id}/members": {
@@ -19,41 +17,32 @@ expects to be written as **`<group>.<method>`**:
 }
 ```
 
-The `operationId` is split at its **last** dot. Everything before it is the group path, split at
-every dot. Everything after it is the method name.
+Forge splits `operationId` at its **last** dot. Segments before that dot form the group path (split on each dot), and the segment after it is the method name. The following table shows how `operationId` values split:
 
-| `operationId`             | Group               | Method   |
-| ------------------------- | ------------------- | -------- |
-| `pets.list`               | `pets`              | `list`   |
-| `accounts.members.list`   | `accounts.members`  | `list`   |
-| `dns.records.batch_edit`  | `dns.records`       | `batch_edit` |
+| `operationId` | Group | Method |
+| --- | --- | --- |
+| `pets.list` | `pets` | `list` |
+| `accounts.members.list` | `accounts.members` | `list` |
+| `dns.records.batch_edit` | `dns.records` | `batch_edit` |
 
-Forge never guesses a grouping from the path or from `tags`. The `operationId` says it.
+Forge never infers groups from URL paths or `tags`. Grouping always comes from `operationId` or explicit `x-forge-*` naming extensions.
 
-## Operations that are not methods
+## Root-group and skipped operations
 
-An `operationId` with no dot, such as `listPets`, names a method of the **root group**:
-`client.listPets()` in the TypeScript SDK. Rename it to `pets.list` to put it in a group.
+An `operationId` without a dot, such as `listPets`, creates a method in the **root group** (`client.listPets()` in the TypeScript SDK). Rename it to `pets.list` (or set `x-forge-group-name` and `x-forge-method-name`) to place it inside a group.
 
-An operation is **not a method** when it has [`x-forge-skip: true`](/openapi/extensions/#x-forge-skip),
-or has neither an `operationId` nor `x-forge-method-name`. That is not an error: Forge leaves it
-out, with the schemas only it uses. Skipping what you have not named yet is how you adopt Forge on a
-large document a group at a time: refer to [Adopt Forge on an existing API](/guides/adopting/).
+An operation does **not** become a method when it sets [`x-forge-skip: true`](/openapi/extensions/#x-forge-skip) or lacks both `operationId` and `x-forge-method-name`. Forge skips it without error along with any schemas used only by skipped operations. Skipping unmigrated operations lets you adopt Forge one group at a time. For details, refer to [Adopt Forge on an existing API](/guides/adopting/).
 
-## Names, not strings
+## Word-based names
 
-Each part is a [name](/concepts/names/): words, spelled in each target's casing. So `batch_edit` is
-`batchEdit` in TypeScript and `batch_edit` in a Rust tool name, and `abuse-reports.list` and
-`abuse_reports.get` are two methods in **one** group.
+Each segment becomes a [`Name`](/concepts/names/) made of lowercase words so targets can apply their own casing. For example, `batch_edit` becomes `batchEdit` in TypeScript and `batch_edit` in Rust, while `abuse-reports.list` and `abuse_reports.get` belong to the **same** group.
 
-That also means:
+Word-based equality enforces two validation rules:
 
-- A part with no letters or digits is an error: `a..b.list` has an empty group name, and `pets.` an
-  empty method name.
-- Two methods in one group with equal names are an error, even if they are spelled differently, as
-  `pets.list_all` and `pets.listAll` are.
+- Every segment must contain at least one letter or digit. `a..b.list` (empty group segment) and `pets.` (empty method segment) produce errors.
+- Two methods in the same group with equal names produce an error, even if spelled differently (such as `pets.list_all` and `pets.listAll`).
 
-The errors name the operation:
+Validation errors identify the offending operation:
 
 ```text
 GET /a: operationId has a group name with no letters or digits
@@ -61,18 +50,16 @@ GET /b: operationId has a method name with no letters or digits
 GET /d: method "list" is also GET /c in the same group
 ```
 
-## More than one method per operation
+## Multiple methods per operation
 
-To expose one operation as several methods, give it [`x-forge-aliases`](/openapi/extensions/#x-forge-aliases),
-each with its own `operationId`.
+To expose a single HTTP operation under multiple method names, define [`x-forge-aliases`](/openapi/extensions/#x-forge-aliases) with an `operationId` (or `x-forge-method-name`) on each alias.
 
 ## Order
 
-Groups and methods are sorted by name at every level, so the order of `paths` does not matter, and
-the output is the same from run to run.
+Forge sorts groups and methods by name at every level so output stays deterministic regardless of how `paths` are ordered in the OpenAPI document.
 
 ## Related resources
 
-- [Groups and methods](/concepts/groups-and-methods/): how operations become methods, and the metadata they carry.
-- [Extensions](/openapi/extensions/): every extension Forge reads.
-- [Adopt Forge on an existing API](/guides/adopting/): a large document, a group at a time.
+- To see how operations become methods and carry metadata, refer to [Groups and methods](/concepts/groups-and-methods/).
+- For all `x-forge-*` naming and metadata extensions, refer to [Extensions](/openapi/extensions/).
+- To onboard a large API document one group at a time, refer to [Adopt Forge on an existing API](/guides/adopting/).
