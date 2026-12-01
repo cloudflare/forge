@@ -1,25 +1,24 @@
 import type { ApiSpecSource, NimbusConfig } from '@cloudflare/nimbus-docs/types';
 
-const FORGE_RELEASES_URL = new URL('https://github.com/cloudflare/forge/releases/');
-const FORGE_OPENAPI_ASSET = 'openapi.forge.json';
+const API_SCHEMAS_URL = new URL('https://raw.githubusercontent.com/cloudflare/api-schemas/');
+const API_SCHEMAS_BRANCH = 'main';
+const API_SCHEMAS_OPENAPI = 'openapi.json';
 
-export function forgeOpenApiUrl(release = process.env['FORGE_OPENAPI_RELEASE']): URL {
-  const revision = release?.trim();
-  const assetPath = revision
-    ? `download/${encodeURIComponent(revision)}/${FORGE_OPENAPI_ASSET}`
-    : `latest/download/${FORGE_OPENAPI_ASSET}`;
-  return new URL(assetPath, FORGE_RELEASES_URL);
+export function forgeOpenApiUrl(revision = process.env['FORGE_OPENAPI_REVISION']): URL {
+  const ref = revision?.trim() || API_SCHEMAS_BRANCH;
+  return new URL(`${encodeURIComponent(ref)}/${API_SCHEMAS_OPENAPI}`, API_SCHEMAS_URL);
 }
 
 /**
- * Where the spec comes from: the file `FORGE_OPENAPI_SPEC` names, or else the
- * `openapi.forge.json` asset of a Forge release, which Nimbus fetches as a
- * URL source and asks about again (one conditional request) on each build.
+ * Where the spec comes from: the file `FORGE_OPENAPI_SPEC` names, or else
+ * `openapi.json` in cloudflare/api-schemas at `FORGE_OPENAPI_REVISION` (`main`
+ * by default), which Nimbus fetches as a URL source and asks about again (one
+ * conditional request) on each build.
  */
 export function forgeOpenApiSource(
   specPath = process.env['FORGE_OPENAPI_SPEC'],
-  release = process.env['FORGE_OPENAPI_RELEASE'],
+  revision = process.env['FORGE_OPENAPI_REVISION'],
 ): { sources?: NimbusConfig['sources']; spec: string | ApiSpecSource } {
   if (specPath) return { spec: specPath };
-  return { sources: { forge: { url: forgeOpenApiUrl(release).href } }, spec: { source: 'forge' } };
+  return { sources: { forge: { url: forgeOpenApiUrl(revision).href } }, spec: { source: 'forge' } };
 }

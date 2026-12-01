@@ -1,12 +1,18 @@
-name: Deploy docs on spec release
+name: Deploy docs on spec update
 
+# GitHub Actions cannot subscribe to pushes in another repository. Poll
+# cloudflare/api-schemas hourly by default; the schema publisher can avoid the
+# polling delay by sending an `api-schemas-updated` repository_dispatch event
+# with a GitHub App or PAT.
 on:
-  release:
-    types: [published]
+  schedule:
+    - cron: '23 * * * *'
+  repository_dispatch:
+    types: [api-schemas-updated]
   workflow_dispatch:
     inputs:
-      openapi_release:
-        description: Forge OpenAPI release tag (defaults to the latest release).
+      openapi_revision:
+        description: cloudflare/api-schemas commit (defaults to the latest commit that changed openapi.json).
         required: false
         type: string
 
@@ -16,28 +22,59 @@ concurrency:
 
 jobs:
   deploy:
-    name: Deploy docs on spec release
-    if: >-
-      github.event_name != 'release' ||
-      (github.event.release.prerelease == false && contains(github.event.release.assets.*.name, 'openapi.forge.json'))
+    name: Deploy docs on spec update
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
 
     steps:
-      - uses: actions/checkout@v7.0.1
+      - name: Resolve the spec revision
+        id: spec
+        run: |
+          revision="${OPENAPI_REVISION:-$(gh api 'repos/cloudflare/api-schemas/commits?sha=main&path=openapi.json&per_page=1' -q '.[0].sha')}"
+          if [[ ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::No cloudflare/api-schemas revision: '$revision'"
+            exit 1
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/deployed-spec"
+          echo "$revision" > "$RUNNER_TEMP/deployed-spec/revision"
+        env:
+          OPENAPI_REVISION: ${{ inputs.openapi_revision }}
+          GH_TOKEN: ${{ github.token }}
+
+      # A cache entry per revision records that it was deployed, so the hourly
+      # run deploys only when openapi.json changed. A manual run always deploys.
+      - name: Check for an earlier deploy
+        id: deployed
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || github.ref }}
+          path: ${{ runner.temp }}/deployed-spec
+          key: deployed-spec-${{ steps.spec.outputs.revision }}
+          lookup-only: true
+
+      - uses: actions/checkout@v7.0.1
+        if: steps.deployed.outputs.cache-hit != 'true'
 
       - uses: ./.github/actions/setup-workspace
+        if: steps.deployed.outputs.cache-hit != 'true'
 
       # `cf deploy` builds the site (`astro build`) and deploys it. `run` is
       # needed because `pnpm deploy` is a built-in pnpm command.
       - name: Build and deploy
+        if: steps.deployed.outputs.cache-hit != 'true'
         run: pnpm --filter cloudflare-api-site run deploy
         env:
-          FORGE_OPENAPI_RELEASE: ${{ github.event.release.tag_name || inputs.openapi_release || '' }}
+          FORGE_OPENAPI_REVISION: ${{ steps.spec.outputs.revision }}
           SITE_URL: ${{ vars.SITE_URL }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+      - name: Record the deploy
+        if: steps.deployed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/deployed-spec
+          key: deployed-spec-${{ steps.spec.outputs.revision }}
