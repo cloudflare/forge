@@ -7,7 +7,8 @@ sidebar:
 ---
 
 Forge extensions add generation controls and metadata that standard fields do not provide.
-They are optional. Unknown `x-` keys on operations are passed to plugins; elsewhere they are ignored.
+They are optional. Other `x-` keys are passed to plugins, unread, on the part of the model they
+belong to. Refer to [Extensions for plugins](#extensions-for-plugins).
 
 Forge reads only these. A document annotated for another tool can have that tool's extensions
 rewritten into these with [`forge normalize`](/reference/cli/#forge-normalize). Refer to **Compatibility
@@ -123,8 +124,9 @@ A plugin reads it by name:
 const cli = method.extension('x-my-cli');
 ```
 
-A key written twice keeps the last value, in the place of the first. Extensions on path items,
-parameters, bodies, responses and schemas are not kept.
+A key written twice keeps the last value, in the place of the first. Extensions on parameters,
+bodies, responses and schemas reach plugins on other parts of the model, as
+[Extensions for plugins](#extensions-for-plugins) lists.
 
 ## On parameters
 
@@ -180,6 +182,75 @@ top-level group, each with a `description` and nested `groups`:
 A key with dots is a path from where it is: `dns.records` at the root, or `records` under `dns`'s
 `groups`, describe the same group. Keys match groups when they are equal as names. Two entries for
 the same group are an error. Entries for groups that do not exist are ignored.
+
+## Extensions for plugins
+
+Every `x-` key that Forge does not read itself is kept, as JSON, on the part of the model that the
+object it is written on becomes. A plugin reads them with `extensions`, in order, or with
+`extension(name)`, which returns the first one with that name:
+
+| Written on | Read from |
+| --- | --- |
+| OpenAPI Object, then Info Object | `forge.extensions()` |
+| Operation, or alias | `method.extensions()` |
+| Parameter Object, then its schema | The parameter's field: `field.extensions()` |
+| Property schema | `field.extensions()` |
+| Request Body Object | `body.extensions()` |
+| Response Object | `response.extensions()` |
+| Media Type Object, then its schema | `content.extensions()` |
+| Schema in `components.schemas` that a method uses | `model.extensions()` |
+
+The extensions Forge reads are left out, such as `x-forge-commands` at the root and
+`x-forge-property-name` on a schema. A key written twice in one object keeps the last value, in the
+place of the first.
+
+### Schemas inside a part
+
+A schema's extensions belong to the field, model or content its type is part of. That includes the
+schemas inside it that Forge reads in place: `allOf`, `anyOf` and `oneOf` members, even those with
+no shape that the type leaves out, `items`, `additionalProperties`, the `unevaluatedProperties` of a
+schema with members, the target of a `$ref` that is not a model, and a model that Forge copies in place to make a field
+required. The schema of a property inside it is a field of its own, and keeps its own. So does the
+schema of a model that a `$ref` refers to: its extensions are the model's, and a plugin reaches them
+through the field's type. A key next to a `$ref` belongs to the schema with the `$ref`, in every
+version of OpenAPI.
+
+In this document, each extension ends up on a different part:
+
+```json
+"Monitor": {
+  "type": "object",
+  "x-table": "monitors",
+  "properties": {
+    "method": { "$ref": "#/components/schemas/Method", "x-label": "Method" },
+    "namespace_id": {
+      "allOf": [{ "$ref": "#/components/schemas/Id" }, { "type": "string", "x-mode": "computed" }]
+    }
+  }
+},
+"Method": { "type": "string", "x-mode": "computed_optional" },
+"Id": { "type": "string", "x-format": "hex" }
+```
+
+| Part | `extensions` |
+| --- | --- |
+| Model `Monitor` | `x-table` |
+| Field `method`, whose type is the model `Method` | `x-label` |
+| Model `Method` | `x-mode`: `computed_optional` |
+| Field `namespace_id` | `x-mode`: `computed`, from the `allOf` member written in place |
+| Model `Id` | `x-format` |
+
+Each schema's extensions come after those of the schema it is inside, so a part's own come first.
+A key on more than one schema of a part is kept once for each, nearest first, so `extension(name)`
+returns the nearest, and a plugin that merges them another way reads them all from `extensions`.
+
+### Not kept
+
+Extensions on objects Forge does not read are not kept: path items, servers, tags, response
+headers, security schemes, webhooks and callbacks. Nor are those on parts that do not become part
+of the model: an operation that makes no method, an operation whose aliases are its methods, a
+property with `x-forge-skip`, a schema that no method uses, and the Parameter Object and media type
+of an `in: querystring` parameter, whose properties are fields of their own.
 
 ## Not read
 

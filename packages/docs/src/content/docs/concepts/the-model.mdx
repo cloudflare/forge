@@ -36,7 +36,7 @@ and `type` where Rust has `ty()`.
 
 ## The forge
 
-The whole API after Forge has read it. It has three facts from the input and its groups:
+The whole API after Forge has read it. It has three facts from the input, its extensions, and its groups:
 
 | In Rust                  | In TypeScript       | What it is                                                                |
 | ------------------------ | ------------------- | ------------------------------------------------------------------------- |
@@ -44,6 +44,7 @@ The whole API after Forge has read it. It has three facts from the input and its
 | `forge.description`      | `forge.description` | `info.title`, `info.summary` and `info.description`, as paragraphs.       |
 | `forge.base_url`         | `forge.baseUrl`     | The URL of the first server, with its variables replaced by their defaults. |
 | `forge.groups()`         | `forge.groups`      | Every group, depth first, starting with the root, siblings sorted by name. |
+| `forge.extensions()`     | `forge.extensions`  | Every `x-` key on the OpenAPI Object and the Info Object that Forge does not read itself. |
 
 Every forge has a **root group**, which every other group is inside. It is the only group with an
 empty name and no parent, and it holds the methods without a group name, and the models that more
@@ -106,6 +107,10 @@ models. An SDK declares each model once, as a type, and refers to it by name eve
 | `description` | `description`, or else `title`.                                            |
 | `is_deprecated` | `deprecated` on the schema.                                              |
 | `ty`          | Its type.                                                                  |
+| `extensions`  | Every `x-` key on the schema, and on the schemas read in place with it, that Forge does not read itself. |
+
+Fields, bodies, responses and their contents have `extensions` too. Refer to
+[Extensions for plugins](/openapi/extensions/#extensions-for-plugins) for which keys each part has.
 
 Schemas that no method reaches are not models. [Models and placement](/concepts/models/) explains
 where each model goes.

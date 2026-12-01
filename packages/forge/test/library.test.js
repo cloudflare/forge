@@ -95,6 +95,66 @@ test('parse reads a document into the forge plugins see', () => {
   );
 });
 
+test('each part keeps the extensions of the objects it comes from', () => {
+  const forge = parse(
+    JSON.stringify({
+      openapi: '3.1.0',
+      'x-document': 'document',
+      info: { title: 't', version: '1', 'x-info': 'info' },
+      paths: {
+        '/a': {
+          post: {
+            'x-forge-group-name': 'a',
+            'x-forge-method-name': 'create',
+            parameters: [{ name: 'q', in: 'query', 'x-param': 'q', schema: { type: 'string', 'x-param': 'schema' } }],
+            requestBody: {
+              'x-body': 'body',
+              content: { 'application/json': { 'x-media': 'request', schema: { $ref: '#/components/schemas/A' } } },
+            },
+            responses: { 200: { description: 'ok', 'x-response': 'ok' } },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          A: {
+            type: 'object',
+            'x-model': 'A',
+            properties: { b: { 'x-field': 'b', allOf: [{ type: 'string', 'x-field': 'member' }] } },
+          },
+        },
+      },
+    }),
+  );
+
+  assert.deepEqual(forge.extensions, [
+    ['x-document', 'document'],
+    ['x-info', 'info'],
+  ]);
+  assert.equal(forge.extension('x-info'), 'info');
+  const [method] = forge.groups[1].methods;
+  // The request is the parameters and the body, intersected.
+  const [q] = method.request.members[0].fields;
+  assert.deepEqual(q.extensions, [
+    ['x-param', 'q'],
+    ['x-param', 'schema'],
+  ]);
+  assert.equal(q.extension('x-param'), 'q');
+  assert.equal(method.body.extension('x-body'), 'body');
+  assert.deepEqual(method.body.json.extensions, [['x-media', 'request']]);
+  assert.equal(method.body.json.extension('x-missing'), undefined);
+  assert.deepEqual(method.responses[0].extensions, [['x-response', 'ok']]);
+  const model = method.body.json.type.model;
+  assert.deepEqual(model.extensions, [['x-model', 'A']]);
+  assert.equal(model.extension('x-model'), 'A');
+  const [b] = model.type.fields;
+  assert.deepEqual(b.extensions, [
+    ['x-field', 'b'],
+    ['x-field', 'member'],
+  ]);
+  assert.equal(b.extension('x-field'), 'b');
+});
+
 test('the parameters of a method say where they are sent', () => {
   const forge = parse(JSON.stringify(pets));
   const [method] = forge.groups[1].methods;

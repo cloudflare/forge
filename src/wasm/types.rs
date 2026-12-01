@@ -8,7 +8,7 @@
 #[cfg(feature = "wasm")]
 use wasmtime::component::{ComponentType, Lower};
 
-use crate::arena::Str;
+use crate::arena::{Span, Str};
 use crate::method::{ContentData, ResponseData};
 use crate::types::{EnumData, TypeData};
 use crate::{
@@ -50,6 +50,7 @@ pub struct ForgeInfo {
     pub description: String,
     #[cfg_attr(feature = "wasm", component(name = "base-url"))]
     pub base_url: String,
+    pub extensions: Vec<(String, Json)>,
 }
 
 #[derive(Clone, Debug)]
@@ -111,6 +112,7 @@ pub struct ContentInfo {
     pub media_type: String,
     pub ty: TypeId,
     pub description: String,
+    pub extensions: Vec<(String, Json)>,
 }
 
 #[derive(Clone, Debug)]
@@ -121,6 +123,7 @@ pub struct BodyInfo {
     pub description: String,
     pub contents: Vec<ContentInfo>,
     pub json: Option<u32>,
+    pub extensions: Vec<(String, Json)>,
 }
 
 #[derive(Clone, Debug)]
@@ -131,6 +134,7 @@ pub struct ResponseInfo {
     pub description: String,
     pub contents: Vec<ContentInfo>,
     pub json: Option<u32>,
+    pub extensions: Vec<(String, Json)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,6 +190,7 @@ pub struct ModelInfo {
     pub description: String,
     pub deprecated: bool,
     pub ty: TypeId,
+    pub extensions: Vec<(String, Json)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,6 +275,7 @@ pub struct FieldInfo {
     pub read_only: bool,
     pub sensitive: bool,
     pub default: Option<Json>,
+    pub extensions: Vec<(String, Json)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -338,6 +344,7 @@ impl From<&CoreForge> for ForgeWasm {
                 version: forge.version.clone(),
                 description: forge.description.clone(),
                 base_url: forge.base_url.clone(),
+                extensions: extensions(forge, forge.document_extensions),
             },
             group_order: forge.groups().map(|group| group.id.0).collect(),
             groups: forge.groups.iter().map(group_info).collect(),
@@ -409,15 +416,11 @@ fn method_info(forge: &CoreForge, data: &MethodData) -> MethodInfo {
             description: s(body.description),
             contents: contents(forge, &body.contents),
             json: body.json,
+            extensions: extensions(forge, body.extensions),
         }),
         responses: data.responses.iter().map(|data| response(forge, data)).collect(),
         errors: data.errors.iter().map(|data| response(forge, data)).collect(),
-        extensions: forge
-            .extensions
-            .get(data.extensions)
-            .iter()
-            .map(|(name, value)| (name.clone(), json(value)))
-            .collect(),
+        extensions: extensions(forge, data.extensions),
     }
 }
 
@@ -429,6 +432,7 @@ fn model_info(forge: &CoreForge, data: &ModelData) -> ModelInfo {
         description: forge.strings.get(data.description).to_owned(),
         deprecated: data.deprecated,
         ty: data.ty.0,
+        extensions: extensions(forge, data.extensions),
     }
 }
 
@@ -491,6 +495,7 @@ fn type_info(forge: &CoreForge, data: &TypeData) -> TypeInfo {
                     read_only: field.read_only,
                     sensitive: field.sensitive,
                     default: field.default.map(|id| json(&forge.defaults[id.index()])),
+                    extensions: extensions(forge, field.extensions),
                 })
                 .collect(),
             extra: object.extra.map(|id| id.0),
@@ -522,6 +527,7 @@ fn response(forge: &CoreForge, data: &ResponseData) -> ResponseInfo {
         description: forge.strings.get(data.description).to_owned(),
         contents: contents(forge, &data.contents),
         json: data.json,
+        extensions: extensions(forge, data.extensions),
     }
 }
 
@@ -532,7 +538,18 @@ fn contents(forge: &CoreForge, contents: &[ContentData]) -> Vec<ContentInfo> {
             media_type: forge.strings.get(data.media_type).to_owned(),
             ty: data.ty.0,
             description: forge.strings.get(data.description).to_owned(),
+            extensions: extensions(forge, data.extensions),
         })
+        .collect()
+}
+
+/// Returns the extensions `span` of `forge`, each value as JSON text.
+fn extensions(forge: &CoreForge, span: Span<(String, CoreJson)>) -> Vec<(String, Json)> {
+    forge
+        .extensions
+        .get(span)
+        .iter()
+        .map(|(name, value)| (name.clone(), json(value)))
         .collect()
 }
 

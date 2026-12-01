@@ -113,8 +113,10 @@ Forge carries metadata for agents and CLIs. Use it:
 
 When a target needs data the model does not have, such as a CLI's table columns, add an `x-`
 extension to the operations and read it with [`method.extension()`](/concepts/groups-and-methods/#extensions-for-plugins).
-Validate it in the plugin and fail with the method's path when it is wrong. Forge does not know its
-shape.
+Extensions on parameters, schemas, bodies, responses and media types reach a plugin too, on the
+field, model or content they belong to. Refer to [Extensions for plugins](/openapi/extensions/#extensions-for-plugins).
+Validate an extension in the plugin and fail with the method's path when it is wrong. Forge does not
+know its shape.
 
 ## Determinism
 

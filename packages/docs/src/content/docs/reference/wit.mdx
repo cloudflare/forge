@@ -23,6 +23,9 @@ records.
   root's `name` and `path` are empty.
 - A name is its lower-case words.
 - JSON is its text, which `JSON.parse` reads back.
+- The extensions of a part are `extensions`, a list of each `x-` key Forge does not read itself and
+  its value as JSON text, on `forge-info`, `method-info`, `model-info`, `field-info`, `body-info`,
+  `response-info` and `content-info`.
 - A method's `params` is the object type of its path and query parameters, and `locations` says
   where each of that object's leading fields is sent, in field order. Together they are
   `Method::location`.

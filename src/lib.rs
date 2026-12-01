@@ -71,9 +71,13 @@ pub struct Forge {
     members: List<TypeId>,
     /// The values of enums.
     values: List<EnumData>,
-    /// The extensions of every operation in the document, including those
-    /// that are not methods, by name.
+    /// The extensions of every object in the document that keeps them,
+    /// including operations that are not methods, and those each field,
+    /// model and content collects, by name.
     extensions: List<(String, Json)>,
+    /// The extensions of the OpenAPI Object and the Info Object, in
+    /// `extensions`.
+    document_extensions: Span<(String, Json)>,
     /// The `default` of every schema in the document that has one, used
     /// by a field or not, indexed by the `Id` a field keeps.
     defaults: Vec<Json>,
@@ -86,6 +90,29 @@ impl Forge {
     /// always a first group.
     pub fn groups(&self) -> impl Iterator<Item = Group<'_>> {
         self.depth_first(slice::from_ref(&GroupId::ROOT))
+    }
+
+    /// Returns the value of the extension `name` of the document, or
+    /// `None` if it has none: the first one
+    /// [`extensions`](Forge::extensions) gives.
+    pub fn extension(&self, name: &str) -> Option<&Json> {
+        find(self.extensions(), name)
+    }
+
+    /// Returns the extensions of the document that forge does not read
+    /// itself, for plugins to read as they need: those of the
+    /// [OpenAPI Object](https://spec.openapis.org/oas/latest.html#openapi-object),
+    /// leaving out `x-forge-commands`, then those of its
+    /// [Info Object](https://spec.openapis.org/oas/latest.html#info-object),
+    /// each in the order they are written. An extension written more than
+    /// once in an object is there once, with the last value written, in
+    /// the place of the first, as with `JSON.parse`.
+    ///
+    /// Each other object that forge reads keeps its own: see
+    /// [`Method::extensions`]. The extensions of other objects, such as a
+    /// Server Object, a Tag Object or a Path Item Object, are not kept.
+    pub fn extensions(&self) -> impl ExactSizeIterator<Item = (&str, &Json)> {
+        extensions(self, self.document_extensions)
     }
 
     fn group(&self, id: GroupId) -> Group<'_> {
@@ -520,7 +547,7 @@ impl<'f> Method<'f> {
     /// extensions forge does not read itself are kept, as
     /// [`extensions`](Method::extensions) says.
     pub fn extension(self, name: &str) -> Option<&'f Json> {
-        self.extensions().find(|&(n, _)| n == name).map(|(_, value)| value)
+        find(self.extensions(), name)
     }
 
     /// Returns every extension of the method's operation that forge does
@@ -537,14 +564,18 @@ impl<'f> Method<'f> {
     /// what rewrites those it knows into the ones forge reads. An extension
     /// written more than once is there once,
     /// with the last value written, in the place of the first, as with
-    /// `JSON.parse`. Extensions of the path item, the parameters, the body,
-    /// the responses and the schemas are not kept.
+    /// `JSON.parse`.
     ///
     /// For a method that comes from an alias, these are the extensions of
     /// the alias, left out the same way, and none of the operation's.
+    ///
+    /// The other parts of the operation keep their own: the parameters in
+    /// [`Field::extensions`], the body in [`Body::extensions`], the
+    /// responses in [`Response::extensions`], and their media types in
+    /// [`Content::extensions`]. The extensions of the path item are not
+    /// kept.
     pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)> {
-        let extensions = self.forge.extensions.get(self.data().extensions);
-        extensions.iter().map(|(name, value)| (name.as_str(), value))
+        extensions(self.forge, self.data().extensions)
     }
 
     fn data(self) -> &'f MethodData {
@@ -724,6 +755,27 @@ impl<'f> Model<'f> {
         Type::new(self.forge, self.data().ty)
     }
 
+    /// Returns the value of the extension `name` of the model, or `None`
+    /// if it has none: the first one [`extensions`](Model::extensions)
+    /// gives, which is the nearest to the model's schema.
+    pub fn extension(self, name: &str) -> Option<&'f Json> {
+        find(self.extensions(), name)
+    }
+
+    /// Returns the extensions of the model's schema that forge does not
+    /// read itself, and those of every schema its type is built from in
+    /// place, read as for [`Field::extensions`]: the schema's own first.
+    /// `x-forge-model-name` is left out, since forge reads it.
+    ///
+    /// They leave out the extensions of the schema's properties, which are
+    /// those of its fields, and of the schema of another model a `$ref`
+    /// refers to, which are that model's. A use of the model has none of
+    /// them, unless forge writes the model in place there, as an `allOf`
+    /// can.
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)> {
+        extensions(self.forge, self.data().extensions)
+    }
+
     fn data(self) -> &'f ModelData {
         &self.forge.models[self.id.index()]
     }
@@ -889,4 +941,22 @@ struct ModelData {
     description: Str,
     deprecated: bool,
     ty: TypeId,
+    /// The extensions of the schema and those read in place with it, in
+    /// `Forge::extensions`.
+    extensions: Span<(String, Json)>,
+}
+
+/// Returns the extensions `span` of `forge`, by name.
+fn extensions(forge: &Forge, span: Span<(String, Json)>) -> impl ExactSizeIterator<Item = (&str, &Json)> {
+    forge
+        .extensions
+        .get(span)
+        .iter()
+        .map(|(name, value)| (name.as_str(), value))
+}
+
+/// Returns the value of the first extension `name` of `extensions`, or
+/// `None` if there is none.
+fn find<'f>(mut extensions: impl Iterator<Item = (&'f str, &'f Json)>, name: &str) -> Option<&'f Json> {
+    extensions.find(|&(n, _)| n == name).map(|(_, value)| value)
 }

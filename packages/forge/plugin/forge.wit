@@ -1,4 +1,4 @@
-package forge:plugin@0.5.0;
+package forge:plugin@0.6.0;
 
 /// Data types of a parsed forge document: its groups, methods, models and
 /// types. Both plugins (`world plugin`) and the library (`world library`)
@@ -21,10 +21,17 @@ interface forge {
     /// its text.
     type json = string;
 
+    /// The extensions of an object that forge does not read itself, each
+    /// key that starts with `x-` and its value, in the order the Rust API
+    /// documents for the object.
+    type extensions = list<tuple<string, json>>;
+
     record forge-info {
         version: string,
         description: string,
         base-url: string,
+        /// The extensions of the OpenAPI Object, then of the Info Object.
+        extensions: extensions,
     }
 
     record group-info {
@@ -59,6 +66,9 @@ interface forge {
         ty: type-id,
         /// The description of the content's schema.
         description: string,
+        /// The extensions of the Media Type Object, then of its schema and
+        /// every schema read in place with it.
+        extensions: extensions,
     }
 
     record body-info {
@@ -67,6 +77,8 @@ interface forge {
         contents: list<content-info>,
         /// The index in `contents` of the JSON content.
         json: option<u32>,
+        /// The extensions of the Request Body Object.
+        extensions: extensions,
     }
 
     record response-info {
@@ -75,6 +87,8 @@ interface forge {
         contents: list<content-info>,
         /// The index in `contents` of the JSON content.
         json: option<u32>,
+        /// The extensions of the Response Object.
+        extensions: extensions,
     }
 
     /// The stage of the API a method is in, from `x-forge-availability`.
@@ -109,9 +123,8 @@ interface forge {
         body: option<body-info>,
         responses: list<response-info>,
         errors: list<response-info>,
-        /// The extensions of the operation, or alias, that forge does not
-        /// read itself, in the order they are written.
-        extensions: list<tuple<string, json>>,
+        /// The extensions of the operation, or alias.
+        extensions: extensions,
     }
 
     record model-info {
@@ -121,6 +134,9 @@ interface forge {
         description: string,
         deprecated: bool,
         ty: type-id,
+        /// The extensions of the schema and every schema read in place
+        /// with it.
+        extensions: extensions,
     }
 
     enum number {
@@ -150,6 +166,9 @@ interface forge {
         sensitive: bool,
         /// The `default` of the property's schema.
         default: option<json>,
+        /// The extensions of the parameter, if the field is one, then of
+        /// the schema and every schema read in place with it.
+        extensions: extensions,
     }
 
     record array-info {

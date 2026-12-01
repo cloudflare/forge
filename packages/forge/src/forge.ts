@@ -9,7 +9,7 @@
  * @module
  */
 
-import type * as host from 'forge:plugin/forge@0.5.0';
+import type * as host from 'forge:plugin/forge@0.6.0';
 
 /**
  * A name from the document, as lower-case words, which a plugin spells in
@@ -45,6 +45,13 @@ export interface Forge {
   readonly baseUrl: string;
   /** Every group, depth first, starting with the root. Siblings are sorted by name. */
   readonly groups: readonly Group[];
+  /**
+   * The extensions of the OpenAPI Object, then of the Info Object, that
+   * forge doesn't read itself, in the order they are written.
+   */
+  readonly extensions: readonly (readonly [string, Json])[];
+  /** The value of the first extension `name`, or undefined if there is none. */
+  extension(name: string): Json | undefined;
 }
 
 /**
@@ -165,6 +172,10 @@ export interface Body {
   readonly contents: readonly Content[];
   /** The JSON content a client sends: `application/json`, or the first JSON media type. */
   readonly json: Content | undefined;
+  /** The extensions of the Request Body Object that forge doesn't read itself, in the order they are written. */
+  readonly extensions: readonly (readonly [string, Json])[];
+  /** The value of the extension `name`, or undefined if there is none. */
+  extension(name: string): Json | undefined;
 }
 
 export interface Response {
@@ -173,6 +184,10 @@ export interface Response {
   readonly description: string;
   readonly contents: readonly Content[];
   readonly json: Content | undefined;
+  /** The extensions of the Response Object that forge doesn't read itself, in the order they are written. */
+  readonly extensions: readonly (readonly [string, Json])[];
+  /** The value of the extension `name`, or undefined if there is none. */
+  extension(name: string): Json | undefined;
 }
 
 /** A body in one media type. */
@@ -188,6 +203,13 @@ export interface Content {
   readonly description: string;
   /** The type of the body; `unknown` for media types other than JSON. */
   readonly type: Type;
+  /**
+   * The extensions of the Media Type Object, then of its schema and every
+   * schema read in place with it, as a field's are read.
+   */
+  readonly extensions: readonly (readonly [string, Json])[];
+  /** The value of the first extension `name`, or undefined if there is none. */
+  extension(name: string): Json | undefined;
 }
 
 /** A named schema from `components.schemas`, which an SDK declares as a type. */
@@ -204,6 +226,14 @@ export interface Model {
   readonly description: string;
   readonly deprecated: boolean;
   readonly type: Type;
+  /**
+   * The extensions of the schema and every schema read in place with it,
+   * as a field's are read: the schema's own first. Its properties' are
+   * its fields', and another model's are that model's.
+   */
+  readonly extensions: readonly (readonly [string, Json])[];
+  /** The value of the first extension `name`, or undefined if there is none. */
+  extension(name: string): Json | undefined;
   /** The schema name. */
   toString(): string;
 }
@@ -226,6 +256,17 @@ export interface Field {
   /** The `default` of the property's schema, or undefined if it has none. */
   readonly default: Json | undefined;
   readonly type: Type;
+  /**
+   * The extensions forge doesn't read itself: a parameter's own first, then
+   * those of the property's or parameter's schema and of every schema read
+   * in place with it, each after the schema it is inside. That leaves out
+   * the schemas of inner properties, which are fields of their own, and a
+   * model's, which are the model's. A key on more than one schema is there
+   * once for each, nearest first, for the plugin to merge as it chooses.
+   */
+  readonly extensions: readonly (readonly [string, Json])[];
+  /** The value of the first extension `name`, the nearest, or undefined if there is none. */
+  extension(name: string): Json | undefined;
 }
 
 /**
@@ -345,6 +386,22 @@ function parseJson(text: host.Json): Json {
   return JSON.parse(text) as Json;
 }
 
+/** Reads the extensions the host sends, each value as JSON text. */
+function parseExtensions(list: host.Extensions): (readonly [string, Json])[] {
+  return list.map(([name, value]) => [name, parseJson(value)] as const);
+}
+
+/** Returns the value of the first extension `name` of `list`, or undefined if there is none. */
+function findExtension(list: readonly (readonly [string, Json])[], name: string): Json | undefined {
+  return list.find(([n]) => n === name)?.[1];
+}
+
+/** Returns the `extensions` and `extension` of an object whose host record has `list`. */
+function extensible(list: host.Extensions): Pick<Body, 'extensions' | 'extension'> {
+  const extensions = parseExtensions(list);
+  return { extensions, extension: (name) => findExtension(extensions, name) };
+}
+
 /** Returns `value`, or undefined for null. */
 function opt<T>(value: T | null | undefined): T | undefined {
   return value ?? undefined;
@@ -450,6 +507,7 @@ class ForgeImpl implements Forge {
   private readonly modelCache: (ModelImpl | undefined)[] = [];
   private readonly typeCache: (Type | undefined)[] = [];
   private readonly allGroups = lazy(() => ids(this.data.groupOrder).map((id) => this.group(id)));
+  private readonly allExtensions = lazy(() => parseExtensions(this.data.info.extensions));
 
   get version(): string {
     return this.data.info.version;
@@ -465,6 +523,14 @@ class ForgeImpl implements Forge {
 
   get groups(): readonly Group[] {
     return this.allGroups();
+  }
+
+  get extensions(): readonly (readonly [string, Json])[] {
+    return this.allExtensions();
+  }
+
+  extension(name: string): Json | undefined {
+    return findExtension(this.allExtensions(), name);
   }
 
   group(id: host.GroupId): GroupImpl {
@@ -628,10 +694,11 @@ class MethodImpl implements Method {
           required: body.required,
           description: body.description,
           ...contents(forge, body.contents, body.json),
+          ...extensible(body.extensions),
         },
         responses: m.responses.map((r) => response(forge, r)),
         errors: m.errors.map((r) => response(forge, r)),
-        extensions: m.extensions.map(([name, value]) => [name, parseJson(value)] as const),
+        extensions: parseExtensions(m.extensions),
       };
     });
   }
@@ -707,7 +774,7 @@ class MethodImpl implements Method {
   }
 
   extension(name: string): Json | undefined {
-    return this.info().extensions.find(([n]) => n === name)?.[1];
+    return findExtension(this.info().extensions, name);
   }
 
   location(field: Field): Location | undefined {
@@ -723,7 +790,12 @@ class MethodImpl implements Method {
 }
 
 function response(forge: ForgeImpl, r: host.ResponseInfo): Response {
-  return { status: r.status, description: r.description, ...contents(forge, r.contents, r.json) };
+  return {
+    status: r.status,
+    description: r.description,
+    ...contents(forge, r.contents, r.json),
+    ...extensible(r.extensions),
+  };
 }
 
 /** Returns `list` as `Content`s, and the one at index `json`. */
@@ -740,6 +812,7 @@ function contents(
 class ContentImpl implements Content {
   readonly mediaType: string;
   readonly description: string;
+  readonly extensions: readonly (readonly [string, Json])[];
   private readonly ty: host.TypeId;
 
   constructor(
@@ -748,7 +821,12 @@ class ContentImpl implements Content {
   ) {
     this.mediaType = info.mediaType;
     this.description = info.description;
+    this.extensions = parseExtensions(info.extensions);
     this.ty = info.ty;
+  }
+
+  extension(name: string): Json | undefined {
+    return findExtension(this.extensions, name);
   }
 
   get isJson(): boolean {
@@ -769,6 +847,7 @@ class ModelImpl implements Model {
     description: string;
     deprecated: boolean;
     ty: host.TypeId;
+    extensions: (readonly [string, Json])[];
   };
 
   constructor(
@@ -784,6 +863,7 @@ class ModelImpl implements Model {
         description: m.description,
         deprecated: m.deprecated,
         ty: m.ty,
+        extensions: parseExtensions(m.extensions),
       };
     });
   }
@@ -812,6 +892,14 @@ class ModelImpl implements Model {
     return this.forge.type(this.info().ty);
   }
 
+  get extensions(): readonly (readonly [string, Json])[] {
+    return this.info().extensions;
+  }
+
+  extension(name: string): Json | undefined {
+    return findExtension(this.info().extensions, name);
+  }
+
   toString(): string {
     return this.schemaName;
   }
@@ -826,6 +914,7 @@ class FieldImpl implements Field {
   readonly readOnly: boolean;
   readonly sensitive: boolean;
   readonly default: Json | undefined;
+  readonly extensions: readonly (readonly [string, Json])[];
   private readonly ty: host.TypeId;
 
   /** The object type the field is in, and its index there, which the host knows it by. */
@@ -844,7 +933,12 @@ class FieldImpl implements Field {
     this.sensitive = info.sensitive;
     const value = opt(info.default);
     this.default = value === undefined ? undefined : parseJson(value);
+    this.extensions = parseExtensions(info.extensions);
     this.ty = info.ty;
+  }
+
+  extension(name: string): Json | undefined {
+    return findExtension(this.extensions, name);
   }
 
   get type(): Type {

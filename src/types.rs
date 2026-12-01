@@ -459,6 +459,53 @@ impl<'f> Field<'f> {
     pub fn default(self) -> Option<&'f Json> {
         Some(&self.forge.defaults[self.data.default?.index()])
     }
+
+    /// Returns the value of the extension `name` of the property, or
+    /// `None` if it has none: the first one [`extensions`](Field::extensions)
+    /// gives, which is the nearest to the property.
+    pub fn extension(self, name: &str) -> Option<&'f Json> {
+        crate::find(self.extensions(), name)
+    }
+
+    /// Returns the extensions of the property's schema that forge does not
+    /// read itself, and those of every schema the field's type is built
+    /// from in place, for plugins to read as they need.
+    ///
+    /// An extension is a key of a
+    /// [Schema Object](https://spec.openapis.org/oas/latest.html#schema-object)
+    /// that starts with `x-`. Those forge reads, `x-forge-sensitive`,
+    /// `x-forge-model-name`, `x-forge-property-name` and `x-forge-skip`,
+    /// are left out. An extension next to a `$ref` is kept in every version
+    /// of OpenAPI, as `x-forge-sensitive` counts there.
+    ///
+    /// A schema is read in place unless it has a handle of its own, so the
+    /// extensions are those of the property's schema, and of the schemas
+    /// inside it: its `allOf`, `anyOf` and `oneOf` members, even those left
+    /// out of the type for giving no shape, its `items`,
+    /// `additionalProperties`, and `unevaluatedProperties` next to members,
+    /// the schema a `$ref` to anywhere but a model points to, and a model
+    /// that forge writes in place, as an `allOf` can. They leave out the
+    /// schemas of the properties of an object inside it, which are fields
+    /// of their own, and the schema of a model a `$ref` refers to, whose
+    /// extensions are [`Model::extensions`](crate::Model::extensions).
+    ///
+    /// Each schema's extensions are in the order they are written, after
+    /// those of the schema it is inside, so the property's own come first.
+    /// A schema read more than once adds its extensions once. An extension
+    /// on more than one schema is there once for each, nearest first, so
+    /// that a plugin chooses how to merge them. An extension written more
+    /// than once in a schema is there once, with the last value written, in
+    /// the place of the first, as with `JSON.parse`.
+    ///
+    /// A field for a parameter has the extensions of the
+    /// [Parameter Object](https://spec.openapis.org/oas/latest.html#parameter-object)
+    /// first, leaving out `x-forge-parameter-name`, then those of its schema,
+    /// read the same way. The `body` field of a
+    /// [`Method::request`](crate::Method::request), and a path template
+    /// placeholder that no parameter declares, have none.
+    pub fn extensions(self) -> impl ExactSizeIterator<Item = (&'f str, &'f Json)> {
+        crate::extensions(self.forge, self.data.extensions)
+    }
 }
 
 impl<'f> Union<'f> {
@@ -616,6 +663,10 @@ pub(crate) struct FieldData {
     pub(crate) sensitive: bool,
     /// The default, in `Forge::defaults`.
     pub(crate) default: Option<Id<Json>>,
+    /// The extensions of the parameter and its schema, or of the
+    /// property's schema, and those read in place with it, in
+    /// `Forge::extensions`.
+    pub(crate) extensions: Span<(String, Json)>,
 }
 
 pub(crate) struct UnionData {

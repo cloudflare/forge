@@ -125,7 +125,9 @@ to know about it:
 ```
 
 A plugin reads it with `method.extension("x-my-cli")`, which returns the JSON value, or nothing.
-Extensions on path items, parameters, responses and schemas are not passed through.
+Extensions on parameters, bodies, responses, media types and schemas reach plugins too, on the
+field, body, response, content or model they belong to. Extensions on path items do not. Refer to
+[Extensions for plugins](/openapi/extensions/#extensions-for-plugins).
 
 ## Related resources
 

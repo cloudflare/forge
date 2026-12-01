@@ -113,8 +113,10 @@ refer to [Types](/concepts/types/#models).
 
 ## Extensions
 
-Refer to the [extensions reference](/openapi/extensions/). Unknown extensions are ignored, except on
-operations, where they are passed to plugins.
+Refer to the [extensions reference](/openapi/extensions/). Extensions that Forge does not read are
+passed to plugins, unread, on the part of the model they belong to, except those on objects that
+Forge ignores, such as path items. Refer to
+[Extensions for plugins](/openapi/extensions/#extensions-for-plugins).
 
 ## Related resources
 
