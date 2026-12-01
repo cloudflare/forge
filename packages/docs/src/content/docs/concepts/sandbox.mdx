@@ -1,12 +1,12 @@
 ---
 title: Sandbox
-description: Forge runs WebAssembly plugins in an isolated Wasmtime sandbox with access only to the API model, and validates every output path before writing.
+description: Forge runs WebAssembly plugins in Wasmtime with access to the API model, standard error, clocks, and random numbers, then validates returned paths before writing files.
 content_type: concept
 sidebar:
   order: 8
 ---
 
-Forge runs WebAssembly plugins inside [Wasmtime](https://wasmtime.dev/). Sandboxing makes it safe to run third-party generators: a plugin receives only the checked API model and can affect your disk only by returning files whose paths Forge validates before writing.
+Forge runs WebAssembly plugins inside [Wasmtime](https://wasmtime.dev/). The sandbox limits a plugin to the checked API model and a small set of explicitly exposed capabilities. A plugin can affect your disk only by returning files for Forge to write.
 
 ## Capabilities
 

@@ -6,7 +6,7 @@ sidebar:
   order: 3
 ---
 
-A Forge plugin is a single function: Forge passes the checked [model](/concepts/the-model/) of an API, and the plugin returns the files to write. Forge parses and validates the input beforehand and writes the returned files afterward. Plugins interact only with the model, never with raw input files.
+A Forge plugin is a single function: Forge passes the checked [model](/concepts/the-model/) of an API, and the plugin returns the files to write. Forge parses and validates the input beforehand and writes the returned files afterward. The plugin interface receives the model rather than raw input files.
 
 Every built-in target is a plugin like any other. The TypeScript SDK generator, the Cap'n Web server generator, and the Model Context Protocol (MCP) tool generator implement the same `Plugin` trait and read the same model as custom plugins. Forge's test suite compiles the TypeScript target to WebAssembly and verifies that it emits identical output to the native build. If a built-in target is close to what you need, you can fork its source and customize it without modifying Forge itself.
 
@@ -38,7 +38,7 @@ generate(forge) // called once with the complete model
 
 The function returns a list of files, each with a path relative to the output directory and its content. If the plugin returns an error or throws, Forge stops before writing any files.
 
-A plugin does not parse OpenAPI documents, resolve `$ref` pointers, determine which operations become methods, or normalize names. It receives a validated model and returns files. Forge validates every returned path so no plugin can write outside `--out`, as explained in [Sandboxing](/concepts/sandbox/#what-forge-checks). Native Rust plugins have normal process permissions, whereas WebAssembly plugins have only the capabilities listed in [Sandboxing](/concepts/sandbox/).
+A plugin does not parse OpenAPI documents, resolve `$ref` pointers, determine which operations become methods, or normalize names. It receives a validated model and returns files. Forge rejects returned paths that would leave `--out`, as explained in [Sandboxing](/concepts/sandbox/#what-forge-checks). Native Rust plugins have normal process permissions, whereas WebAssembly plugins have only the capabilities listed in [Sandboxing](/concepts/sandbox/).
 
 ## Output file layout
 

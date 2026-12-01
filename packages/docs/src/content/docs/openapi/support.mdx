@@ -1,6 +1,6 @@
 ---
 title: OpenAPI support
-description: Reference which OpenAPI 3.0, 3.1, and 3.2 and JSON Schema keywords Forge reads, which it ignores, and which produce errors because they are not supported yet.
+description: Forge reads a defined subset of OpenAPI 3.0, 3.1, and 3.2 and JSON Schema, ignores some keywords, and reports unsupported constructs as errors.
 content_type: reference
 sidebar:
   order: 4
@@ -121,7 +121,7 @@ For every `x-forge-*` extension Forge interprets, refer to [Extensions](/openapi
 
 ## Related resources
 
-- For an overview of OpenAPI authoring in Forge, refer to [OpenAPI documents](/openapi/documents/).
+- For an overview of OpenAPI authoring in Forge, refer to [OpenAPI documents](/openapi/overview/).
 - To see how Forge normalizes schemas into types, refer to [Types](/concepts/types/).
 - To fix validation and linking errors, refer to [Troubleshooting OpenAPI documents](/openapi/errors/).
 - To skip unsupported sections while adopting Forge incrementally, refer to [Adopt Forge on an existing API](/guides/adopting/).
