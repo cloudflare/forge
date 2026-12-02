@@ -384,3 +384,83 @@ test('an account or zone path without an id names no product', () => {
   );
   assert.equal(plan.lookup['/operations/accounts-list-v1/'], null);
 });
+
+test('an old resource takes the section named for it when that holds half its own methods', () => {
+  const plan = planStainlessRedirects(
+    {
+      resources: ['/resources/zero_trust/', '/resources/zero_trust/subresources/access/', '/resources/turnstile/'],
+      methods: {
+        '/resources/zero_trust/subresources/access/methods/list/': 'access-list',
+        '/resources/zero_trust/subresources/access/methods/get/': 'access-get',
+        '/resources/zero_trust/subresources/access/methods/moved/': 'access-moved',
+        '/resources/turnstile/methods/list/': 'widgets-list',
+      },
+      models: [],
+      operations: {},
+    },
+    {
+      operations: {
+        'access-list': 'zero-trust/access/apps/methods/list',
+        'access-get': 'zero-trust/access/methods/get',
+        'access-moved': 'zero-trust/gateway/methods/get',
+        'widgets-list': 'turnstile/widgets/methods/list',
+      },
+      endpoints: {},
+      sections: new Set([
+        '/zero-trust/',
+        '/zero-trust/access/',
+        '/zero-trust/access/apps/',
+        '/zero-trust/gateway/',
+        '/turnstile/',
+        '/turnstile/widgets/',
+      ]),
+    },
+  );
+  // One method of three moved out: the common section is /zero-trust/, but the namesake holds two.
+  assert.equal(plan.lookup['/resources/zero_trust/subresources/access/'], '/zero-trust/access/');
+  assert.equal(plan.lookup['/resources/turnstile/'], '/turnstile/');
+});
+
+test("a namesake that holds none of the resource's methods is a coincidence, and loses", () => {
+  const plan = planStainlessRedirects(
+    {
+      resources: ['/resources/dex/', '/resources/dex/subresources/devices/'],
+      methods: { '/resources/dex/subresources/devices/methods/list/': 'isps-list' },
+      models: [],
+      operations: {},
+    },
+    {
+      operations: { 'isps-list': 'dex/isps/methods/list' },
+      endpoints: {},
+      sections: new Set(['/dex/', '/dex/devices/', '/dex/isps/']),
+    },
+  );
+  assert.equal(plan.lookup['/resources/dex/subresources/devices/'], '/dex/isps/');
+});
+
+test('an old resource that a few moved methods pull up to its product goes where two thirds of its own went', () => {
+  const plan = planStainlessRedirects(
+    {
+      resources: ['/resources/intel/subresources/threat_events/'],
+      methods: {
+        '/resources/intel/subresources/threat_events/methods/list/': 'events-list',
+        '/resources/intel/subresources/threat_events/methods/get/': 'events-get',
+        '/resources/intel/subresources/threat_events/methods/create/': 'events-create',
+        '/resources/intel/subresources/threat_events/subresources/crons/methods/list/': 'crons-list',
+      },
+      models: [],
+      operations: {},
+    },
+    {
+      operations: {
+        'events-list': 'intel/threat-intel/events/methods/list',
+        'events-get': 'intel/threat-intel/events/methods/get',
+        'events-create': 'intel/threat-intel/events/methods/create',
+        'crons-list': 'intel/crons/methods/list',
+      },
+      endpoints: {},
+      sections: new Set(['/intel/', '/intel/threat-intel/', '/intel/threat-intel/events/', '/intel/crons/']),
+    },
+  );
+  assert.equal(plan.lookup['/resources/intel/subresources/threat_events/'], '/intel/threat-intel/events/');
+});

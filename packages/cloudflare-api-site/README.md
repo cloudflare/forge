@@ -306,8 +306,17 @@ Each build resolves the snapshot against today's pages with
 
 - a method page goes to its operation's page, or to the page of the operation
   at the same endpoint when the operationId changed;
-- a resource page goes to the deepest section holding its methods, within the
-  product that holds most of them;
+- a resource page goes to the section named for it, when that holds at least
+  half its own methods (or, with none, of all its methods): the old
+  `zero_trust.access` goes to `/zero-trust/access/`, though a few of its 121
+  methods moved elsewhere. A namesake that holds fewer is another resource
+  sharing the name, and loses;
+- otherwise it goes to the deepest section holding all its methods, within the
+  product that holds most of them. When a few methods moved out and pulled that
+  above where the resource sat in the same product, it goes instead to the
+  deepest section below holding two thirds of its own methods:
+  `cloudforce_one.threat_events` goes to `/cloudforce-one/threat-intel/events/`,
+  not `/cloudforce-one/`;
 - a model page goes to its resource's target;
 - `/operations/<operationId>/` goes to its operation's page, found the same way.
 
