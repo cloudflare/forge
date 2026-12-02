@@ -112,22 +112,39 @@ impl Normalize for &'static str {
 }
 
 /// A group path, with an array of names written as a dotted string when each
-/// name reads back as it is.
+/// name reads back as it is, and a dotted string wrapped in an array so the
+/// native key reads it as one name instead of splitting it. The source reads
+/// a string as one name; the native key splits a dotted string.
 pub(super) struct Group(pub(super) &'static str);
 
 impl Normalize for Group {
     fn normalize(&self, value: &Value) -> Option<Native> {
-        let Some(path) = value.as_array().and_then(|names| dotted(names)) else {
-            return Some(Native::renamed(self.0));
-        };
-        Some(Native {
-            key: self.0,
-            value: Some(Value::String(path)),
-            change: Change::described(Detail::new(
-                "group path written as a dotted string",
-                "group paths written as dotted strings",
-            )),
-        })
+        if let Some(names) = value.as_array() {
+            let Some(path) = dotted(names) else {
+                return Some(Native::renamed(self.0));
+            };
+            return Some(Native {
+                key: self.0,
+                value: Some(Value::String(path)),
+                change: Change::described(Detail::new(
+                    "group path written as a dotted string",
+                    "group paths written as dotted strings",
+                )),
+            });
+        }
+        if let Some(name) = value.as_str()
+            && name.contains('.')
+        {
+            return Some(Native {
+                key: self.0,
+                value: Some(Value::Array(vec![Value::String(name.to_owned())])),
+                change: Change::described(Detail::new(
+                    "dotted group name kept as a single name",
+                    "dotted group names kept as single names",
+                )),
+            });
+        }
+        Some(Native::renamed(self.0))
     }
 }
 
