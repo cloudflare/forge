@@ -163,6 +163,18 @@ export const CLOUDFLARE_TARGETS: FernTargetConfig[] = [
 export const CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4';
 export const CLOUDFLARE_RESPONSE_PAYLOAD_KEY = 'result';
 
+/**
+ * SDK names for operations the spec leaves unnamed, by `METHOD path`, as the retired Stainless site
+ * named them. Without both names astro-fern gives an operation no page, so each name the spec leaves
+ * out is filled. A key is the method and path after account-or-zone operations are merged. Remove an
+ * entry once the spec gives the operation both names; the build warns when it does.
+ */
+// TODO: Remove once cloudflare/api-schemas gives these operations x-fern-sdk-group-name and x-fern-sdk-method-name.
+export const MISSING_SDK_NAMES: Record<string, { group: string; method: string }> = {
+  'GET /zones/{zone_id}/settings/nel': { group: 'zones.nel', method: 'get' },
+  'PATCH /zones/{zone_id}/settings/nel': { group: 'zones.nel', method: 'edit' },
+};
+
 /** Prefers account-scoped operations when approved SDK mappings share one documentation route. */
 export function cloudflareOperationRoutingPreference({
   path,

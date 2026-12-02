@@ -17,6 +17,7 @@ import {
   cloudflareFormatIdentifier,
   cloudflareOperationRoutingPreference,
   cloudflareSnippets,
+  MISSING_SDK_NAMES,
 } from './cloudflare.ts';
 import { assertToolingRouteNamespace } from './command-reference/routing.ts';
 import { planStainlessRedirects, type StainlessSnapshot } from './stainless-redirects.ts';
@@ -404,6 +405,40 @@ export function unifyTagSpellings(source: Record<string, unknown>): Record<strin
   });
 }
 
+/**
+ * Gives each operation in `names` (by `METHOD path`) the SDK group or method the spec leaves out,
+ * filling each one separately. Warns for an entry the spec now gives both names, so it can be
+ * removed, and for an entry with no operation at its method and path once account-or-zone
+ * operations are merged, so its key can be fixed.
+ */
+export function addMissingSdkNames(
+  source: Record<string, unknown>,
+  names: Record<string, { group: string; method: string }>,
+  onWarning: (message: string) => void = () => {},
+): Record<string, unknown> {
+  const unused = new Set(Object.keys(names));
+  const result = mapOperations(source, (operation, method, path) => {
+    const key = `${method.toUpperCase()} ${path}`;
+    const name = names[key];
+    if (!name) return operation;
+    unused.delete(key);
+    if (operation['x-fern-sdk-group-name'] !== undefined && operation['x-fern-sdk-method-name'] !== undefined) {
+      onWarning(`${key}: the spec now gives SDK names; remove its entry from MISSING_SDK_NAMES`);
+      return operation;
+    }
+    const named = { ...operation };
+    named['x-fern-sdk-group-name'] ??= name.group;
+    named['x-fern-sdk-method-name'] ??= name.method;
+    return named;
+  });
+  for (const key of unused) {
+    onWarning(
+      `${key}: no operation at this method and path after merging account-or-zone operations; fix or remove its entry in MISSING_SDK_NAMES`,
+    );
+  }
+  return result;
+}
+
 export interface MergedOperationName {
   operationId: string;
   group: string | string[];
@@ -550,8 +585,9 @@ export function addZoneSamples(
 
 export function prepareForgeSpec(source: Record<string, unknown>): Record<string, unknown> {
   const mergedNames = readMergedOperationNames();
+  const warn = (message: string) => console.warn(`[forge-api] ${message}`);
   const document = hoistForgeCommands(
-    nameMergedOperations(unifyTagSpellings(source), mergedNames, (message) => console.warn(`[forge-api] ${message}`)),
+    addMissingSdkNames(nameMergedOperations(unifyTagSpellings(source), mergedNames, warn), MISSING_SDK_NAMES, warn),
   );
   const data = buildFernContent({
     source: { kind: 'snapshots', snapshots: [{ id: air.wire, source: document, label: air.label, default: true }] },
@@ -563,7 +599,7 @@ export function prepareForgeSpec(source: Record<string, unknown>): Record<string
     includeIgnoredOperations: true,
     snippets: cloudflareSnippets,
     extensions: [forgeExtension(), cloudflareTerraformExtension],
-    onWarning: (message) => console.warn(`[forge-api] ${message}`),
+    onWarning: warn,
   });
   const snapshot = readStainlessSnapshot();
   const snippets = readStainlessSnippets(snapshot);

@@ -61,7 +61,13 @@ the git-ignored `.forge/` directory:
   the retired Stainless site's redirects (see [Stainless redirects](#stainless-redirects)).
 
 Operations with removed Forge metadata are left out with a build warning.
-Operations `astro-fern` gives no URL are left out silently.
+Operations `astro-fern` gives no URL are left out silently. An operation the
+spec gives no SDK group and method gets no URL, so `MISSING_SDK_NAMES` in
+`src/cloudflare.ts` names the ones the retired Stainless site had a page for
+(today, NEL's two operations), and `addMissingSdkNames` in `src/forge-api.ts`
+adds whichever of the two names the spec leaves out. The build warns once the
+spec gives one of them both names, so its entry can be removed, and when an
+entry matches no operation.
 
 Until upstream SDK addresses distinguish account and zone operations that share
 one route, equal-priority collisions prefer the account-scoped operation
