@@ -23,3 +23,5 @@ minimumReleaseAgeExclude:
   - miniflare@5.20261019.0-beta
   - '@cloudflare/nimbus-docs@0.20.0 || 0.20.1 || 0.20.2'
   - '@redocly/openapi-core@2.77.0'
+patchedDependencies:
+  '@cloudflare/nimbus-docs@0.20.2': patches/@cloudflare__nimbus-docs@0.20.2.patch
