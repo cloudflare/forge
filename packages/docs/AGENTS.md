@@ -109,6 +109,12 @@ Rules:
   does. A reference page that lists a flag's short alias (`-o`, `--out`) is documenting it, so it
   stays. `<PackageManagers>` gets its long flags from a pnpm patch of Nimbus's `lib/pkgm.js` (see the
   README's table of changes).
+- **OpenAPI examples are YAML.** Most people write their OpenAPI documents in YAML, so example
+  documents, snippets and file names (`openapi.yaml`, `test/fixtures/*.yaml`) are YAML unless there
+  is a specific reason not to, such as a format that is always JSON (`package.json`, MCP client
+  config, `forge inspect` output) or Rust code that deserializes with `serde_json`. Write keys and
+  strings plain, and quote only what YAML would otherwise read as something else (`"200"`,
+  `"#/components/schemas/Pet"`, `"null"`).
 - **Don't remove `<AgentDirective />` from `BaseLayout.astro`.** It points agents at `/llms.txt`.
 
 - **Other generators live under Compatibility Modes.** Forge's own conventions (methods named by a

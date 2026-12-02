@@ -1,8 +1,8 @@
 //! `forge normalize`, which rewrites the extensions other tools' metadata is
 //! written with into the native ones, in the files it is given. How one
-//! document is rewritten is in [`json`].
+//! document is rewritten is in [`document`].
 
-mod json;
+mod document;
 mod vendor;
 mod walk;
 
@@ -11,16 +11,17 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use forge::Err;
+use forge::{Err, Syntax};
 
-use json::{Normalized, Options, Report, normalize};
+use document::{Normalized, Options, Report, normalize};
 use vendor::Source;
 
 /// What `forge normalize` is given, which says what it does in `main.rs`.
 #[derive(clap::Args)]
 pub struct Args {
-    /// The OpenAPI JSON documents, as paths. A pattern such as `specs/*.json`
-    /// is expanded by the shell. One document is printed to standard output,
+    /// The OpenAPI documents, in YAML or JSON, as paths. A pattern such as
+    /// `specs/*.yaml` is expanded by the shell. Each is written back in the
+    /// syntax it is in. One document is printed to standard output,
     /// with nothing changed, unless `--write` is given. Or - to read one from
     /// standard input and print it.
     #[arg(required = true)]
@@ -149,23 +150,25 @@ fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
 
 /// Rewrites the document read from standard input to standard output.
 fn filter(options: &Options, say: Say) -> Result<(), Err> {
-    let mut json = Vec::new();
-    io::stdin().read_to_end(&mut json)?;
-    document(&json, "stdin", options, say)
+    let mut document = Vec::new();
+    io::stdin().read_to_end(&mut document)?;
+    let syntax = Syntax::of(&document);
+    print_document(&document, syntax, "stdin", options, say)
 }
 
 /// Prints the document in the file to standard output, rewritten, and leaves
 /// the file as it is.
 fn print_file(input: &Input, options: &Options, say: Say) -> Result<(), Err> {
     let name = input.shown.display().to_string();
-    reject_yaml(&input.real).map_err(|err| format!("{name}: {err}"))?;
-    let json = fs::read(&input.real).map_err(|err| format!("{name}: {err}"))?;
-    document(&json, &name, options, say)
+    let document = fs::read(&input.real).map_err(|err| format!("{name}: {err}"))?;
+    let syntax = crate::syntax::of(&input.real, &document);
+    print_document(&document, syntax, &name, options, say)
 }
 
-/// Rewrites `json`, the document called `name`, to standard output.
-fn document(json: &[u8], name: &str, options: &Options, say: Say) -> Result<(), Err> {
-    let normalized = normalize(json, options).map_err(|err| format!("{name}: {err}"))?;
+/// Rewrites `document`, written in `syntax` and called `name`, to standard
+/// output.
+fn print_document(document: &[u8], syntax: Syntax, name: &str, options: &Options, say: Say) -> Result<(), Err> {
+    let normalized = normalize(document, syntax, options).map_err(|err| format!("{name}: {err}"))?;
     if say.check {
         print(name, &normalized.report, say);
         if normalized.report.changed() {
@@ -174,9 +177,9 @@ fn document(json: &[u8], name: &str, options: &Options, say: Say) -> Result<(), 
         return Ok(());
     }
     let mut out = io::stdout().lock();
-    match &normalized.json {
+    match &normalized.document {
         Some(edited) => out.write_all(edited)?,
-        None => out.write_all(json)?,
+        None => out.write_all(document)?,
     }
     // Standard output is held until a line is whole, and what is left at the
     // end, which is all of a document that is one line, is not otherwise
@@ -227,25 +230,13 @@ impl Identity {
     }
 }
 
-/// Refuses the file at `path` if it is YAML, which is not supported yet.
-fn reject_yaml(path: &Path) -> Result<(), Err> {
-    let yaml = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("yml") || extension.eq_ignore_ascii_case("yaml"));
-    if yaml {
-        return Err("YAML is not supported yet: convert the document to JSON first".into());
-    }
-    Ok(())
-}
-
 /// Rewrites the file at `path`, if it has a key to rewrite, and says what it
 /// found, which is all it does when it is only checking.
 fn rewrite(path: &Path, options: &Options, say: Say) -> Result<Report, Err> {
-    reject_yaml(path)?;
-    let json = fs::read(path)?;
-    let Normalized { json, report } = normalize(&json, options)?;
-    if let Some(edited) = &json
+    let document = fs::read(path)?;
+    let syntax = crate::syntax::of(path, &document);
+    let Normalized { document, report } = normalize(&document, syntax, options)?;
+    if let Some(edited) = &document
         && !say.check
     {
         crate::file::replace_in_place(path, edited)?;

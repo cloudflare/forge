@@ -4,8 +4,10 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use forge::Err;
+use forge::{Err, Syntax};
 use serde_json::Value;
+
+use crate::syntax::YamlStyle;
 
 /// Strip a leading UTF-8 BOM, if present.
 pub(super) fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
@@ -40,6 +42,9 @@ impl Format {
 pub struct Document {
     value: Value,
     format: Format,
+    /// How the document is indented, when it is YAML, which it is written
+    /// back in.
+    yaml_style: YamlStyle,
     /// Original input bytes, kept only until the first mutation so a no-op
     /// round-trips byte-identically without re-serializing and a mutated
     /// document releases the raw buffer immediately.
@@ -83,9 +88,14 @@ impl Document {
     pub fn parse(bytes: Vec<u8>, format: Format) -> Result<Document, Err> {
         let (value, format) = parse_value(&bytes, format, "")?;
         let original_len = bytes.len();
+        let yaml_style = match format {
+            Format::Json => YamlStyle::default(),
+            Format::Yaml => YamlStyle::of(&bytes),
+        };
         Ok(Document {
             value,
             format,
+            yaml_style,
             original: Some(bytes),
             original_len,
             mutated: false,
@@ -148,7 +158,8 @@ impl Document {
                 Ok(Cow::Owned(buf))
             }
             Format::Yaml => Ok(Cow::Owned(
-                serde_saphyr::to_string(&self.value)
+                self.yaml_style
+                    .write(&self.value)
                     .map_err(|e| format!("could not serialize YAML: {e}"))?
                     .into_bytes(),
             )),
@@ -156,11 +167,10 @@ impl Document {
     }
 }
 
-fn parse_yaml(bytes: &[u8]) -> Result<Value, serde_saphyr::Error> {
-    // serde-saphyr deserializes directly into any serde type that implements
-    // Deserialize. serde_json::Value (with preserve_order) uses IndexMap
-    // for objects, so key insertion order survives.
-    serde_saphyr::from_slice::<Value>(bytes)
+fn parse_yaml(bytes: &[u8]) -> Result<Value, Err> {
+    // serde_json::Value (with preserve_order) uses IndexMap for objects, so
+    // key insertion order survives.
+    Syntax::Yaml.read(bytes)
 }
 
 pub(super) fn type_name(v: &Value) -> &'static str {

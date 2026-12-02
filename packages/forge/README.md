@@ -4,17 +4,19 @@ Generates SDKs from OpenAPI documents.
 
 ```sh
 npm install --save-dev @cloudflare/forge
-npx forge generate --input openapi.json --target ts --out sdk
+npx forge generate --input openapi.yaml --target ts --out sdk
 ```
 
 Or run it once without installing:
 
 ```sh
-npx @cloudflare/forge generate --input openapi.json --target ts --out sdk
+npx @cloudflare/forge generate --input openapi.yaml --target ts --out sdk
 ```
 
-Pass `--input -` (or `-i -`) to read the document from standard input. Run
-`forge --help` for every option.
+The document can be YAML or JSON. A `.yaml` or `.yml` file is read as YAML
+and a `.json` file as JSON. Any other file, and standard input, is JSON if it
+starts with `{` or `[`, and YAML if not. Pass `--input -` (or `-i -`) to read
+the document from standard input. Run `forge --help` for every option.
 
 ## Reading a document in JavaScript
 
@@ -27,7 +29,7 @@ to WebAssembly, so it needs no binary and no plugin.
 import { readFile } from 'node:fs/promises';
 import { parse } from '@cloudflare/forge';
 
-const forge = parse(await readFile('openapi.json', 'utf8'));
+const forge = parse(await readFile('openapi.yaml', 'utf8'));
 for (const group of forge.groups) {
   for (const method of group.methods) {
     console.log(method.httpMethod, method.path, method.name.camel());
@@ -49,22 +51,22 @@ extensions have no parser effect until they are normalized.
 
 ```sh
 # Print the document with its keys rewritten. Nothing is changed.
-npx forge normalize openapi.json
+npx forge normalize openapi.yaml
 
 # Rewrite the files in place.
-npx forge normalize --write specs/*.json
+npx forge normalize --write specs/*.yaml
 
 # Rewrite only Fern compatibility keys. --from may be repeated.
-npx forge normalize --write --from fern specs/*.json
+npx forge normalize --write --from fern specs/*.yaml
 
 # Keep the old keys beside the native ones, for what still reads them.
-npx forge normalize --write --leave-old-extensions openapi.json
+npx forge normalize --write --leave-old-extensions openapi.yaml
 
 # Write nothing, and fail if anything would be rewritten: for a check in CI.
-npx forge normalize --check specs/*.json
+npx forge normalize --check specs/*.yaml
 
 # Read from standard input and write to standard output.
-cat openapi.json | npx forge normalize -
+cat openapi.yaml | npx forge normalize -
 ```
 
 Without `--write` it changes nothing and prints one document to standard
@@ -73,7 +75,7 @@ rewrite is left as it is, a link is followed and stays a link, and a read-only
 file is left as it is, with an error. Unsupported extensions from the selected
 sources are left unchanged and logged as warnings on standard error (pass
 `--log-level error` to silence them). `--log-level info` says how many times
-each key was rewritten. Documents have to be JSON: YAML is not supported yet.
+each key was rewritten.
 
 By default every compatibility source is normalized. Use `--from cloudflare`,
 `--from fern`, or `--from stainless` to select only that source; repeat `--from`
@@ -93,20 +95,29 @@ What is rewritten:
 <details>
 <summary>Known limitations</summary>
 
-`forge normalize` reads a document as JSON and writes it again, so a file that
-has a key to rewrite is not a minimal edit. The order of its keys is kept.
+`forge normalize` reads a document and writes it again, in the syntax it was
+written in, so a file that has a key to rewrite is not a minimal edit. The
+order of its keys is kept.
 
 - **A key written twice** keeps only its last copy, with no error or warning.
 - **Numbers** that do not fit in 64 bits are rounded (`100000000000000000001`
   becomes `1e+20`), a decimal of more than about 17 digits is shortened, and
   `1E5`, `0.10` and `-0` are written `100000.0`, `0.1` and `-0.0`.
-- **Formatting** is the writer's: the indentation of the first indented line is
-  used for the whole file, arrays and objects on one line are written on
-  several, blank lines, spaces at the end of a line and anything before the
+- **JSON formatting** is the writer's: the indentation of the first indented
+  line is used for the whole file, arrays and objects on one line are written
+  on several, blank lines, spaces at the end of a line and anything before the
   first `{` are dropped, `\r\n` becomes `\n`, and escapes such as `\u00e9` and
   `\/` are written as the characters.
-- **Errors**: JSON with comments, a byte order mark, and a document nested
-  deeper than 128 levels are not read.
+- **YAML formatting** is the writer's too: the indentation of the first nested
+  mapping, and whether sequence items are further in than their key, are used
+  for the whole file. Comments and blank lines are dropped, anchors and aliases
+  are written out in full, flow collections such as `[a, b]` are written as
+  blocks, a string with a line break is written as a `|` block, and any other
+  string on one line. A string that YAML 1.1 or 1.2 would read as something
+  else is double-quoted, such as `"200"`, `"off"`, `"y"` and `"3.0.3"`.
+- **Errors**: JSON with comments, a byte order mark before JSON, a document
+  nested deeper than 128 levels, and a YAML file of more than one document are
+  not read.
 - **Memory**: a document is held in memory at about 6.5 times its size, one file
   at a time.
 
@@ -121,10 +132,10 @@ group path and name forge gives it from `x-forge-group-name`,
 the methods of two versions of a document without naming them itself.
 
 ```sh
-npx forge inspect methods openapi.json
+npx forge inspect methods openapi.yaml
 
 # Other tools' extensions are read only once they are normalized.
-npx forge normalize openapi.json | npx forge inspect methods -
+npx forge normalize openapi.yaml | npx forge inspect methods -
 ```
 
 ```json
@@ -157,14 +168,14 @@ writes it to a file with `--out`.
 npx forge openapi overlay overlay.yaml
 
 # Apply one or more overlays to a spec in order.
-npx forge openapi overlay openapi.json a.yaml b.yaml
+npx forge openapi overlay openapi.yaml a.yaml b.yaml
 
 # Write the merged document to a file (atomic in-place if it names the spec).
-npx forge openapi overlay openapi.json overlay.yaml --out merged.json
+npx forge openapi overlay openapi.yaml overlay.yaml --out merged.yaml
 
 # Pipe the merged spec into `forge generate`.
 npx forge openapi overlay overlay.yaml | npx forge generate --input - --target ts --out sdk
-npx forge openapi overlay openapi.json a.yaml b.yaml | npx forge generate --input - --target ts --out sdk
+npx forge openapi overlay openapi.yaml a.yaml b.yaml | npx forge generate --input - --target ts --out sdk
 ```
 
 See [`docs/openapi/overlay.md`](https://github.com/cloudflare/forge/blob/main/docs/openapi/overlay.md)
@@ -178,7 +189,7 @@ WebAssembly components, so they run anywhere forge does, sandboxed: a plugin
 reads nothing but the document, and its only output is the files it returns.
 
 ```sh
-npx forge generate --input openapi.json --target wasm://plugin.wasm --out sdk
+npx forge generate --input openapi.yaml --target wasm://plugin.wasm --out sdk
 ```
 
 ### Writing one in TypeScript
@@ -225,7 +236,7 @@ Build it, and run it:
 
 ```sh
 npx forge-plugin build plugin.ts -o plugin.wasm
-npx forge generate --input openapi.json --target wasm://plugin.wasm --out sdk
+npx forge generate --input openapi.yaml --target wasm://plugin.wasm --out sdk
 ```
 
 `@cloudflare/forge/plugin` is typed throughout. A type is a union you narrow

@@ -8,7 +8,7 @@
  * ```ts
  * import { parse } from "@cloudflare/forge";
  *
- * const forge = parse(await readFile("openapi.json", "utf8"));
+ * const forge = parse(await readFile("openapi.yaml", "utf8"));
  * for (const group of forge.groups) {
  *   console.log(group.path.join("."), group.methods.map((m) => m.name.camel()));
  * }
@@ -23,14 +23,15 @@ import { type Forge, forgeOf } from './forge.js';
 export type * from './forge.js';
 
 /**
- * Parses the OpenAPI JSON document `json` and returns its forge. Throws with
- * forge's message when forge doesn't read the document, such as one that is
- * not OpenAPI 3.x, or one with two methods of the same name in a group.
+ * Parses the OpenAPI document `document`, written in YAML or JSON, and returns
+ * its forge. It is JSON if it starts with `{` or `[`, and YAML if not. Throws
+ * with forge's message when forge doesn't read the document, such as one that
+ * is not OpenAPI 3.x, or one with two methods of the same name in a group.
  */
-export function parse(json: string): Forge {
+export function parse(document: string): Forge {
   let parsed: ReturnType<typeof parser.parse>;
   try {
-    parsed = parser.parse(json);
+    parsed = parser.parse(document);
   } catch (err) {
     throw new Error(componentMessage(err));
   }

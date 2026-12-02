@@ -9,12 +9,12 @@
 //! library (`@cloudflare/forge`).
 //!
 //! ```text
-//! forge generate --input openapi.json --target ts --out sdk
-//! forge generate --input openapi.json --target capnweb --out server
-//! forge generate --input openapi.json --target mcp --out tools
-//! forge generate --input openapi.json --target wasm://plugin.wasm --out sdk
-//! forge normalize specs/*.json
-//! forge inspect methods openapi.json
+//! forge generate --input openapi.yaml --target ts --out sdk
+//! forge generate --input openapi.yaml --target capnweb --out server
+//! forge generate --input openapi.yaml --target mcp --out tools
+//! forge generate --input openapi.yaml --target wasm://plugin.wasm --out sdk
+//! forge normalize specs/*.yaml
+//! forge inspect methods openapi.yaml
 //! forge openapi overlay <overlay>                      # print or write the merged spec
 //! forge openapi overlay <spec> <overlay>...
 //! ```
@@ -35,6 +35,7 @@ mod log;
 mod mcp;
 mod normalize;
 mod openapi;
+mod syntax;
 mod ts;
 
 /// Generate an SDK, apply an overlay, or run a subcommand.
@@ -73,7 +74,8 @@ enum Command {
     clap::ArgGroup::new("spec_source").required(true).args(["input", "spec"])
 ))]
 struct GenerateArgs {
-    /// The OpenAPI JSON document, or `-` to read it from standard input.
+    /// The OpenAPI document, in YAML or JSON, or `-` to read it from
+    /// standard input.
     #[arg(long, short = 'i', value_name = "SPEC")]
     input: Option<PathBuf>,
     /// Deprecated: pass the document with `--input` (or `-i`) instead.
@@ -223,17 +225,18 @@ fn run_plugin(plugin: &impl Plugin, spec: &Path, out: &Path) -> Result<(), Err> 
     forge::write(out, plugin.generate(&read(spec)?)?)
 }
 
-/// Reads the document at `path`, or from standard input when `path` is `-`.
+/// Reads the document at `path`, or from standard input when `path` is `-`,
+/// in the syntax [`syntax::of`] says it is in.
 fn read(path: &Path) -> Result<Forge, Err> {
     let parse = || -> Result<Forge, Err> {
-        let json = if path == Path::new("-") {
-            let mut json = Vec::new();
-            io::stdin().read_to_end(&mut json)?;
-            json
+        let document = if path == Path::new("-") {
+            let mut document = Vec::new();
+            io::stdin().read_to_end(&mut document)?;
+            document
         } else {
             fs::read(path)?
         };
-        Ok(serde_json::from_slice(&json)?)
+        syntax::of(path, &document).read(&document)
     };
     parse().map_err(|err| format!("{}: {err}", path.display()).into())
 }

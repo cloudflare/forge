@@ -57,6 +57,39 @@ const COMPATIBILITY: &str = r##"{
   }
 }"##;
 
+/// [`FERN`], in YAML, indented by four spaces, with a comment and items
+/// further in than their key.
+const FERN_YAML: &str = r#"# The pets.
+openapi: "3.0.3"
+info:
+    title: t
+    version: "1"
+paths:
+    /a:
+        get:
+            x-fern-sdk-group-name:
+                - a
+            x-fern-sdk-method-name: get
+            responses:
+                "204":
+                    description: ok
+"#;
+
+/// [`FERN_YAML`], normalized.
+const NATIVE_YAML: &str = r#"openapi: "3.0.3"
+info:
+    title: t
+    version: "1"
+paths:
+    /a:
+        get:
+            x-forge-group-name: a
+            x-forge-method-name: get
+            responses:
+                "204":
+                    description: ok
+"#;
+
 /// A folder of its own to write files in, which is empty.
 fn dir(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("normalize").join(name);
@@ -388,19 +421,118 @@ fn check_on_standard_input_writes_nothing_and_fails_when_there_is_something_to_r
 }
 
 #[test]
-fn a_yaml_file_is_an_error_and_is_not_reported_as_native() {
+fn a_yaml_file_is_rewritten_in_place_as_yaml_indented_as_it_was() {
     let dir = dir("yaml");
-    for name in ["spec.yml", "spec.YAML"] {
-        fs::write(dir.join(name), "openapi: 3.0.3\nx-fern-ignore: true\n").unwrap();
+    for name in ["spec.yaml", "spec.yml", "spec.YAML"] {
         let file = dir.join(name);
+        fs::write(&file, FERN_YAML).unwrap();
 
         let out = rewrite(&[file.to_str().unwrap()], "");
 
-        let err = failed(&out);
-        assert!(err.contains("YAML is not supported yet"), "{name}: {err}");
-        assert!(err.contains(name), "{name}: {err}");
-        assert!(!err.contains("unchanged"), "{name}: {err}");
+        succeeded(&out);
+        assert_eq!(fs::read_to_string(&file).unwrap(), NATIVE_YAML, "{name}");
+        assert!(
+            text(&out.stderr).contains("rewrote 2 keys"),
+            "{name}: {}",
+            text(&out.stderr)
+        );
     }
+}
+
+#[test]
+fn a_yaml_file_is_named_by_its_extension_and_standard_input_by_its_content() {
+    let dir = dir("yaml-named");
+    let json = dir.join("spec.json");
+    fs::write(&json, FERN_YAML).unwrap();
+    let other = dir.join("spec.openapi");
+    fs::write(&other, FERN_YAML).unwrap();
+
+    let json_out = rewrite(&[json.to_str().unwrap()], "");
+    let other_out = rewrite(&[other.to_str().unwrap()], "");
+    let stdin = normalize(&["-"], FERN_YAML);
+
+    let err = failed(&json_out);
+    assert!(
+        err.contains("spec.json: expected value at line 1 column 1"),
+        "a .json file is JSON: {err}"
+    );
+    succeeded(&other_out);
+    assert_eq!(fs::read_to_string(&other).unwrap(), NATIVE_YAML);
+    succeeded(&stdin);
+    assert_eq!(text(&stdin.stdout), NATIVE_YAML);
+}
+
+#[test]
+fn normalized_yaml_is_read_by_forge_as_the_json_is() {
+    let out = normalize(&["-"], FERN_YAML);
+    succeeded(&out);
+
+    let yaml: Forge = forge::Syntax::Yaml.read(&out.stdout).unwrap();
+    let json: Forge = serde_json::from_str(NATIVE).unwrap();
+    let names = |forge: &Forge| -> Vec<String> {
+        forge
+            .groups()
+            .flat_map(|group| group.methods())
+            .map(|method| {
+                format!(
+                    "{:?}.{}",
+                    method.group().path().map(Name::kebab).collect::<Vec<_>>(),
+                    method.name().kebab()
+                )
+            })
+            .collect()
+    };
+    assert_eq!(names(&yaml), names(&json));
+    assert_eq!(names(&yaml), ["[\"a\"].get"]);
+}
+
+#[test]
+fn a_yaml_file_that_needs_nothing_is_left_as_it_is_with_its_comments() {
+    let dir = dir("yaml-native");
+    let file = dir.join("spec.yaml");
+    let content = format!("# Kept.\n{NATIVE_YAML}");
+    fs::write(&file, &content).unwrap();
+
+    let out = rewrite(&[file.to_str().unwrap()], "");
+    let printed = normalize(&[file.to_str().unwrap()], "");
+
+    succeeded(&out);
+    assert_eq!(fs::read_to_string(&file).unwrap(), content);
+    succeeded(&printed);
+    assert_eq!(text(&printed.stdout), content);
+}
+
+#[test]
+fn check_reads_yaml_and_writes_nothing() {
+    let dir = dir("yaml-check");
+    let file = dir.join("spec.yaml");
+    fs::write(&file, FERN_YAML).unwrap();
+
+    let out = normalize(&["--check", file.to_str().unwrap()], "");
+
+    assert!(
+        failed(&out).contains("spec.yaml: would rewrite 2 keys"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), FERN_YAML);
+}
+
+#[test]
+fn a_yaml_file_that_is_not_yaml_is_an_error_that_says_where() {
+    let dir = dir("yaml-invalid");
+    let file = dir.join("spec.yaml");
+    let content = "openapi: 3.0.3\npaths:\n  /a: [\n";
+    fs::write(&file, content).unwrap();
+
+    let out = rewrite(&[file.to_str().unwrap()], "");
+
+    let err = failed(&out);
+    assert!(
+        err.contains("spec.yaml: unclosed bracket '[' at line 3, column 7"),
+        "{err}"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), content);
 }
 
 #[test]

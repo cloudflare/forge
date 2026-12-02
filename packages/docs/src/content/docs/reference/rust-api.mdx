@@ -27,18 +27,27 @@ The following table lists the Cargo features provided by `cloudflare-forge`:
 
 | Feature | Default | Enables |
 | --- | --- | --- |
-| `cli` | Yes | The `forge` CLI binary. Disable with `default-features = false` when embedding Forge as a library. |
+| `cli` | Yes | The `forge` CLI binary. Disable with `default-features = false` when embedding Forge as a library. Enables `yaml`. |
+| `yaml` | No | `forge::Syntax`, which reads a document written in YAML or JSON. |
 | `wasm` | No | `forge::wasm`, which executes WebAssembly plugins using Wasmtime. |
-| `library` | No | The WebAssembly Interface Type (WIT) `library` world compiled by `@cloudflare/forge` for [`parse`](/guides/parse/). Adds no public Rust API. |
+| `library` | No | The WebAssembly Interface Type (WIT) `library` world compiled by `@cloudflare/forge` for [`parse`](/guides/parse/). Enables `yaml`, and adds no other public Rust API. |
 
 ## Read a document
 
-`Forge` implements `serde::Deserialize` for supported JSON OpenAPI inputs. Linking runs during deserialization, returning all errors one per line if validation fails. For accepted formats, refer to [Input support](/start/input-support/).
+`Forge` implements `serde::Deserialize`, so it reads a supported OpenAPI document in any Serde format. Linking runs during deserialization, returning all errors one per line if validation fails. For accepted formats, refer to [Input support](/start/input-support/).
 
 Deserialize a document into `Forge` with `serde_json`:
 
 ```rust
 let forge: forge::Forge = serde_json::from_slice(&bytes)?;
+```
+
+With the `yaml` feature, `Syntax` reads YAML or JSON the way the `forge` command does. `Syntax::of` says which syntax a document is in: JSON if it starts with `{` or `[`, and YAML if not. `read` reads it, and an error says the line and column:
+
+```rust
+use forge::{Forge, Syntax};
+
+let forge: Forge = Syntax::of(&bytes).read(&bytes)?;
 ```
 
 ## The model

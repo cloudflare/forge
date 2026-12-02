@@ -22,6 +22,15 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
   body, response or media type on its own part. A schema's extensions
   include those of the schemas Forge reads in place with it, nearest
   first, with each key kept once per schema it is on.
+- OpenAPI documents in YAML. `forge generate`, `forge inspect methods`,
+  `forge normalize` and `parse` from `@cloudflare/forge` read YAML as well
+  as JSON. A `.yaml` or `.yml` file is YAML and a `.json` file is JSON; any
+  other file, standard input and the text given to `parse` are JSON if they
+  start with `{` or `[`, and YAML if not. YAML is read as YAML 1.2, so only
+  `true` and `false` are booleans, and an error says its line and column.
+  `forge normalize` writes a YAML document back as YAML, indented as it
+  was. In Rust, the `yaml` feature adds `forge::Syntax`, which reads a
+  document in either syntax.
 
 ### Deprecated
 
@@ -34,6 +43,12 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
   `field-info`, `model-info`, `body-info`, `response-info` and
   `content-info` have an `extensions` field. Rebuild WebAssembly plugins
   against the new WIT.
+
+### Fixed
+
+- `forge openapi overlay` reads a YAML spec as YAML 1.2, so `off`, `on`,
+  `yes` and `no` stay strings instead of becoming booleans, and reads specs
+  of more than 250,000 nodes. It writes YAML back indented as it was.
 
 ## [0.4.0] - 2026-11-30
 
