@@ -72,7 +72,8 @@ approved zone mapping.
 ## Project ownership
 
 - `astro.config.mjs` installs Nimbus with the spec source, the API entry from
-  `forgeApi()`, its transform `prepareForgeSpec`, and the Cloudflare adapter. API pages render on request. It lists the icons the site
+  `forgeApi()`, its transform `prepareForgeSpec`, and the Cloudflare adapter with
+  its cache provider. API pages render on request (see [Caching](#caching)). It lists the icons the site
   uses, so only those reach the Worker; add an icon there before using it.
 - `src/forge-api.ts` builds the `astro-fern` content and prepares the spec, as
   above. `src/cloudflare.ts` holds the execution targets, snippets, and routing
@@ -91,7 +92,8 @@ approved zone mapping.
   the records a search index loads: `src/search-manifest.ts` turns each
   product, resource, and operation page of Nimbus's API model into one.
 - `src/middleware.ts` 302s the URLs in `.forge/redirects.json` to their pages,
-  and 301s the retired Stainless site's URLs.
+  and 301s the retired Stainless site's URLs. It marks rendered pages for
+  caching with `src/page-cache.ts`.
 - `src/stainless-redirects.ts` plans the Stainless redirects and resolves them
   per request.
 - `src/command-reference/`, `src/command-sidebar.ts` and `src/pages/tooling/` own
@@ -233,6 +235,27 @@ Agent routes:
 /api/llms-full.txt
 /api/zero-trust/devices/ip-profiles/methods/list/index.md
 ```
+
+## Caching
+
+Pages render in the Worker on the first request, and Cloudflare's Worker cache
+serves them after that. `src/middleware.ts` caches every successful `GET` or
+`HEAD` response that sets no `Cache-Control` or cookie of its own: the API and
+command pages, their Markdown versions and `llms.txt`. It sets two headers, from
+`src/page-cache.ts`:
+
+- `Cloudflare-CDN-Cache-Control: public, max-age=3600, stale-while-revalidate=86400`,
+  through Astro's route cache (`cacheCloudflare()` in `astro.config.mjs`, which
+  also turns on `cache` for the Worker). Cloudflare keeps the page for an hour,
+  then serves it for a day while it renders it again. The edge reads this header
+  and removes it before the response leaves.
+- `Cache-Control: public, max-age=600, s-maxage=3600, stale-while-revalidate=86400`
+  for browsers, the header of the API pages on developers.cloudflare.com.
+
+Each Worker version has its own cache, so a deploy starts with an empty cache
+and never serves pages that link to an older build's assets. Redirects and
+errors are not cached. Routes that set their own `Cache-Control`, such as the
+share cards, keep it.
 
 ## Share cards
 

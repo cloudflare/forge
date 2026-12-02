@@ -65,6 +65,38 @@ test.describe('routes', () => {
   }
 });
 
+test.describe('caching', () => {
+  const browser = 'public, max-age=600, s-maxage=3600, stale-while-revalidate=86400';
+  const edge = 'public, max-age=3600, stale-while-revalidate=86400';
+
+  for (const path of [
+    '/api/',
+    operation,
+    `${operation}index.md`,
+    '/api/llms.txt',
+    '/api/tooling/d1/migrations/list/',
+  ]) {
+    test(`${path} is cached at the edge and in the browser`, async ({ request }) => {
+      const headers = (await request.get(path)).headers();
+      expect(headers['cache-control']).toBe(browser);
+      expect(headers['cloudflare-cdn-cache-control']).toBe(edge);
+    });
+  }
+
+  for (const path of ['/api/resources/zones/', '/api/resources/nope/']) {
+    test(`${path} is not cached at the edge`, async ({ request }) => {
+      const headers = (await request.get(path, { maxRedirects: 0 })).headers();
+      expect(headers['cloudflare-cdn-cache-control']).toBe('no-store');
+    });
+  }
+
+  test('a share card renders its page, and keeps its own caching', async ({ request }) => {
+    const headers = (await request.get('/api/og/zones.png')).headers();
+    expect(headers['cache-control']).toBe('public, max-age=300');
+    expect(headers['cloudflare-cdn-cache-control']).toBe('no-store');
+  });
+});
+
 test("home keeps its title and description, opens with its hero, and keeps the sidebar's top entries", async ({
   page,
 }) => {
