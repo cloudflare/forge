@@ -25,10 +25,10 @@ OpenAPI-to-OpenAPI transforms run as separate commands and functions upstream of
 - [`forge openapi overlay`](/reference/cli/#forge-openapi-overlay): Applies OpenAPI Overlay documents to a specification.
 - **Future transforms**: Upcoming document transforms, such as bundling external `$ref` files into one document, follow the same composable pattern.
 
-In the CLI, transform commands print to standard output by default so you can pipe them into `forge generate -`:
+In the CLI, transform commands print to standard output by default so you can pipe them into `forge generate --input -`:
 
 ```sh
-forge openapi overlay openapi.json patch.yaml | forge normalize - | forge generate - --target ts --out sdk
+forge openapi overlay openapi.json patch.yaml | forge normalize - | forge generate --input - --target ts --out sdk
 ```
 
 Keeping preparation outside the core parser keeps the model pure and filesystem-free across the CLI, the Rust library, and the WebAssembly package.

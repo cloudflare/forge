@@ -96,7 +96,7 @@ This document defines one group, `pets`, with three methods. The `delete` method
 
 Run the built-in `ts` target plugin:
 
-<PackageManagers type="exec" pkg="forge" args="generate openapi.json --target ts --out sdk" />
+<PackageManagers type="exec" pkg="forge" args="generate --input openapi.json --target ts --out sdk" />
 
 Forge writes one directory per group and a small runtime in `_/`. The root `client.ts` exposes a property for each top-level group, `pets/client.ts` contains `list`, `create`, and `delete`, and `pets/models.ts` contains `Pet` and `NewPet`:
 
@@ -180,7 +180,7 @@ The built-in `mcp` target plugin generates tools for a [Model Context Protocol](
 
 Run the `mcp` target:
 
-<PackageManagers type="exec" pkg="forge" args="generate openapi.json --target mcp --out tools" />
+<PackageManagers type="exec" pkg="forge" args="generate --input openapi.json --target mcp --out tools" />
 
 Forge writes the tool definitions and runtime helpers, and you wire them into your server:
 

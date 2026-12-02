@@ -18,7 +18,7 @@ Install `@cloudflare/forge` from npm and pin an exact version in `package.json`.
     "@cloudflare/forge": "0.3.0"
   },
   "scripts": {
-    "generate": "rm -rf sdk && forge generate openapi.json --target ts --out sdk"
+    "generate": "rm -rf sdk && forge generate --input openapi.json --target ts --out sdk"
   }
 }
 ```
@@ -67,7 +67,7 @@ When generating with a custom plugin, compile the plugin in the same CI job befo
 
 ```yaml
       - run: npx forge-plugin build plugins/docs.ts --out plugins/docs.wasm
-      - run: rm -rf docs/api && npx forge generate openapi.json --target wasm://plugins/docs.wasm --out docs/api
+      - run: rm -rf docs/api && npx forge generate --input openapi.json --target wasm://plugins/docs.wasm --out docs/api
 ```
 
 For a Rust WebAssembly plugin, run `rustup target add wasm32-wasip2` before compiling.
@@ -88,7 +88,7 @@ export FORGE_BINARY=/path/to/forge
 
 Then run `forge generate` through your package manager:
 
-<PackageManagers type="exec" pkg="forge" args="generate openapi.json --target ts --out sdk" />
+<PackageManagers type="exec" pkg="forge" args="generate --input openapi.json --target ts --out sdk" />
 
 ## Related resources
 

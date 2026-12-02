@@ -9,6 +9,11 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
 
 ### Added
 
+- `forge generate --input <SPEC>` (short form `-i`) names the OpenAPI
+  document explicitly, matching the convention used by `openapi-generator`
+  and `swagger-codegen`. The positional argument still works but prints a
+  deprecation warning on standard error and will be removed in a future
+  release.
 - `extensions()` and `extension(name)` on `Forge`, `Field`, `Model`,
   `Body`, `Response` and `Content`, in Rust and JavaScript. Every `x-` key
   that Forge does not read itself is kept on the part of the model it
@@ -17,6 +22,11 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
   body, response or media type on its own part. A schema's extensions
   include those of the schemas Forge reads in place with it, nearest
   first, with each key kept once per schema it is on.
+
+### Deprecated
+
+- Passing the OpenAPI document to `forge generate` as a positional
+  argument. Use `--input <SPEC>` (or `-i <SPEC>`) instead.
 
 ### Changed
 

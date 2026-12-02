@@ -2,9 +2,9 @@
 //! transforms (such as `overlay`, and future transforms like bundling).
 //!
 //! Each subcommand produces a prepared OpenAPI document that can be written
-//! with `--out` or piped into `forge generate -` or `forge inspect`. Future
-//! spec families (AsyncAPI, GraphQL) will live alongside `openapi` so the
-//! top-level command namespace stays flat.
+//! with `--out` or piped into `forge generate --input -` or `forge inspect`.
+//! Future spec families (AsyncAPI, GraphQL) will live alongside `openapi` so
+//! the top-level command namespace stays flat.
 
 mod overlay;
 

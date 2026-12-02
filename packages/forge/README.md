@@ -4,16 +4,16 @@ Generates SDKs from OpenAPI documents.
 
 ```sh
 npm install --save-dev @cloudflare/forge
-npx forge generate openapi.json --target ts --out sdk
+npx forge generate --input openapi.json --target ts --out sdk
 ```
 
 Or run it once without installing:
 
 ```sh
-npx @cloudflare/forge generate openapi.json --target ts --out sdk
+npx @cloudflare/forge generate --input openapi.json --target ts --out sdk
 ```
 
-Pass `-` instead of a path to read the document from standard input. Run
+Pass `--input -` (or `-i -`) to read the document from standard input. Run
 `forge --help` for every option.
 
 ## Reading a document in JavaScript
@@ -161,8 +161,8 @@ npx forge openapi overlay openapi.json a.yaml b.yaml
 npx forge openapi overlay openapi.json overlay.yaml --out merged.json
 
 # Pipe the merged spec into `forge generate`.
-npx forge openapi overlay overlay.yaml | npx forge generate - --target ts --out sdk
-npx forge openapi overlay openapi.json a.yaml b.yaml | npx forge generate - --target ts --out sdk
+npx forge openapi overlay overlay.yaml | npx forge generate --input - --target ts --out sdk
+npx forge openapi overlay openapi.json a.yaml b.yaml | npx forge generate --input - --target ts --out sdk
 ```
 
 See [`docs/openapi/overlay.md`](https://github.com/cloudflare/forge/blob/main/docs/openapi/overlay.md)
@@ -176,7 +176,7 @@ WebAssembly components, so they run anywhere forge does, sandboxed: a plugin
 reads nothing but the document, and its only output is the files it returns.
 
 ```sh
-npx forge generate openapi.json --target wasm://plugin.wasm --out sdk
+npx forge generate --input openapi.json --target wasm://plugin.wasm --out sdk
 ```
 
 ### Writing one in TypeScript
@@ -223,7 +223,7 @@ Build it, and run it:
 
 ```sh
 npx forge-plugin build plugin.ts -o plugin.wasm
-npx forge generate openapi.json --target wasm://plugin.wasm --out sdk
+npx forge generate --input openapi.json --target wasm://plugin.wasm --out sdk
 ```
 
 `@cloudflare/forge/plugin` is typed throughout. A type is a union you narrow

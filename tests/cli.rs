@@ -51,27 +51,30 @@ fn failure(out: Output) -> String {
 
 #[test]
 fn flags_are_required() {
-    let err = failure(generate(&["-"], SPEC));
+    let err = failure(generate(&["--input", "-"], SPEC));
     assert!(err.contains("--target <TARGET>"), "{err}");
     assert!(err.contains("--out <OUT>"), "{err}");
 }
 
 #[test]
 fn unknown_target() {
-    let err = failure(generate(&["-", "--target", "go", "--out", "sdk"], SPEC));
+    let err = failure(generate(&["--input", "-", "--target", "go", "--out", "sdk"], SPEC));
     assert!(err.contains("invalid value 'go'"), "{err}");
     assert!(err.contains("possible values: ts, capnweb"), "{err}");
 }
 
 #[test]
 fn missing_spec() {
-    let err = failure(generate(&["missing.json", "--target", "ts", "--out", "sdk"], ""));
+    let err = failure(generate(
+        &["--input", "missing.json", "--target", "ts", "--out", "sdk"],
+        "",
+    ));
     assert!(err.starts_with("forge: missing.json: "), "{err}");
 }
 
 #[test]
 fn invalid_spec() {
-    let err = failure(generate(&["-", "--target", "ts", "--out", "sdk"], "{"));
+    let err = failure(generate(&["--input", "-", "--target", "ts", "--out", "sdk"], "{"));
     assert!(err.starts_with("forge: -: "), "{err}");
 }
 
@@ -79,7 +82,10 @@ fn invalid_spec() {
 fn ts() {
     let out = std::env::temp_dir().join(format!("forge-cli-ts-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);
-    let result = generate(&["-", "--target", "ts", "--out", out.to_str().unwrap()], SPEC);
+    let result = generate(
+        &["--input", "-", "--target", "ts", "--out", out.to_str().unwrap()],
+        SPEC,
+    );
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     for name in [
         "index.ts",
@@ -103,7 +109,10 @@ fn ts() {
 fn capnweb() {
     let out = std::env::temp_dir().join(format!("forge-cli-capnweb-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);
-    let result = generate(&["-", "--target", "capnweb", "--out", out.to_str().unwrap()], SPEC);
+    let result = generate(
+        &["--input", "-", "--target", "capnweb", "--out", out.to_str().unwrap()],
+        SPEC,
+    );
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     for name in ["index.ts", "options.ts", "server.ts", "a/index.ts", "a/server.ts"] {
         assert!(out.join(name).is_file(), "{name} is missing");
@@ -114,6 +123,43 @@ fn capnweb() {
         "{server}"
     );
     std::fs::remove_dir_all(&out).unwrap();
+}
+
+/// The short form `-i` is an alias for `--input`.
+#[test]
+fn short_input_flag() {
+    let out = std::env::temp_dir().join(format!("forge-cli-i-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    let result = generate(&["-i", "-", "--target", "ts", "--out", out.to_str().unwrap()], SPEC);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(out.join("index.ts").is_file());
+    std::fs::remove_dir_all(&out).unwrap();
+}
+
+/// The positional spec still works, with a deprecation warning on stderr.
+#[test]
+fn positional_spec_is_deprecated_but_still_works() {
+    let out = std::env::temp_dir().join(format!("forge-cli-positional-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    let result = generate(&["-", "--target", "ts", "--out", out.to_str().unwrap()], SPEC);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let stderr = String::from_utf8(result.stderr).unwrap();
+    assert!(
+        stderr.contains("positional") && stderr.contains("deprecated") && stderr.contains("--input"),
+        "{stderr}"
+    );
+    assert!(out.join("index.ts").is_file());
+    std::fs::remove_dir_all(&out).unwrap();
+}
+
+/// Passing both `--input` and the positional spec is an error.
+#[test]
+fn input_and_positional_conflict() {
+    let err = failure(generate(
+        &["other.json", "--input", "-", "--target", "ts", "--out", "sdk"],
+        SPEC,
+    ));
+    assert!(err.contains("cannot be used"), "{err}");
 }
 
 /// `forge` with no arguments prints the top-level help on stdout and exits
