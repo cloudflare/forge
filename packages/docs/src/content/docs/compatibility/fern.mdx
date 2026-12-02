@@ -98,7 +98,7 @@ Forge rewrites a key only in locations where Forge reads its replacement. The sa
 
 ## Other Fern extensions
 
-Other Fern extensions, such as `x-fern-pagination` and `x-fern-examples`, remain in the document unchanged. Forge does not interpret them, but passes them through to plugins like any other unread `x-` extension so custom plugins can inspect them.
+Other Fern extensions, such as `x-fern-pagination` and `x-fern-examples`, remain in the document unchanged. `forge normalize` logs a warning on standard error with the occurrence count for each unsupported Fern extension it encounters (pass `--log-level error` to silence warnings). Forge does not interpret them, but passes them through to plugins like any other unread `x-` extension so custom plugins can inspect them.
 
 To request native support for another Fern extension, [open an issue](https://github.com/cloudflare/forge/issues/new) describing the extension and the generated behavior you need.
 

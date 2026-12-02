@@ -274,4 +274,8 @@ fn print(name: &str, report: &Report, say: Say) {
             }
         }
     }
+    for (key, &count) in &report.unsupported {
+        let occurrences = plural(count, "occurrence", "occurrences");
+        crate::log::warn!("{name}: unsupported extension {key} ({count} {occurrences}), left unchanged");
+    }
 }

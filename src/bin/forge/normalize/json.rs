@@ -38,6 +38,9 @@ pub(super) struct Report {
     /// How many times each key was rewritten, or removed because a native key
     /// already said the same thing.
     pub(super) migrated: BTreeMap<String, usize>,
+    /// How many times each unsupported key of a selected compatibility source
+    /// was seen and left unchanged.
+    pub(super) unsupported: BTreeMap<String, usize>,
     details: BTreeMap<Detail, usize>,
 }
 
@@ -61,6 +64,10 @@ impl Report {
         if let Some(detail) = change.detail {
             *self.details.entry(detail).or_insert(0) += 1;
         }
+    }
+
+    pub(super) fn record_unsupported(&mut self, key: &str) {
+        *self.unsupported.entry(key.to_owned()).or_insert(0) += 1;
     }
 }
 

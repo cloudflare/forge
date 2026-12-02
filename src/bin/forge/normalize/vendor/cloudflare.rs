@@ -9,6 +9,10 @@ impl Source for Cloudflare {
         "cloudflare"
     }
 
+    fn owns(&self, key: &str) -> bool {
+        key == "x-sensitive"
+    }
+
     fn schema(&self, key: &str) -> Option<&dyn Normalize> {
         match key {
             "x-sensitive" => Some(&"x-forge-sensitive"),
