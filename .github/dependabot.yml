@@ -1,46 +1,46 @@
 version: 2
 
 updates:
-  - package-ecosystem: "npm"
-    directory: "/"
+  - package-ecosystem: 'npm'
+    directory: '/'
     schedule:
-      interval: "weekly"
+      interval: 'weekly'
     commit-message:
-      prefix: "chore(deps)"
+      prefix: 'chore(deps)'
     groups:
       npm:
         applies-to: version-updates
-        patterns: ["*"]
+        patterns: ['*']
       npm-security:
         applies-to: security-updates
-        patterns: ["*"]
+        patterns: ['*']
 
-  - package-ecosystem: "cargo"
+  - package-ecosystem: 'cargo'
     directories:
-      - "/"
-      - "/tests/wasm/ts"
+      - '/'
+      - '/tests/wasm/ts'
     schedule:
-      interval: "weekly"
+      interval: 'weekly'
     commit-message:
-      prefix: "chore(deps)"
+      prefix: 'chore(deps)'
     groups:
       cargo:
         applies-to: version-updates
-        patterns: ["*"]
+        patterns: ['*']
       cargo-security:
         applies-to: security-updates
-        patterns: ["*"]
+        patterns: ['*']
 
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: 'github-actions'
+    directory: '/'
     schedule:
-      interval: "weekly"
+      interval: 'weekly'
     commit-message:
-      prefix: "chore(deps)"
+      prefix: 'chore(deps)'
     groups:
       github-actions:
         applies-to: version-updates
-        patterns: ["*"]
+        patterns: ['*']
       github-actions-security:
         applies-to: security-updates
-        patterns: ["*"]
+        patterns: ['*']
