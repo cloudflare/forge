@@ -1,0 +1,170 @@
+//! Which syntax a document is read in, and how YAML is written back in the
+//! style it was read in.
+
+use std::path::Path;
+
+use forge::{Err, Syntax};
+use serde::Serialize;
+use serde_saphyr::SerializerOptions;
+
+/// Returns the syntax of `document`, read from `path`: YAML for a `.yaml` or
+/// `.yml` file, JSON for a `.json` file, and otherwise, as for standard
+/// input, what [`Syntax::of`] says.
+pub fn of(path: &Path, document: &[u8]) -> Syntax {
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    match extension {
+        Some(extension) if extension.eq_ignore_ascii_case("yaml") || extension.eq_ignore_ascii_case("yml") => {
+            Syntax::Yaml
+        }
+        Some(extension) if extension.eq_ignore_ascii_case("json") => Syntax::Json,
+        _ => Syntax::of(document),
+    }
+}
+
+/// How a YAML document is indented, so that it is written back as it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct YamlStyle {
+    /// The spaces a nested mapping is indented by.
+    indent: usize,
+    /// Whether the items of a sequence in a mapping are at the indentation
+    /// of its key, as in `tags:\n- a`, or further in, as in `tags:\n  - a`.
+    compact_lists: bool,
+}
+
+impl Default for YamlStyle {
+    fn default() -> YamlStyle {
+        YamlStyle {
+            indent: 2,
+            compact_lists: false,
+        }
+    }
+}
+
+impl YamlStyle {
+    /// Returns the style of `document`, as its first nested mapping and its
+    /// first sequence in a mapping are written. One it doesn't have is
+    /// written as the default has it: two spaces, and items further in.
+    pub fn of(document: &[u8]) -> YamlStyle {
+        let text = String::from_utf8_lossy(document);
+        let lines: Vec<(usize, &str)> = text
+            .lines()
+            .map(|line| {
+                let content = line.trim_start_matches(' ');
+                (line.len() - content.len(), content.trim_end())
+            })
+            .filter(|(_, content)| !content.is_empty() && !content.starts_with('#'))
+            .collect();
+        let (mut indent, mut compact_lists) = (None, None);
+        for pair in lines.windows(2) {
+            let [(parent, key), (child, content)] = [pair[0], pair[1]];
+            // An item's key is further in than its mapping, by the `- `.
+            if !key.ends_with(':') || key.starts_with("- ") {
+                continue;
+            }
+            let item = content == "-" || content.starts_with("- ");
+            if item && compact_lists.is_none() && child >= parent {
+                compact_lists = Some(child == parent);
+            }
+            if !item && indent.is_none() && child > parent {
+                indent = Some(child - parent);
+            }
+            if indent.is_some() && compact_lists.is_some() {
+                break;
+            }
+        }
+        let default = YamlStyle::default();
+        YamlStyle {
+            indent: indent
+                .filter(|indent| (1..=64).contains(indent))
+                .unwrap_or(default.indent),
+            compact_lists: compact_lists.unwrap_or(default.compact_lists),
+        }
+    }
+
+    /// Writes `value` as a YAML document in this style. A string with a line
+    /// break is written as a literal block (`|`), and any other string on one
+    /// line, quoted only when YAML 1.1 or 1.2 would read it as something
+    /// else, such as `"200"` or `"off"`.
+    pub fn write(self, value: &impl Serialize) -> Result<String, Err> {
+        let mut options = SerializerOptions::default();
+        options.indent_step = self.indent;
+        options.compact_list_indent = self.compact_lists;
+        options.folded_wrap_chars = usize::MAX;
+        Ok(serde_saphyr::to_string_with_options(value, options)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    #[test]
+    fn the_extension_says_which_syntax_a_file_is_in_before_its_content_does() {
+        assert_eq!(of(Path::new("a.yaml"), b"{}"), Syntax::Yaml);
+        assert_eq!(of(Path::new("a.YML"), b"{}"), Syntax::Yaml);
+        assert_eq!(of(Path::new("a.json"), b"openapi: 3.1.0"), Syntax::Json);
+        assert_eq!(of(Path::new("a.txt"), b"openapi: 3.1.0"), Syntax::Yaml);
+        assert_eq!(of(Path::new("-"), b" {}"), Syntax::Json);
+        assert_eq!(of(Path::new("-"), b"openapi: 3.1.0"), Syntax::Yaml);
+    }
+
+    #[test]
+    fn the_style_is_that_of_the_first_nested_mapping_and_sequence() {
+        let style = |document: &str| YamlStyle::of(document.as_bytes());
+        assert_eq!(
+            style("a:\n    b: 1\ntags:\n- x\n"),
+            YamlStyle {
+                indent: 4,
+                compact_lists: true
+            }
+        );
+        assert_eq!(
+            style("# a: comment\na:\n\n   b:\n     - x\n"),
+            YamlStyle {
+                indent: 3,
+                compact_lists: false
+            }
+        );
+        assert_eq!(
+            style("description: |\n      text\na:\n  b: 1\n"),
+            YamlStyle {
+                indent: 2,
+                compact_lists: false
+            }
+        );
+        assert_eq!(
+            style("tags:\n- name: a\n  x:\n      y: 1\n"),
+            YamlStyle {
+                indent: 4,
+                compact_lists: true
+            }
+        );
+        assert_eq!(style("{}"), YamlStyle::default());
+    }
+
+    #[test]
+    fn yaml_is_written_in_the_style_and_reads_back_as_it_was() {
+        let long = ["word"; 40].join(" ");
+        let value = json!({
+            "openapi": "3.1.0",
+            "paths": {"/a": {"get": {
+                "tags": ["a", "off", "200", "null", "#x"],
+                "description": "Two\nlines.\n",
+                "long": long,
+                "responses": {"200": {"description": "ok"}},
+                "x-empty": {}
+            }}}
+        });
+        let style = YamlStyle {
+            indent: 4,
+            compact_lists: true,
+        };
+        let yaml = style.write(&value).unwrap();
+        assert_eq!(YamlStyle::of(yaml.as_bytes()), style, "{yaml}");
+        assert!(yaml.contains("description: |\n"), "{yaml}");
+        assert!(yaml.contains(&format!("long: {long}\n")), "{yaml}");
+        assert_eq!(Syntax::Yaml.read::<Value>(yaml.as_bytes()).unwrap(), value, "{yaml}");
+    }
+}

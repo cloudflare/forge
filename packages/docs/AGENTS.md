@@ -103,6 +103,12 @@ Rules:
   `LinkCard`, `Steps`, `Tabs`, `PackageManagers`, and the rest from `nimbus-docs add`). A site
   component needs a reason no Nimbus component meets, written in the README's table of changes.
 - **Commands are `<PackageManagers>`.** Never hard-code `npm install` or `npx`.
+- **OpenAPI examples are YAML.** Most people write their OpenAPI documents in YAML, so example
+  documents, snippets and file names (`openapi.yaml`, `test/fixtures/*.yaml`) are YAML unless there
+  is a specific reason not to, such as a format that is always JSON (`package.json`, MCP client
+  config, `forge inspect` output) or Rust code that deserializes with `serde_json`. Write keys and
+  strings plain, and quote only what YAML would otherwise read as something else (`"200"`,
+  `"#/components/schemas/Pet"`, `"null"`).
 - **Don't remove `<AgentDirective />` from `BaseLayout.astro`.** It points agents at `/llms.txt`.
 
 - **Other generators live under Compatibility Modes.** Forge's own conventions (methods named by a

@@ -14,12 +14,10 @@ An operation under `paths` becomes a method when it defines an `operationId` in 
 
 The following operation creates `accounts.members.list`:
 
-```json
-"/accounts/{account_id}/members": {
-  "get": {
-    "operationId": "accounts.members.list"
-  }
-}
+```yaml
+/accounts/{account_id}/members:
+  get:
+    operationId: accounts.members.list
 ```
 
 You can also name a method with `x-forge-method-name` and `x-forge-group-name` without changing `operationId`. An operation with neither `operationId` nor `x-forge-method-name`, or with `x-forge-skip: true`, does not become a method. Forge skips it without error and does not build its parameters, request body, or responses, which makes incremental adoption straightforward on large documents.
@@ -45,15 +43,13 @@ Forge sorts groups and methods by name at every level so the model stays determi
 
 Because groups have no dedicated OpenAPI object, group descriptions come from `x-forge-commands` at the document root. Each entry describes a top-level group with a `description` and optional nested `groups`:
 
-```json
-"x-forge-commands": {
-  "accounts": {
-    "description": "Manage accounts.",
-    "groups": {
-      "members": { "description": "People with access to an account." }
-    }
-  }
-}
+```yaml
+x-forge-commands:
+  accounts:
+    description: Manage accounts.
+    groups:
+      members:
+        description: People with access to an account.
 ```
 
 A dotted key addresses a nested group from any parent level: `"accounts.members"` at the root describes the same group as `members` nested under `accounts`. Forge ignores entries for groups that do not exist and reports an error if two entries describe the same group.
@@ -62,13 +58,12 @@ A dotted key addresses a nested group from any parent level: `"accounts.members"
 
 Sometimes a single HTTP operation maps to multiple methods. For example, `PATCH /scripts/{id}/status` might appear as `scripts.status.edit` in an SDK and also as `scripts.pause` and `scripts.resume` in a CLI. Use `x-forge-aliases` to declare an array of alias objects, each with its own `operationId` or `x-forge-method-name`:
 
-```json
-"patch": {
-  "x-forge-aliases": [
-    { "operationId": "scripts.status.edit" },
-    { "operationId": "scripts.pause", "x-forge-hidden": true }
-  ]
-}
+```yaml
+patch:
+  x-forge-aliases:
+    - operationId: scripts.status.edit
+    - operationId: scripts.pause
+      x-forge-hidden: true
 ```
 
 When an operation defines `x-forge-aliases`, its own `operationId` does not create a method. Only the aliases become methods. Each alias defines its own name, availability, hidden flag, confirmation prompt, and custom extensions, inheriting **none** of them from the parent operation. All aliases share the operation's HTTP method, path, parameters, body, and responses. An empty `x-forge-aliases` array creates no methods.
@@ -90,11 +85,12 @@ Method metadata tells targets how to present and guard an operation without chan
 
 Forge passes every unread `x-` key on an operation or alias through to plugins in the order written. Plugins can read custom metadata without changing Forge itself:
 
-```json
-"get": {
-  "operationId": "zones.list",
-  "x-my-cli": { "aliases": ["ls"], "table": ["id", "name", "status"] }
-}
+```yaml
+get:
+  operationId: zones.list
+  x-my-cli:
+    aliases: [ls]
+    table: [id, name, status]
 ```
 
 A plugin reads the value with `method.extension("x-my-cli")`, which returns the JSON value or nothing. Unread extensions on parameters, bodies, responses, media types, and schemas also pass through on the corresponding field, body, response, content, or model. Extensions on path items are not kept. For the full table, refer to [Extensions for plugins](/openapi/extensions/#extensions-for-plugins).

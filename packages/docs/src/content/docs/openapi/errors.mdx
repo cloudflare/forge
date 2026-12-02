@@ -14,16 +14,16 @@ After fixing an issue, rerun the same `forge` command. A valid document writes i
 
 Forge reports two categories of document errors:
 
-- **Reading errors**: Structural JSON issues such as invalid syntax, wrong value types, or duplicate keys. Forge stops at the first reading error and prints its line and column. Reading errors are checked across the entire document, including skipped operations.
+- **Reading errors**: Structural issues such as invalid YAML or JSON syntax, wrong value types, or duplicate keys. Forge stops at the first reading error and prints its line and column. Reading errors are checked across the entire document, including skipped operations.
 
   ```text
-  forge: openapi.json: invalid type: string "yes", expected a boolean at line 1 column 198
+  forge: openapi.yaml: invalid boolean (strict mode expects true/false) at line 9, column 19
   ```
 
 - **Linking errors**: Semantic issues such as broken `$ref` pointers, unsupported parameter styles, or duplicate method names. Forge collects all linking errors in one pass and prints one per line, prefixed with the operation, schema, or server location. Linking errors are checked only on active methods and reachable schemas.
 
   ```text
-  forge: openapi.json: GET /b: method "list" is also GET /a in the same group
+  forge: openapi.yaml: GET /b: method "list" is also GET /a in the same group
   GET /c: $ref "#/components/parameters/Nope" points to nothing
   schema "U": fields "user_id" and "userId" have equal names
   ```
@@ -38,7 +38,9 @@ The following table covers errors in top-level document structure, version, and 
 | --- | --- |
 | `the document has no openapi version: only OpenAPI 3.0, 3.1 and 3.2 are read` | **Cause**: The `openapi` key is missing (for example, a Swagger 2.0 document). **Fix**: Convert the document to OpenAPI 3.0, 3.1, or 3.2. |
 | `openapi version "3.3.0" is not read: only OpenAPI 3.0, 3.1 and 3.2 are` | **Cause**: The document declares an unsupported OpenAPI version. **Fix**: Use OpenAPI 3.0, 3.1, or 3.2 and update the `openapi` field accordingly. |
-| `EOF while parsing a value at line 2 column 0` | **Cause**: The input is invalid JSON or is formatted as YAML. **Fix**: Fix the JSON syntax or convert YAML to JSON before running Forge. |
+| `unclosed bracket '[' at line 8, column 13` | **Cause**: The input is not valid YAML, such as a truncated file. **Fix**: Fix the syntax at the reported line and column. |
+| `EOF while parsing an object at line 2 column 0` | **Cause**: The input is not valid JSON, such as a truncated file. A file named `.json` is always read as JSON. **Fix**: Fix the syntax at the reported line and column, or rename a YAML file to `.yaml`. |
+| `a second YAML document starts at line 3, column 1: only one is read` | **Cause**: The file has more than one YAML document, separated by `---`. **Fix**: Keep one document per file. |
 | `server url "https://{region}.x.com": variable "region" is not defined` | **Cause**: The first server URL references a template variable missing from its `variables` map. **Fix**: Declare the variable with a `default` value. |
 
 ### Method errors
@@ -60,7 +62,7 @@ The following table covers `$ref` resolution errors:
 | Message | Cause and fix |
 | --- | --- |
 | `$ref "#/components/parameters/Nope" points to nothing` | **Cause**: The reference contains a typo or points to a removed component. **Fix**: Correct the pointer path or restore the missing component. |
-| `$ref "other.json#/X" is to another document, which is not covered` | **Cause**: Forge accepts one self-contained document and does not read external files. **Fix**: Bundle external references into a single JSON document before running Forge (for example, with Redocly `bundle`). |
+| `$ref "other.yaml#/X" is to another document, which is not covered` | **Cause**: Forge accepts one self-contained document and does not read external files. **Fix**: Bundle external references into a single document before running Forge (for example, with Redocly `bundle`). |
 | `$ref "#/paths/..." is not covered: only $refs into components.schemas are` | **Cause**: A schema references another section of the document instead of `components.schemas`. **Fix**: Move the shared schema into `components.schemas` and update the `$ref`. |
 | `$ref "..." is not covered: only $refs to components.parameters are` | **Cause**: A parameter, request body, response, or path item references a mismatched component section. **Fix**: Move the target into its matching section (such as `components.parameters`) and update the `$ref`. |
 

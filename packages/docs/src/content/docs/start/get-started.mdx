@@ -15,79 +15,87 @@ Generate a TypeScript SDK and Model Context Protocol (MCP) tools from a small Op
 
 ## 1. Write a document
 
-Forge reads OpenAPI 3.0, 3.1, and 3.2 in JSON format. Each operation you want in an SDK needs a **group** and a **method name**. Both come from the operation's `operationId` in `<group>.<method>` format. For example, `pets.list` creates the `list` method in the `pets` group, which becomes `client.pets.list()` in the SDK. An `operationId` without a dot, such as `listPets`, belongs to the root group (`client.listPets()`).
+Forge reads OpenAPI 3.0, 3.1, and 3.2 in YAML or JSON. Each operation you want in an SDK needs a **group** and a **method name**. Both come from the operation's `operationId` in `<group>.<method>` format. For example, `pets.list` creates the `list` method in the `pets` group, which becomes `client.pets.list()` in the SDK. An `operationId` without a dot, such as `listPets`, belongs to the root group (`client.listPets()`).
 
-Save the following OpenAPI document as `openapi.json`:
+Save the following OpenAPI document as `openapi.yaml`:
 
-```json title="openapi.json"
-{
-  "openapi": "3.1.0",
-  "info": { "title": "Pet Store", "version": "1.0.0" },
-  "servers": [{ "url": "https://api.example.com/v1" }],
-  "paths": {
-    "/pets": {
-      "get": {
-        "operationId": "pets.list",
-        "summary": "List pets",
-        "parameters": [{ "name": "limit", "in": "query", "schema": { "type": "integer" } }],
-        "responses": {
-          "200": {
-            "description": "The pets.",
-            "content": {
-              "application/json": {
-                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Pet" } }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "operationId": "pets.create",
-        "summary": "Add a pet",
-        "requestBody": {
-          "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewPet" } } }
-        },
-        "responses": {
-          "201": {
-            "description": "The pet.",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Pet" } } }
-          }
-        }
-      }
-    },
-    "/pets/{pet_id}": {
-      "delete": {
-        "operationId": "pets.delete",
-        "x-forge-require-confirmation": "This deletes the pet.",
-        "summary": "Delete a pet",
-        "parameters": [
-          { "name": "pet_id", "in": "path", "required": true, "schema": { "type": "string" } }
-        ],
-        "responses": { "204": { "description": "Deleted." } }
-      }
-    }
-  },
-  "components": {
-    "schemas": {
-      "Pet": {
-        "type": "object",
-        "description": "A pet in the store.",
-        "required": ["id", "name"],
-        "properties": {
-          "id": { "type": "string", "readOnly": true },
-          "name": { "type": "string" },
-          "born_at": { "type": "string", "format": "date-time" }
-        }
-      },
-      "NewPet": {
-        "type": "object",
-        "required": ["name"],
-        "properties": { "name": { "type": "string" } }
-      }
-    }
-  }
-}
+```yaml title="openapi.yaml"
+openapi: 3.1.0
+info:
+  title: Pet Store
+  version: 1.0.0
+servers:
+  - url: https://api.example.com/v1
+paths:
+  /pets:
+    get:
+      operationId: pets.list
+      summary: List pets
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: The pets.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Pet"
+    post:
+      operationId: pets.create
+      summary: Add a pet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewPet"
+      responses:
+        "201":
+          description: The pet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pet"
+  /pets/{pet_id}:
+    delete:
+      operationId: pets.delete
+      x-forge-require-confirmation: This deletes the pet.
+      summary: Delete a pet
+      parameters:
+        - name: pet_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted.
+components:
+  schemas:
+    Pet:
+      type: object
+      description: A pet in the store.
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          readOnly: true
+        name:
+          type: string
+        born_at:
+          type: string
+          format: date-time
+    NewPet:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
 ```
 
 This document defines one group, `pets`, with three methods. The `delete` method also sets `x-forge-require-confirmation`, which the MCP target converts into a destructive hint.
@@ -96,7 +104,7 @@ This document defines one group, `pets`, with three methods. The `delete` method
 
 Run the built-in `ts` target plugin:
 
-<PackageManagers type="exec" pkg="forge" args="generate openapi.json --target ts --out sdk" />
+<PackageManagers type="exec" pkg="forge" args="generate openapi.yaml --target ts --out sdk" />
 
 Forge writes one directory per group and a small runtime in `_/`. The root `client.ts` exposes a property for each top-level group, `pets/client.ts` contains `list`, `create`, and `delete`, and `pets/models.ts` contains `Pet` and `NewPet`:
 
@@ -180,7 +188,7 @@ The built-in `mcp` target plugin generates tools for a [Model Context Protocol](
 
 Run the `mcp` target:
 
-<PackageManagers type="exec" pkg="forge" args="generate openapi.json --target mcp --out tools" />
+<PackageManagers type="exec" pkg="forge" args="generate openapi.yaml --target mcp --out tools" />
 
 Forge writes the tool definitions and runtime helpers, and you wire them into your server:
 

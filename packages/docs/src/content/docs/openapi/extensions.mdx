@@ -10,7 +10,7 @@ Forge extensions add generation controls and metadata that standard OpenAPI fiel
 
 Forge reads only the native `x-forge-*` extensions listed on this page. To rewrite extensions from supported third-party generators into native Forge extensions, run [`forge normalize`](/reference/cli/#forge-normalize) and refer to **Compatibility Modes** in the sidebar.
 
-Any extension value with the wrong JSON type (such as a string where a boolean is expected) causes a reading error regardless of where it appears in the document.
+Any extension value with the wrong type (such as a string where a boolean is expected) causes a reading error regardless of where it appears in the document.
 
 The following table summarizes every extension Forge reads:
 
@@ -39,9 +39,9 @@ Overrides the method name and group path without modifying `operationId`. `x-for
 
 Both take effect together when `x-forge-method-name` is non-empty: if `x-forge-group-name` is omitted, the method belongs to the root group. When `x-forge-method-name` is absent or `""`, Forge ignores `x-forge-group-name` and reads both names from `operationId`. For details, refer to [Groups and methods](/concepts/groups-and-methods/).
 
-```json
-"x-forge-group-name": "accounts.members",
-"x-forge-method-name": "list"
+```yaml
+x-forge-group-name: accounts.members
+x-forge-method-name: list
 ```
 
 ### x-forge-skip
@@ -62,8 +62,8 @@ Set to `true` (boolean) to hide the method from listings such as CLI help while 
 
 Provides a confirmation prompt (string) to display before executing destructive or irreversible operations:
 
-```json
-"x-forge-require-confirmation": "This deletes the zone and every record in it."
+```yaml
+x-forge-require-confirmation: This deletes the zone and every record in it.
 ```
 
 Forge keeps the string verbatim. An empty string (`""`) indicates that confirmation is required without additional text. The MCP target marks the tool destructive and appends this prompt to the tool description.
@@ -72,15 +72,15 @@ Forge keeps the string verbatim. An empty string (`""`) indicates that confirmat
 
 Exposes a single HTTP operation as multiple methods. Accepts an array of alias objects, each defining its own `operationId` or `x-forge-method-name`:
 
-```json
-"patch": {
-  "operationId": "workers.scripts.status.edit",
-  "x-forge-aliases": [
-    { "operationId": "workers.scripts.edit" },
-    { "operationId": "workers.scripts.pause", "x-forge-hidden": true }
-  ],
-  "requestBody": { "...": "..." }
-}
+```yaml
+patch:
+  operationId: workers.scripts.status.edit
+  x-forge-aliases:
+    - operationId: workers.scripts.edit
+    - operationId: workers.scripts.pause
+      x-forge-hidden: true
+  requestBody:
+    # ...
 ```
 
 When `x-forge-aliases` is present, the operation's own `operationId` does not create a method. Each alias specifies its own `operationId`, `x-forge-hidden`, `x-forge-require-confirmation`, and custom extensions, inheriting **none** of them from the parent operation. All aliases share the operation's HTTP method, path, parameters, body, and responses.
@@ -97,8 +97,10 @@ Each alias is treated as an independent method in its target group for [model pl
 
 Any other `x-` key on an operation or alias passes through to plugins as raw JSON in declaration order:
 
-```json
-"x-my-cli": { "aliases": ["ls"], "columns": ["id", "name"] }
+```yaml
+x-my-cli:
+  aliases: [ls]
+  columns: [id, name]
 ```
 
 Plugins read the value by name:
@@ -115,8 +117,12 @@ If a key appears more than once in the same object, Forge keeps the last value a
 
 Overrides the parameter's field name (string) in the model while keeping `name` unchanged on the wire:
 
-```json
-{ "name": "page_size", "in": "query", "x-forge-parameter-name": "limit", "schema": { "type": "integer" } }
+```yaml
+name: page_size
+in: query
+x-forge-parameter-name: limit
+schema:
+  type: integer
 ```
 
 ## On schemas
@@ -143,16 +149,15 @@ Set to `true` (boolean) on a property schema to omit the property from its enclo
 
 Provides descriptions for groups, which have no dedicated OpenAPI object. Each key names a top-level group with a `description` and optional nested `groups`:
 
-```json
-"x-forge-commands": {
-  "accounts": {
-    "description": "Manage accounts.",
-    "groups": {
-      "members": { "description": "People with access to an account." }
-    }
-  },
-  "dns.records": { "description": "DNS records of a zone." }
-}
+```yaml
+x-forge-commands:
+  accounts:
+    description: Manage accounts.
+    groups:
+      members:
+        description: People with access to an account.
+  dns.records:
+    description: DNS records of a zone.
 ```
 
 Dotted keys address nested groups relative to their location: `"dns.records"` at the root and `records` inside `dns.groups` describe the same group. Keys match groups by word-based `Name` equality. Duplicate descriptions for the same group produce an error. Entries for nonexistent groups are ignored.
@@ -182,19 +187,25 @@ Extensions on inline schemas attach to the enclosing field, model, or content. T
 
 In the following example, each extension lands on a different part of the model:
 
-```json
-"Monitor": {
-  "type": "object",
-  "x-table": "monitors",
-  "properties": {
-    "method": { "$ref": "#/components/schemas/Method", "x-label": "Method" },
-    "namespace_id": {
-      "allOf": [{ "$ref": "#/components/schemas/Id" }, { "type": "string", "x-mode": "computed" }]
-    }
-  }
-},
-"Method": { "type": "string", "x-mode": "computed_optional" },
-"Id": { "type": "string", "x-format": "hex" }
+```yaml
+Monitor:
+  type: object
+  x-table: monitors
+  properties:
+    method:
+      $ref: "#/components/schemas/Method"
+      x-label: Method
+    namespace_id:
+      allOf:
+        - $ref: "#/components/schemas/Id"
+        - type: string
+          x-mode: computed
+Method:
+  type: string
+  x-mode: computed_optional
+Id:
+  type: string
+  x-format: hex
 ```
 
 The following table shows where each extension attaches:
