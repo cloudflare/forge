@@ -1,89 +1,89 @@
 ---
 title: Install Forge
-description: Install Forge with your package manager, or build it from source, and check that it runs.
+description: Install Forge with your package manager or build it from source, then verify that the CLI runs.
 content_type: how-to
 sidebar:
   order: 3
 ---
 
-Forge is one native binary. Install it with your package manager, or build it from source.
+Forge ships as a single native binary. You can install it with your package manager or build it from source.
 
-## With a package manager
+## Install with a package manager
 
-The `@cloudflare/forge` package on npm installs a prebuilt binary for the current platform and a
-small launcher that runs it. Install the current release as a development dependency:
+The `@cloudflare/forge` npm package installs a prebuilt binary for your platform and a small launcher script.
 
-<PackageManagers pkg="@cloudflare/forge" dev />
+1. Install `@cloudflare/forge` as a development dependency:
 
-Check that it runs, through your package manager:
+   <PackageManagers pkg="@cloudflare/forge" dev />
 
-<PackageManagers type="exec" pkg="forge" args="--version" />
+2. Verify the installation by printing the CLI version:
 
-It prints the installed version.
+   <PackageManagers type="exec" pkg="forge" args="--version" />
 
-### Preview builds
+   The command prints the installed Forge version.
 
-To test an unreleased change, install a preview from [pkg.pr.new](https://pkg.pr.new). Preview
-builds contain all six platform binaries in one package, and are installed by URL. The newest build
-of `main` is:
+### Install a preview build
 
-<PackageManagers pkg="https://pkg.pr.new/cloudflare/forge/@cloudflare/forge@main" dev />
+To test an unreleased change, install a preview build from [pkg.pr.new](https://pkg.pr.new). Preview builds bundle all six platform binaries into one package and install by URL.
 
-Every build can be installed in three ways, each a suffix on
-`https://pkg.pr.new/cloudflare/forge/@cloudflare/forge`:
+1. Install the latest build from `main`:
 
-| Suffix      | Installs                                                  |
-| ----------- | --------------------------------------------------------- |
-| `@main`     | The newest build of `main`.                               |
-| `@<number>` | The newest build of pull request `<number>`.              |
-| `@<sha>`    | The build of one commit, which never changes. Pin this one. |
+   <PackageManagers pkg="https://pkg.pr.new/cloudflare/forge/@cloudflare/forge@main" dev />
 
-The package has the binaries for these platforms. The Linux ones are statically linked against
-musl, so they run on any distribution, Alpine included, and the Windows ones do not need the Visual
-C++ Redistributable.
+2. Choose a different suffix on `https://pkg.pr.new/cloudflare/forge/@cloudflare/forge` if you need a specific pull request or commit. The following table lists each supported suffix:
 
-| Platform       | Rust target                  |
-| -------------- | ---------------------------- |
-| macOS, Apple   | `aarch64-apple-darwin`       |
-| macOS, Intel   | `x86_64-apple-darwin`        |
-| Linux, arm64   | `aarch64-unknown-linux-musl` |
-| Linux, x64     | `x86_64-unknown-linux-musl`  |
-| Windows, arm64 | `aarch64-pc-windows-msvc`    |
-| Windows, x64   | `x86_64-pc-windows-msvc`     |
+| Suffix | Installs |
+| --- | --- |
+| `@main` | The latest build of `main`. |
+| `@<number>` | The latest build of pull request `<number>`. |
+| `@<sha>` | The immutable build for one commit. Pin this suffix for reproducible builds. |
 
-<Aside type="note" title="Installing a tarball">
-In the repository, `just build <target>` (or `just build-all`, or `just fetch <run>` for a CI run's)
-puts release binaries in `target/binaries/`, and `just pack --bundled` packs them into one tarball
-in `packages/forge/dist/`, the same bundled package preview builds use. Install it by path, or
-reference it as `"file:../cloudflare-forge-<version>.tgz"` in `devDependencies`:
+### Supported platforms
+
+The npm package includes binaries for the following platforms. Linux binaries are statically linked against musl, so they run on any distribution including Alpine. Windows binaries do not require the Visual C++ Redistributable.
+
+| Platform | Rust target |
+| --- | --- |
+| macOS, Apple | `aarch64-apple-darwin` |
+| macOS, Intel | `x86_64-apple-darwin` |
+| Linux, arm64 | `aarch64-unknown-linux-musl` |
+| Linux, x64 | `x86_64-unknown-linux-musl` |
+| Windows, arm64 | `aarch64-pc-windows-msvc` |
+| Windows, x64 | `x86_64-pc-windows-msvc` |
+
+<Aside type="note" title="Install a local tarball">
+In the Forge repository, run `just build <target>` (or `just build-all`, or `just fetch <run>` for a continuous integration run) to place release binaries in `target/binaries/`. Then run `just pack --bundled` to build a single tarball in `packages/forge/dist/`, matching the layout of preview builds. Install the tarball by path or reference it as `"file:../cloudflare-forge-<version>.tgz"` in `devDependencies`:
 
 <PackageManagers pkg="/path/to/cloudflare-forge-<version>.tgz" dev />
 </Aside>
 
-## From source
+## Build from source
 
-Forge is a Rust crate. The repository pins its toolchain in `rust-toolchain.toml`, so `rustup`
-installs the right one on first build.
+Forge is a Rust crate. The repository pins its toolchain in `rust-toolchain.toml`, so `rustup` installs the matching version automatically on your first build.
 
-```sh
-git clone https://github.com/cloudflare/forge.git
-cd forge
-cargo build --release --features wasm
-./target/release/forge --version
-```
+1. Clone the repository and build the release binary with WebAssembly plugin support:
 
-The last command prints the installed version.
+   ```sh
+   git clone https://github.com/cloudflare/forge.git
+   cd forge
+   cargo build --release --features wasm
+   ```
 
-The `wasm` feature is what lets the command run [WebAssembly plugins](/plugins/overview/). It adds
-[Wasmtime](https://wasmtime.dev) to the build, so it is off by default. Without it,
-`--target wasm://...` fails with a message telling you to rebuild with `--features wasm`. The
-package's binaries are always built with it.
+2. Verify the binary by printing its version:
+
+   ```sh
+   ./target/release/forge --version
+   ```
+
+   The command prints the installed Forge version.
+
+The `wasm` feature enables [WebAssembly plugins](/plugins/overview/). Because it adds [Wasmtime](https://wasmtime.dev) to the build, it is disabled by default. Without it, `--target wasm://...` fails and instructs you to rebuild with `--features wasm`. Prebuilt npm binaries always include the `wasm` feature.
 
 ## Related resources
 
-- [About Forge](/start/about/): what Forge is, and the model every output shares.
-- [CLI](/reference/cli/): every command and option.
+- For an overview of Forge and its shared API model, refer to [About Forge](/start/about/).
+- For all CLI commands and options, refer to [CLI](/reference/cli/).
 
 ## Next steps
 
-- [Get started](/start/get-started/): generate a TypeScript SDK and MCP tools from a small document.
+- To generate a TypeScript SDK and MCP tools from a sample document, refer to [Get started](/start/get-started/).

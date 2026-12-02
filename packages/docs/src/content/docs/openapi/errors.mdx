@@ -1,124 +1,120 @@
 ---
 title: Troubleshooting OpenAPI documents
-description: Fix the common errors Forge reports in an OpenAPI document, by message, and the errors a plugin can report.
+description: Diagnose and fix common reading, linking, and plugin errors reported by Forge, organized by exact error message.
 content_type: troubleshooting
 sidebar:
   order: 5
 ---
 
-Forge checks the document before any plugin runs, and never generates from a document with errors.
-Every error starts with `forge: ` and the path of the document (`-` for standard input), and the
-command exits with status 1.
+Forge validates your OpenAPI document before running any plugin and never writes files when errors exist. Every error line begins with `forge: ` followed by the document path (`-` for standard input), and the command exits with status `1`.
 
-After a fix, run the same `forge` command again. A document with no errors generates its files, prints
-nothing, and exits with status 0.
+After fixing an issue, rerun the same `forge` command. A valid document writes its output files, prints nothing, and exits with status `0`.
 
-## Two kinds
+## Error categories
 
-**Reading errors** are about the shape of the JSON: a value of the wrong type, invalid JSON, a key
-written twice. Forge stops at the first one, and says where it is:
+Forge reports two categories of document errors:
 
-```text
-forge: openapi.json: invalid type: string "yes", expected a boolean at line 1 column 198
-```
+- **Reading errors**: Structural JSON issues such as invalid syntax, wrong value types, or duplicate keys. Forge stops at the first reading error and prints its line and column. Reading errors are checked across the entire document, including skipped operations.
 
-The line and column point into the file. These are caught anywhere in the document, including in
-operations that are not methods.
+  ```text
+  forge: openapi.json: invalid type: string "yes", expected a boolean at line 1 column 198
+  ```
 
-**Linking errors** are about meaning: a `$ref` to nothing, an unsupported style, two methods with one
-name. Forge collects all of them, and prints one per line, each starting with where it is: the
-operation's HTTP method and path, a schema's name, or a server:
+- **Linking errors**: Semantic issues such as broken `$ref` pointers, unsupported parameter styles, or duplicate method names. Forge collects all linking errors in one pass and prints one per line, prefixed with the operation, schema, or server location. Linking errors are checked only on active methods and reachable schemas.
 
-```text
-forge: openapi.json: GET /b: method "list" is also GET /a in the same group
-GET /c: $ref "#/components/parameters/Nope" points to nothing
-schema "U": fields "user_id" and "userId" have equal names
-```
-
-These are only reported for the parts Forge builds: methods, and the schemas they use.
+  ```text
+  forge: openapi.json: GET /b: method "list" is also GET /a in the same group
+  GET /c: $ref "#/components/parameters/Nope" points to nothing
+  schema "U": fields "user_id" and "userId" have equal names
+  ```
 
 ## Common errors
 
-### The document
+### Document errors
+
+The following table covers errors in top-level document structure, version, and servers:
 
 | Message | Cause and fix |
 | --- | --- |
-| `the document has no openapi version: only OpenAPI 3.0, 3.1 and 3.2 are read` | No `openapi` key, as in a Swagger 2.0 document. Convert it to OpenAPI 3. |
-| `openapi version "3.3.0" is not read: only OpenAPI 3.0, 3.1 and 3.2 are` | A version Forge does not read. Use a 3.0, 3.1 or 3.2 document, or set `openapi` to the 3.x version the document follows. |
-| `EOF while parsing a value at line 2 column 0` | The file is not valid JSON, or is YAML. Forge reads JSON only. Correct the JSON syntax, or convert YAML to JSON. |
-| `server url "https://{region}.x.com": variable "region" is not defined` | The first server's URL uses a variable its `variables` does not declare. Add it, with a `default`. |
+| `the document has no openapi version: only OpenAPI 3.0, 3.1 and 3.2 are read` | **Cause**: The `openapi` key is missing (for example, a Swagger 2.0 document). **Fix**: Convert the document to OpenAPI 3.0, 3.1, or 3.2. |
+| `openapi version "3.3.0" is not read: only OpenAPI 3.0, 3.1 and 3.2 are` | **Cause**: The document declares an unsupported OpenAPI version. **Fix**: Use OpenAPI 3.0, 3.1, or 3.2 and update the `openapi` field accordingly. |
+| `EOF while parsing a value at line 2 column 0` | **Cause**: The input is invalid JSON or is formatted as YAML. **Fix**: Fix the JSON syntax or convert YAML to JSON before running Forge. |
+| `server url "https://{region}.x.com": variable "region" is not defined` | **Cause**: The first server URL references a template variable missing from its `variables` map. **Fix**: Declare the variable with a `default` value. |
 
-### Methods
+### Method errors
 
-| Message | Cause and fix |
-| --- | --- |
-| `method "list" is also GET /a in the same group` | Two operations, or aliases, have equal method names in one group. Names are compared as words, so `pets.list_all` and `pets.listAll` collide too. Rename one. |
-| `operationId has a group name with no letters or digits` | An empty or symbol-only part before the last dot, as in `a..b.list`. Give every part a letter or digit, as in `a.b.list`. |
-| `operationId has a method name with no letters or digits` | Nothing usable after the last dot, as in `pets.`. Add the method name, as in `pets.list`. |
-| `x-forge-aliases[0]: operationId has a group name with no letters or digits` | The same, in the alias at that position. Fix that alias's `operationId`. |
-| `two entries in x-forge-commands have the name "records"` | The same group is described twice, for example as `dns.records` and as `records` under `dns`. Keep one. |
-
-### References
+The following table covers errors in method names, groups, aliases, and `x-forge-commands`:
 
 | Message | Cause and fix |
 | --- | --- |
-| `$ref "#/components/parameters/Nope" points to nothing` | A typo, or a component that was removed. Correct the path, or add the component it names. |
-| `$ref "other.json#/X" is to another document, which is not covered` | Forge reads one document. Bundle external references into it first, with a tool such as Redocly's `bundle`. |
-| `$ref "#/paths/..." is not covered: only $refs into components.schemas are` | A schema that refers into another part of the document. Move the schema into `components.schemas` and refer to it there. |
-| `$ref "..." is not covered: only $refs to components.parameters are` | A parameter, request body, response or path item refers to another kind of component. Move what it refers to into its own kind, such as `components.parameters`, and refer to it there. |
+| `method "list" is also GET /a in the same group` | **Cause**: Two operations or aliases resolve to the same word-based method name within one group (such as `pets.list_all` and `pets.listAll`). **Fix**: Rename one operation or alias. |
+| `operationId has a group name with no letters or digits` | **Cause**: A segment before the last dot is empty or contains only symbols (such as `a..b.list`). **Fix**: Ensure every group segment contains at least one letter or digit (such as `a.b.list`). |
+| `operationId has a method name with no letters or digits` | **Cause**: The segment after the last dot is empty or contains only symbols (such as `pets.`). **Fix**: Provide a method name containing letters or digits (such as `pets.list`). |
+| `x-forge-aliases[0]: operationId has a group name with no letters or digits` | **Cause**: The alias at the reported array index has an empty or symbol-only group segment. **Fix**: Update that alias's `operationId`. |
+| `two entries in x-forge-commands have the name "records"` | **Cause**: The same group is defined twice (for example, both as `dns.records` and as `records` under `dns`). **Fix**: Remove the duplicate entry. |
 
-### Parameters
+### Reference errors
 
-| Message | Cause and fix |
-| --- | --- |
-| `query parameter "f" has style "deepObject", which is not covered: only form is` | Only the default styles are covered: `form` for the query, `simple` for the path and headers. Use the default style, or leave the operation out with `x-forge-skip` until it is covered. |
-| `query parameter "f" has content, which is not covered: only schema is` | Path, query and header parameters described by `content` instead of `schema` are not covered yet. Use `schema`. An `in: querystring` parameter is the exception: it is read from `content`. |
-
-### Schemas
+The following table covers `$ref` resolution errors:
 
 | Message | Cause and fix |
 | --- | --- |
-| `fields "user_id" and "userId" have equal names` | Two properties that would be one identifier in every language. Skip one with `x-forge-skip`, or rename it with `x-forge-property-name`. |
-| `invalid value: integer -1, expected a non-negative integer` | `maxItems` is negative. Set it to 0 or more, or remove it. |
+| `$ref "#/components/parameters/Nope" points to nothing` | **Cause**: The reference contains a typo or points to a removed component. **Fix**: Correct the pointer path or restore the missing component. |
+| `$ref "other.json#/X" is to another document, which is not covered` | **Cause**: Forge accepts one self-contained document and does not read external files. **Fix**: Bundle external references into a single JSON document before running Forge (for example, with Redocly `bundle`). |
+| `$ref "#/paths/..." is not covered: only $refs into components.schemas are` | **Cause**: A schema references another section of the document instead of `components.schemas`. **Fix**: Move the shared schema into `components.schemas` and update the `$ref`. |
+| `$ref "..." is not covered: only $refs to components.parameters are` | **Cause**: A parameter, request body, response, or path item references a mismatched component section. **Fix**: Move the target into its matching section (such as `components.parameters`) and update the `$ref`. |
 
-## Errors from plugins
+### Parameter errors
 
-A plugin can fail too, after the document checked out. Its message is printed as it is, and the
-plugin's documentation says what it means:
+The following table covers unsupported parameter styles and encodings:
+
+| Message | Cause and fix |
+| --- | --- |
+| `query parameter "f" has style "deepObject", which is not covered: only form is` | **Cause**: Forge supports only default styles (`form` for query parameters, `simple` for path and header parameters). **Fix**: Switch to the default style, or exclude the operation temporarily with `x-forge-skip: true`. |
+| `query parameter "f" has content, which is not covered: only schema is` | **Cause**: Path, query, and header parameters using `content` instead of `schema` are not supported yet (only `in: querystring` uses `content`). **Fix**: Describe the parameter with `schema`, or exclude the operation with `x-forge-skip: true`. |
+
+### Schema errors
+
+The following table covers schema field collisions and constraint errors:
+
+| Message | Cause and fix |
+| --- | --- |
+| `fields "user_id" and "userId" have equal names` | **Cause**: Two properties normalize to the same word-based `Name` and would collide in every target language. **Fix**: Exclude one property with `x-forge-skip: true` or rename it with `x-forge-property-name`. |
+| `invalid value: integer -1, expected a non-negative integer` | **Cause**: `maxItems` (or `minItems`) is negative. **Fix**: Set the value to `0` or higher, or remove the keyword. |
+
+## Plugin errors
+
+Plugins can also report errors after document validation succeeds. Forge prints plugin messages verbatim and writes no files. Refer to the plugin's documentation to resolve target-specific errors:
 
 ```text
 forge: the document has no methods
 ```
 
-The next two are bugs in the plugin, so fix the plugin, or report them to its author.
+The following two errors indicate bugs in the plugin itself. Fix the plugin or report the error to its maintainer.
 
-A path that would escape the output directory is caught by Forge, whatever the plugin:
+Forge rejects any returned file path that would escape `--out`:
 
 ```text
 forge: "../evil.txt" is not a relative path with `/` separators
 ```
 
-So is a plugin that returns two files with one path:
+Forge also rejects duplicate output file paths returned in the same run:
 
 ```text
 forge: "index.ts" is generated more than once
 ```
 
-Nothing is written when a plugin fails.
+Nothing is written to disk when a plugin fails.
 
-## Still stuck
+## If your error is not listed
 
-- Check the document against [OpenAPI support](/openapi/support/), which lists what Forge reads,
-  and what it reads but does not cover yet.
-- For a linking error, leave the failing operation out with
-  [`x-forge-skip`](/openapi/extensions/#x-forge-skip), and generate the rest while you fix it. A
-  reading error has to be fixed, wherever it is.
-- Open an issue on [Forge's repository](https://github.com/cloudflare/forge/issues) with the
-  command you ran, the output of `forge --version`, the complete error, and the smallest document
-  that reproduces it.
+If an error is not listed on this page:
+
+- Verify your document against [OpenAPI support](/openapi/support/) to check which keywords are read, ignored, or not supported yet.
+- For linking errors, add [`x-forge-skip: true`](/openapi/extensions/#x-forge-skip) to the failing operation so you can generate the rest of your API while resolving the issue. Reading errors must be fixed anywhere in the document.
+- Open an issue in the [Forge repository](https://github.com/cloudflare/forge/issues) with the command you ran, the output of `forge --version`, the complete error output, and the smallest document that reproduces the problem.
 
 ## Related resources
 
-- To bring a large document in a group at a time, refer to
-  [Adopt Forge on an existing API](/guides/adopting/).
-- For every extension Forge reads, refer to [Extensions](/openapi/extensions/).
+- To onboard a large API document one group at a time, refer to [Adopt Forge on an existing API](/guides/adopting/).
+- For every OpenAPI extension Forge reads, refer to [Extensions](/openapi/extensions/).

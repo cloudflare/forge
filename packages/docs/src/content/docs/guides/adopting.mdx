@@ -1,26 +1,20 @@
 ---
 title: Adopt Forge on an existing API
-description: Take a large OpenAPI document from no methods to a complete SDK, one group at a time, without breaking the build along the way.
+description: Migrate a large OpenAPI document to Forge one group at a time without breaking builds, fixing validation issues incrementally.
 content_type: how-to
 sidebar:
   order: 2
 ---
 
-Large documents are rarely ready for a generator. They have operations nobody uses, schemas that
-collide, styles no SDK supports. Forge is built to be adopted gradually: an operation with
-`x-forge-skip: true` is left out, with the schemas only it uses, so only the methods you keep are
-checked.
+Large OpenAPI documents often contain legacy operations, colliding property names, or unsupported parameter styles. Forge supports incremental adoption: marking an operation with `x-forge-skip: true` excludes the operation and any schemas used only by it, so Forge validates only the active methods you choose to enable.
 
 ## 1. Convert and bundle
 
-Forge currently reads one bundled JSON document. If your source is YAML or split across files,
-convert and bundle it first with your usual tooling. Make it a build step, so the source stays as it
-is. [Input support](/start/input-support/) has the exact boundary.
+Forge currently accepts a single bundled JSON document. If your specification is written in YAML or split across files, add a build step with your existing tooling to convert and bundle it while leaving your source files unchanged. For exact input rules, refer to [Input support](/start/input-support/).
 
 ## 2. Start with one group
 
-Pick a small resource. Name its operations with `x-forge-group-name` and `x-forge-method-name`, or
-set each `operationId` to [`<group>.<method>`](/openapi/naming/):
+Choose one small resource. Name its operations with `x-forge-group-name` and `x-forge-method-name`, or set each `operationId` to [`<group>.<method>`](/openapi/naming/):
 
 ```json
 "/zones": {
@@ -44,79 +38,61 @@ set each `operationId` to [`<group>.<method>`](/openapi/naming/):
 }
 ```
 
-Mark the rest of the document's operations `x-forge-skip: true` for now: they make no method, and no
-error. Without it, an operationId like `listZones` is a method of the root group, and is checked. An
-operation with `x-forge-aliases` makes its methods from the aliases, so mark each alias instead.
+Mark all remaining operations with `x-forge-skip: true` so Forge skips them without error. Without `x-forge-skip: true`, an `operationId` such as `listZones` becomes a root-group method and is validated immediately. On operations using `x-forge-aliases`, set `x-forge-skip: true` on each alias rather than on the parent operation.
 
-If the document uses supported third-party extensions, run
-[`forge normalize`](/reference/cli/#forge-normalize) first. See **Compatibility Modes** in the
-sidebar. Then name only the operations that remain unnamed.
+If your document already uses supported third-party generator extensions, run [`forge normalize`](/reference/cli/#forge-normalize) first (refer to **Compatibility Modes** in the sidebar), then name only the operations that remain unnamed.
 
-Generate. Forge reports problems only in these operations and the schemas they use, so the list is
-short, and every item is yours.
+Run `forge generate`. Forge checks only the active group and the schemas it reaches, keeping the initial error list short and focused.
 
-Two conventions keep a large SDK consistent: use the same small set of verbs everywhere (`list`,
-`get`, `create`, `edit`, `update`, `delete`), and make the group path read like the resource path,
-so `/zones/{zone_id}/dns_records` is `zones.dnsRecords` or `dns.records`, but decided once.
+Two conventions keep large SDKs consistent across teams: standardize on a small verb vocabulary (`list`, `get`, `create`, `edit`, `update`, and `delete`), and mirror resource paths consistently (for example, decide once whether `/zones/{zone_id}/dns_records` maps to `zones.dnsRecords` or `dns.records`).
 
-## 3. Fix what Forge reports
+## 3. Fix validation errors
 
-Most first errors are one of these:
+Most first-run errors fall into three categories:
 
-- **Collisions.** Two methods with one name: rename one's `operationId`. Properties like `user_id`
-  and `userId` that become one identifier: drop one with
-  [`x-forge-skip`](/openapi/extensions/#on-schemas), or give one an
-  [`x-forge-property-name`](/openapi/extensions/#x-forge-property-name).
-- **Unsupported parameter styles.** `deepObject` and other styles beyond `form` are not supported
-  yet. Change the parameter if you can. Otherwise leave that operation out for now, and
-  [open an issue](https://github.com/cloudflare/forge/issues/new) with your use case to request
-  support.
-- **References.** A `$ref` into `paths`, or to another file. Move the schema into
-  `components.schemas`.
+- **Name collisions**: If two methods in one group share a name, rename one `operationId` or `x-forge-method-name`. If two properties such as `user_id` and `userId` normalize to the same identifier, exclude one with [`x-forge-skip`](/openapi/extensions/#on-schemas) or rename it with [`x-forge-property-name`](/openapi/extensions/#x-forge-property-name).
+- **Unsupported parameter styles**: Styles beyond `form` (such as `deepObject`) are not supported yet. Switch to a supported style if possible, or exclude the operation with `x-forge-skip: true` and [open an issue](https://github.com/cloudflare/forge/issues/new) describing your use case.
+- **Unsupported `$ref` targets**: Move schemas referenced inside `paths` or external files into `components.schemas` in the bundled document.
 
-[Troubleshooting OpenAPI documents](/openapi/errors/) has the full list.
+For every error message and fix, refer to [Troubleshooting OpenAPI documents](/openapi/errors/).
 
-## 4. Grow, and leave things out deliberately
+## 4. Expand coverage gradually
 
-Name the next group, remove its `x-forge-skip`, generate, repeat. Operations that should never be
-in an SDK (internal, deprecated long ago, or broken) keep `x-forge-skip: true`, which says so where
-anyone reading the document can see it.
+For each remaining resource, name its operations, remove `x-forge-skip: true`, regenerate, and fix any new errors. Keep `x-forge-skip: true` permanently on operations that should never appear in generated SDKs (such as internal or retired endpoints) so the exclusion stays explicit in the document.
 
-For operations that should be callable but not advertised, use
-[`x-forge-hidden`](/openapi/extensions/#x-forge-hidden) instead.
+For operations that should remain callable without appearing in CLI help or listings, use [`x-forge-hidden`](/openapi/extensions/#x-forge-hidden) instead.
 
-## 5. Add the metadata that helps users
+## 5. Add user-facing metadata
 
-Once groups are in, the extensions that make the output better are cheap to add:
+Once your groups generate cleanly, enrich the document with optional metadata:
 
-- Group descriptions in [`x-forge-commands`](/openapi/extensions/#x-forge-commands).
-- [`x-forge-require-confirmation`](/openapi/extensions/#x-forge-require-confirmation) on
-  operations that delete or change things irreversibly. Agents using the MCP server see it.
-- Schema names meant for people: rename `zones_zone` to `Zone` in `components.schemas`, since the
-  model is named after its schema.
+- Add group descriptions with [`x-forge-commands`](/openapi/extensions/#x-forge-commands).
+- Add [`x-forge-require-confirmation`](/openapi/extensions/#x-forge-require-confirmation) on destructive or irreversible operations so Model Context Protocol (MCP) tools and CLIs warn callers.
+- Give schemas human-readable names in `components.schemas` (for example, rename `zones_zone` to `Zone`), because Forge derives model names from schema keys.
 
-## 6. Check it in CI
+## 6. Verify output in CI
 
-Regenerate on every change, and fail when the committed SDK differs from what the document
-generates. With the `generate` script from [Generate in CI](/guides/ci/), run it:
+Regenerate on every change in continuous integration (CI) and fail the build if committed output drifts from the specification.
 
-<PackageManagers type="run" pkg="generate" />
+1. Run the `generate` script configured in [Generate in CI](/guides/ci/):
 
-Then compare the output with what is committed:
+   <PackageManagers type="run" pkg="generate" />
 
-```sh
-git add --intent-to-add sdk && git diff --exit-code -- sdk
-```
+2. Check for uncommitted differences (including newly created files):
 
-It exits with status 0 when the SDK matches the document.
+   ```sh
+   git add --intent-to-add sdk && git diff --exit-code -- sdk
+   ```
+
+   The command exits with status `0` when the committed SDK matches the document.
 
 ## Related resources
 
-- [Extensions](/openapi/extensions/): every extension Forge reads.
-- [OpenAPI documents](/openapi/overview/): what Forge reads, and what each method needs.
-- [Method names](/openapi/naming/): how operationIds become groups and methods.
-- [Troubleshooting OpenAPI documents](/openapi/errors/): each error, and its fix.
+- For every OpenAPI extension Forge reads, refer to [Extensions](/openapi/extensions/).
+- For an overview of OpenAPI authoring in Forge, refer to [OpenAPI documents](/openapi/overview/).
+- For `operationId` grouping and naming rules, refer to [Method names](/openapi/naming/).
+- To diagnose and fix validation errors, refer to [Troubleshooting OpenAPI documents](/openapi/errors/).
 
 ## Next steps
 
-- [Generate in CI](/guides/ci/): regenerate on every change, and fail on a stale SDK.
+- To automate regeneration and drift checks in CI, refer to [Generate in CI](/guides/ci/).

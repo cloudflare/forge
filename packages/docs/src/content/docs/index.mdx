@@ -1,31 +1,57 @@
 ---
 title: Forge
-description: Forge generates SDKs, MCP tools, servers and anything a plugin writes from a shared API model.
+description: Forge generates SDKs, Model Context Protocol (MCP) tools, servers, and custom developer surfaces from a shared API model.
 content_type: overview
 ---
 
-Forge builds one typed model of an API, then hands it to plugins that write SDKs, MCP tools, servers
-and docs. The targets that ship with Forge are plugins too, so yours gets the same model they do.
-[Install Forge](/start/install/), then [get started](/start/get-started/).
+Forge builds one typed, language-neutral model of an API and passes it to plugins that generate SDKs, Model Context Protocol (MCP) tools, servers, and documentation. Built-in targets are plugins too, so custom plugins receive the same checked model. [Install Forge](/start/install/), then follow [Get started](/start/get-started/).
 
 ## Start here
 
 <CardGrid>
-  <LinkCard title="About Forge" description="The shared model, current input support and plugin architecture." href="/start/about/" />
-  <LinkCard title="Input support" description="Current formats and file layouts." href="/start/input-support/" />
-  <LinkCard title="Get started" description="Generate a TypeScript SDK and MCP tools from a small API description." href="/start/get-started/" />
+  <LinkCard
+    title="About Forge"
+    description="Learn how Forge combines a shared API model with a pluggable generator architecture."
+    href="/start/about/"
+  />
+  <LinkCard
+    title="Input support"
+    description="Review the API description formats and file layouts Forge accepts today."
+    href="/start/input-support/"
+  />
+  <LinkCard
+    title="Get started"
+    description="Generate a TypeScript SDK and MCP tools from a small OpenAPI document."
+    href="/start/get-started/"
+  />
 </CardGrid>
 
-## Generate
+## Generate output
 
 <CardGrid>
-  <LinkCard title="A TypeScript SDK" description="A typed client for your API, with models that decode dates and big numbers. Experimental." href="/targets/typescript/" />
-  <LinkCard title="MCP tools" description="One tool per method for the MCP TypeScript SDK." href="/targets/mcp/" />
+  <LinkCard
+    title="TypeScript SDK"
+    description="Generate an experimental typed client with models that decode dates and large integers."
+    href="/targets/typescript/"
+  />
+  <LinkCard
+    title="MCP tools"
+    description="Generate one tool per API method for the official MCP TypeScript SDK."
+    href="/targets/mcp/"
+  />
 </CardGrid>
 
 ## Write your own
 
 <CardGrid>
-  <LinkCard title="Plugins" description="Every target is a plugin. Write one in TypeScript, Rust or anything that builds a WebAssembly component." href="/plugins/overview/" />
-  <LinkCard title="The model" description="The groups, methods, models and types a plugin reads." href="/concepts/the-model/" />
+  <LinkCard
+    title="Plugins"
+    description="Write a custom target in TypeScript, Rust, or any language that compiles to a WebAssembly component."
+    href="/plugins/overview/"
+  />
+  <LinkCard
+    title="The model"
+    description="Explore the groups, methods, models, and types that every plugin reads."
+    href="/concepts/the-model/"
+  />
 </CardGrid>

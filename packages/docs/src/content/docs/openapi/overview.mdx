@@ -1,12 +1,12 @@
 ---
 title: OpenAPI documents
-description: Forge reads OpenAPI 3.0, 3.1 and 3.2 documents as JSON and needs only a dotted operationId for each method. Extensions and standard fields shape what it generates.
+description: Forge reads OpenAPI 3.0, 3.1, and 3.2 documents as JSON and needs only a dotted operationId for each method. Extensions and standard fields shape what it generates.
 content_type: concept
 sidebar:
   order: 1
 ---
 
-Forge reads OpenAPI **3.0, 3.1 and 3.2**, as **JSON**. Swagger 2.0 and YAML are not read. Convert a
+Forge reads OpenAPI **3.0, 3.1, and 3.2**, as **JSON**. Swagger 2.0 and YAML are not read. Convert a
 YAML document to JSON first, with any YAML tool.
 
 It needs very little: for each operation you want in an SDK, the group it is in and its name.
@@ -26,7 +26,7 @@ An operation becomes a method when its `operationId` is written as `<group>.<met
 ```
 
 That is a method `list` in group `records` in group `dns`: `client.dns.records.list()` in
-TypeScript, and the tool `dns_records_list` in MCP. [Method names](/openapi/naming/) has the rules.
+TypeScript, and the tool `dns_records_list` in Model Context Protocol (MCP). [Method names](/openapi/naming/) has the rules.
 
 ## Large documents
 
@@ -74,7 +74,7 @@ Forge reads standard OpenAPI too, and these make the largest difference to the o
 - **`required`** on schemas and parameters decides what is optional.
 - **`format`** decides dates, instants, bytes and number sizes, as [Types](/concepts/types/)
   explains.
-- **`readOnly`** keeps a field out of what a client sends, in the targets that honour it.
+- **`readOnly`** keeps a field out of what a client sends, in the targets that honor it.
 - **`deprecated`** on operations, schemas, properties and parameters is carried into the model, for
   targets to mark.
 - **`discriminator`** on a union names the property that tells its members apart.

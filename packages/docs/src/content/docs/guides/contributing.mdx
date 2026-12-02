@@ -1,42 +1,44 @@
 ---
 title: Contribute to Forge
-description: Build Forge from source, run its tests, and find your way around the repository.
+description: Set up the Forge repository locally, build from source, run Rust and JavaScript tests, and navigate the codebase.
 content_type: how-to
 sidebar:
   order: 4
 ---
 
-Forge is a Rust crate with a small npm package around it, in one repository with the docs and other
-packages.
+Forge is a Rust crate paired with an npm wrapper package and documentation site in a single monorepo.
 
-## Setup
+## Prerequisites
 
-You need Rust (the toolchain is pinned in `rust-toolchain.toml`, and `rustup` installs it), Node.js
-26, pnpm, and [`just`](https://just.systems). The pinned toolchain includes the
-`wasm32-unknown-unknown` target, which `@cloudflare/forge`'s build compiles Forge for. The
-WebAssembly tests also need the `wasm32-wasip2` target:
+- Rust with `rustup` (the toolchain is pinned in `rust-toolchain.toml` and installs automatically, including the `wasm32-unknown-unknown` target used by `@cloudflare/forge`).
+- Node.js 26 and pnpm.
+- [`just`](https://just.systems) for running repository tasks.
+
+## 1. Set up the repository
+
+Add the `wasm32-wasip2` target required by the WebAssembly plugin tests and install workspace dependencies:
 
 ```sh
 rustup target add wasm32-wasip2
 pnpm install
 ```
 
-## Everyday commands
+## 2. Run checks and tests
 
-The `just` recipes are what CI runs, so a recipe that passes locally passes there:
+Continuous integration (CI) runs the `just` and `pnpm` commands listed in the following table. Run them locally before opening a pull request:
 
-| Command                              | What it does                                                    |
-| ------------------------------------ | --------------------------------------------------------------- |
-| `cargo build --features wasm`        | Builds `target/debug/forge`, with WebAssembly plugins.          |
-| `cargo test --all-features`          | Every Rust test, including the WebAssembly ones.               |
-| `just fmt` / `just fmt-check`        | Formats, or checks formatting.                                  |
-| `just lint`                          | Clippy with all features, then with none, as library users build it. |
-| `pnpm check`                         | Formatting and lint for the JavaScript and docs.                |
-| `pnpm -r run test`                   | Every package's tests, including `@cloudflare/forge`'s.         |
+| Command | Purpose |
+| --- | --- |
+| `cargo build --features wasm` | Builds `target/debug/forge` with WebAssembly plugin support. |
+| `cargo test --all-features` | Runs all Rust tests, including WebAssembly plugin tests. |
+| `just fmt` / `just fmt-check` | Formats Rust code or verifies formatting. |
+| `just lint` | Runs Clippy with all features enabled and again with no default features. |
+| `pnpm check` | Checks formatting and linting for JavaScript, TypeScript, and documentation. |
+| `pnpm -r run test` | Runs all workspace package tests, including `@cloudflare/forge`. |
 
-## Layout
+## Repository layout
 
-The parts of the repository you are most likely to change:
+The following tree highlights the main directories you are most likely to edit:
 
 ```text
 src/
@@ -49,7 +51,7 @@ src/
 ├── plugin.rs         Plugin, File, write
 ├── plugin/ts.rs      the TypeScript printer, forge::ts
 ├── wasm.rs, wasm/    WebAssembly plugins, the library world, and the WIT in forge.wit
-└── bin/forge/        the CLI, forge normalize, and the ts, capnweb and mcp targets
+└── bin/forge/        the CLI, forge normalize, and the ts, capnweb, and mcp targets
 tests/
 ├── parse/            the model built from small documents, one file per area
 ├── cli.rs            the command line
@@ -61,33 +63,28 @@ packages/
 
 ## Where changes go
 
-- **A new OpenAPI rule.** In `src/link.rs`, with a test in `tests/parse/` that shows the document
-  and the model it builds. Document the rule on the public API item it affects, since that is where
-  plugin authors read it.
-- **A change to the model.** In the Rust API first, then the WIT in `src/wasm/forge.wit` and the
-  records built from the model in `src/wasm/types.rs`, then the JavaScript library in
-  `packages/forge/src/`, which fails to compile if it drifts from the WIT. Copy the new WIT into
-  the package with `pnpm --filter @cloudflare/forge wit`. Packing refuses a stale copy.
-  `tests/wasm.rs` dumps the model natively and through WebAssembly, and they must match.
-- **A target.** In `src/bin/forge/`. The TypeScript runtime that is copied into every SDK is in
-  `src/bin/forge/ts/lib/`, with its own tests.
+Use the following guidelines when implementing changes:
 
-## The docs
+- **OpenAPI rules**: Implement linking rules in `src/link.rs` with focused tests in `tests/parse/` showing the input document and expected model. Document the rule on the corresponding public Rust API item.
+- **Model changes**: Update the Rust API first, then update the WebAssembly Interface Type (WIT) in `src/wasm/forge.wit` and its builders in `src/wasm/types.rs`, and then update the JavaScript library in `packages/forge/src/`. Sync the WIT into the npm package with `pnpm --filter @cloudflare/forge wit` (packing rejects a stale copy). `tests/wasm.rs` verifies that native and WebAssembly model dumps match byte for byte.
+- **Built-in targets**: Implement targets in `src/bin/forge/`. The TypeScript SDK runtime copied into generated SDKs lives in `src/bin/forge/ts/lib/` with its own test suite.
 
-This site is `packages/docs`, built with Astro and Nimbus:
+## Run the docs site
+
+The documentation site lives in `packages/docs` and builds with Astro and Nimbus. Start the local dev server or run a full production build and lint check:
 
 ```sh
 pnpm --filter forge-docs dev      # http://localhost:4321
 pnpm --filter forge-docs build
 ```
 
-The build lints every page after building it, so a broken internal link fails it.
+`pnpm --filter forge-docs build` builds every page and runs `nimbus-docs lint`, failing on invalid frontmatter or broken internal links.
 
 ## Related resources
 
-- [The pipeline](/concepts/pipeline/): how a document becomes files, step by step.
-- [Rust API](/reference/rust-api/): the forge crate's types and functions.
+- To trace how Forge parses, links, runs plugins, and writes files, refer to [The pipeline](/concepts/pipeline/).
+- For the Rust crate's public modules, types, and traits, refer to [Rust API](/reference/rust-api/).
 
 ## Next steps
 
-- [Write a plugin in TypeScript](/plugins/typescript/): `definePlugin`, building and errors.
+- To build a custom plugin against Forge's model, refer to [Write a plugin in TypeScript](/plugins/typescript/).

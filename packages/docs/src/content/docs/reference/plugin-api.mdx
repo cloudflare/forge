@@ -1,21 +1,18 @@
 ---
 title: Plugin API (TypeScript)
-description: Every type and function that @cloudflare/forge/plugin exports, with each one's fields and methods, for plugins in TypeScript or JavaScript.
+description: The @cloudflare/forge/plugin package exports the types, properties, and functions used to author Forge plugins in TypeScript or JavaScript.
 content_type: reference
 sidebar:
   order: 3
 ---
 
-`@cloudflare/forge/plugin` is the library [TypeScript plugins](/plugins/typescript/) are written
-with. Its types ship with the package, in `plugin/plugin.d.ts`. Every property is read-only, and the
-same part of the model is always the same object.
+`@cloudflare/forge/plugin` provides the runtime and type definitions (`plugin/plugin.d.ts`) for [TypeScript plugins](/plugins/typescript/). Every model property is read-only, and each part of the model returns a stable object instance so you can compare handles with `===`.
 
-`@cloudflare/forge` exports the same model types, and `parse`, which reads a supported input into a
-`Forge` outside a plugin. Refer to [Read an API description in JavaScript](/guides/parse/).
+The root `@cloudflare/forge` package exports the same model types alongside `parse` for reading supported documents outside a plugin. For usage details, refer to [Read an API description in JavaScript](/guides/parse/).
 
 ## definePlugin
 
-Turns a plugin into the export the host calls:
+Wraps your plugin implementation into the export expected by the Forge WebAssembly host:
 
 ```ts
 function definePlugin(plugin: Plugin): Exports;
@@ -33,17 +30,17 @@ interface File {
 }
 ```
 
-Export the result from the entry module, under this name:
+Export `generate` from your plugin's entry module:
 
 ```ts
 export const { generate } = definePlugin({ /* ... */ });
 ```
 
-Throw to fail. The error's `message` is printed.
+Throw an `Error` to abort generation. Forge prints the error's `message` and writes no files.
 
 ## The model
 
-What `generate` receives, and the parts reachable from it:
+The following interfaces describe the `Forge` model passed to `generate` and all parts reachable from it:
 
 ```ts
 interface Forge {
@@ -108,7 +105,7 @@ interface Body {
 }
 
 interface Response {
-  /** `200`, `4XX` or `default`. */
+  /** `200`, `4XX`, or `default`. */
   readonly status: string;
   readonly description: string;
   readonly contents: readonly Content[];
@@ -144,7 +141,7 @@ interface Model {
 
 ## Types
 
-A type is a union on `kind`:
+`Type` is a discriminated union keyed on `kind`:
 
 ```ts
 type Type = ScalarType | EnumType | ArrayType | ObjectType | UnionType | IntersectionType | ModelType;
@@ -219,16 +216,13 @@ interface ModelType {
 type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
 ```
 
-Each `extensions` lists the `x-` keys Forge does not read itself, as `[name, value]` pairs, and
-`extension(name)` returns the value of the first one with that name. Refer to
-[Extensions for plugins](/openapi/extensions/#extensions-for-plugins) for which keys each part has.
+Each `extensions` array lists unread `x-` keys as `[name, value]` pairs, and `extension(name)` returns the value of the first matching key. For which OpenAPI locations populate each `extensions` array, refer to [Extensions for plugins](/openapi/extensions/#extensions-for-plugins).
 
-A JSON object's integer-like keys come first, as in any JavaScript object, so an extension's keys
-may not be in the order they are written.
+Per standard JavaScript object key ordering, integer-like keys inside a `Json` object appear before other keys regardless of source order.
 
 ## Names
 
-Every name in the model is a `Name`:
+Every identifier name in the model is represented by `Name`:
 
 ```ts
 interface Name {
@@ -244,10 +238,10 @@ interface Name {
 }
 ```
 
-Compare names with `equals`, not `===`: two names with the same words can be different objects.
+Compare `Name` values with `equals()` rather than `===`, because two names with identical words can be distinct object instances.
 
 ## Related resources
 
-- [The model](/concepts/the-model/): the tree every plugin reads.
-- [Write a plugin in TypeScript](/plugins/typescript/): `definePlugin`, building and errors.
-- [Get started with plugins](/plugins/get-started/): write, build and run a plugin in TypeScript.
+- For a conceptual overview of the model tree, refer to [The model](/concepts/the-model/).
+- To build and debug a TypeScript plugin, refer to [Write a plugin in TypeScript](/plugins/typescript/).
+- To write, build, and run your first plugin, refer to [Get started with plugins](/plugins/get-started/).

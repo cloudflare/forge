@@ -1,126 +1,127 @@
 ---
 title: OpenAPI support
-description: Which parts of OpenAPI 3.0, 3.1 and 3.2 and of JSON Schema Forge reads, which it ignores, and which are not covered yet.
+description: Forge reads a defined subset of OpenAPI 3.0, 3.1, and 3.2 and JSON Schema, ignores some keywords, and reports unsupported constructs as errors.
 content_type: reference
 sidebar:
   order: 4
 ---
 
-Forge sorts every part of OpenAPI into one of three:
+Forge classifies every OpenAPI and JSON Schema construct into three categories:
 
-- **Read**: it shapes the model.
-- **Ignored**: it has no effect, and is never an error.
-- **Not covered yet**: it would change what a client must send or accept, so silently ignoring it
-  would generate a wrong SDK. It is an error, naming the part, in any method that uses it.
+- **Read**: Shapes the generated model.
+- **Ignored**: Has no effect and never causes an error.
+- **Not covered yet**: Would change wire requests or responses, so silently ignoring it would generate an incorrect SDK. Forge reports an error naming the construct whenever an active method uses it.
 
 ## Documents
 
-| | |
+The following table lists top-level document features and how Forge handles them:
+
+| Feature | Behavior |
 | --- | --- |
-| Versions | 3.0, 3.1 and 3.2. Swagger 2.0 and other versions are errors. |
-| Format | JSON. The library reads any format Serde can, but the CLI reads JSON. |
-| `info` | `title`, `summary` and `description` become `forge.description`. `version` is `forge.version`. |
-| `servers` | The first server's `url`, with variables replaced by their defaults, is the base URL. A variable it does not define is an error. |
+| Versions | OpenAPI 3.0, 3.1, and 3.2 are read. Swagger 2.0 and other versions produce an error. |
+| Format | JSON. The Rust library accepts any Serde format, while the CLI reads JSON. |
+| `info` | `title`, `summary`, and `description` become `forge.description`. `version` becomes `forge.version`. |
+| `servers` | The first server's `url`, with variables replaced by their defaults, sets `base_url`. An undefined variable produces an error. |
 | `paths` | Read. |
-| `components` | `schemas`, `parameters`, `requestBodies`, `responses` and `pathItems` are read. |
+| `components` | `schemas`, `parameters`, `requestBodies`, `responses`, and `pathItems` are read. |
 | `webhooks` | Ignored. |
 | `security`, `securitySchemes` | Ignored. |
 | `tags`, `externalDocs` | Ignored. |
 | `x-forge-commands` | Read. Refer to [Extensions](/openapi/extensions/#x-forge-commands). |
-| `$ref` to another document | Not covered yet. Bundle the document first. |
+| External `$ref` | Not covered yet. Bundle external references into one document first. |
 
 ## Path items and operations
 
-| | |
+The following table lists path item and operation features:
+
+| Feature | Behavior |
 | --- | --- |
 | `get`, `put`, `post`, `delete`, `options`, `head`, `patch`, `trace` | Read. |
 | `query` (3.2) | Read. |
-| `additionalOperations` (3.2) | Read. A key that is the name of a fixed method, such as `GET`, is that method, and is ignored when the path item also has it. |
+| `additionalOperations` (3.2) | Read. Keys matching a fixed HTTP method (such as `GET`) map to that method, and are ignored if the path item already defines it. |
 | `connect` | Read. |
-| `$ref` on a path item | Read, to `components.pathItems`. |
-| `parameters` on a path item | Read. An operation's parameter replaces one with the same name and location. |
-| `summary`, `description`, `deprecated` on an operation | Read. |
-| `operationId` | Read: it names the method, as [`<group>.<method>`](/openapi/naming/). |
+| `$ref` on a path item | Read, targeting `components.pathItems`. |
+| `parameters` on a path item | Read. Operation parameters override path item parameters with the same name and location. |
+| `summary`, `description`, `deprecated` | Read on operations. |
+| `operationId` | Read as [`<group>.<method>`](/openapi/naming/). |
 | `tags` | Ignored. |
 | `callbacks` | Ignored. |
 | `security`, `servers` on an operation | Ignored. |
 
 ## Parameters
 
-| | |
+The following table lists parameter locations, styles, and fields:
+
+| Feature | Behavior |
 | --- | --- |
-| `in: path` | Read. Always required. Style `simple` only. `label` and `matrix` are not covered. |
-| `in: query` | Read. Style `form` only, with `explode`. `spaceDelimited`, `pipeDelimited` and `deepObject` are not covered. |
-| `in: querystring` (3.2) | Read: the properties of the object in its first `content` entry are query parameters. At most one, and not with `in: query` parameters. |
-| `in: header` | Read, into [`headers`](/concepts/requests-and-responses/#headers). Style `simple` only. |
+| `in: path` | Read. Always required. Supports `simple` style only (`label` and `matrix` are not covered). |
+| `in: query` | Read. Supports `form` style with `explode` only (`spaceDelimited`, `pipeDelimited`, and `deepObject` are not covered). |
+| `in: querystring` (3.2) | Read. Properties of the object schema in its first `content` entry become query parameters. At most one per operation, and cannot combine with `in: query`. |
+| `in: header` | Read into [`headers`](/concepts/requests-and-responses/#headers). Supports `simple` style only. |
 | `in: cookie` | Ignored. |
-| `schema` | Read, except on `in: querystring`. |
+| `schema` | Read on all parameters except `in: querystring`. |
 | `content` | Read on `in: querystring` only. Not covered yet on other parameters. |
 | `required`, `deprecated`, `description` | Read. |
 | `allowEmptyValue`, `allowReserved`, `example`, `examples` | Ignored. |
 
-A path placeholder with no declared parameter is a required string. A declared path parameter that is
-not in the path is left out.
+A path template placeholder with no matching parameter declaration becomes a required string. A declared path parameter absent from the template is omitted.
 
 ## Bodies and responses
 
-| | |
+The following table lists request body and response features:
+
+| Feature | Behavior |
 | --- | --- |
 | `requestBody` | Read: `required`, `description`, and every media type in `content`. |
-| Response status codes | Read: `2XX` codes and ranges are responses, everything else, and `default`, errors. |
-| Response `content` | Read, every media type. |
+| Response status codes | Read: `2XX` codes and ranges become responses. All other codes and `default` become errors. |
+| Response `content` | Read across all media types. |
 | Response `headers` | Ignored. |
 | `links` | Ignored. |
-| Media type `schema` | Read, whatever the media type. |
+| Media type `schema` | Read for every media type. |
 | Media type `encoding`, `example`, `examples` | Ignored. |
 
-JSON media types are `application/json` and anything ending in `+json`, ignoring case and
-parameters.
+Forge recognizes `application/json` and any media type ending in `+json` as JSON, ignoring case and media type parameters.
 
 ## Schemas
 
-| Keyword | |
+The following table lists JSON Schema and OpenAPI schema keywords:
+
+| Keyword | Behavior |
 | --- | --- |
-| `type`, including a list of types | Read. |
-| `format` | Read for `date-time`, `date`, `uuid`, `byte`, `binary`, and the [number formats](/concepts/types/#numbers). Others are strings. |
-| `contentEncoding: base64` | Read, as bytes. |
-| `nullable` | Read, in every version. |
-| `enum`, `const` | Read. An `enum` with an object or array value is unknown. |
+| `type` (including type arrays) | Read. |
+| `format` | Read for `date-time`, `date`, `uuid`, `byte`, `binary`, and [number formats](/concepts/types/#numbers). Other formats remain strings. |
+| `contentEncoding: base64` | Read as `Bytes`. |
+| `nullable` | Read in every OpenAPI version. |
+| `enum`, `const` | Read. An `enum` containing an object or array value becomes `Unknown`. |
 | `properties`, `required` | Read. |
 | `additionalProperties` | Read. |
-| `unevaluatedProperties` | Read on an `allOf`. |
+| `unevaluatedProperties` | Read on `allOf` schemas. |
 | `patternProperties` | Ignored. |
 | `items` | Read. |
 | `minItems`, `maxItems` | Read. |
-| `prefixItems` | Not covered yet: the type is unknown. |
-| `allOf`, `anyOf`, `oneOf` | Read, and [normalized](/concepts/types/#intersections). |
-| `not` | Ignored, as a constraint. |
+| `prefixItems` | Not covered yet (resolves to `Unknown`). |
+| `allOf`, `anyOf`, `oneOf` | Read and [normalized](/concepts/types/#intersections). |
+| `not` | Ignored as a constraint. |
 | `discriminator` | Read: `propertyName`, `mapping`, and `defaultMapping` (3.2). |
-| `$ref` | Read, to `components.schemas` and into it, including `$defs`. |
-| `$defs` | Read: each is a model. |
+| `$ref` | Read for `components.schemas` and nested paths including `$defs`. |
+| `$defs` | Read: each reachable definition becomes a model. |
 | `title`, `description` | Read. |
-| `default` | Read, as written. |
+| `default` | Read as written, unchecked. |
 | `deprecated`, `readOnly` | Read. |
 | `writeOnly` | Ignored. |
 | `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `uniqueItems` | Ignored. |
 | `example`, `examples`, `xml`, `externalDocs` | Ignored. |
 | `if`, `then`, `else`, `dependentSchemas` | Ignored. |
 
-In 3.0, keywords next to a `$ref` are ignored, as the specification says, except
-`x-forge-sensitive` and, on a property, `x-forge-skip`, `x-forge-property-name` and `deprecated`,
-which count in every version. From 3.1, they are read:
-refer to [Types](/concepts/types/#models).
+In OpenAPI 3.0, keywords beside a `$ref` are ignored per the specification, except `x-forge-sensitive` and (on properties) `x-forge-skip`, `x-forge-property-name`, and `deprecated`, which apply in every version. In OpenAPI 3.1 and 3.2, sibling keywords are read. For details, refer to [Types](/concepts/types/#models).
 
 ## Extensions
 
-Refer to the [extensions reference](/openapi/extensions/). Extensions that Forge does not read are
-passed to plugins, unread, on the part of the model they belong to, except those on objects that
-Forge ignores, such as path items. Refer to
-[Extensions for plugins](/openapi/extensions/#extensions-for-plugins).
+For every `x-forge-*` extension Forge interprets, refer to [Extensions](/openapi/extensions/). Unread extensions on modeled objects pass through to plugins, while extensions on ignored objects (such as path items) are dropped. For details, refer to [Extensions for plugins](/openapi/extensions/#extensions-for-plugins).
 
 ## Related resources
 
-- [OpenAPI documents](/openapi/overview/): what Forge reads, and what each method needs.
-- [Types](/concepts/types/): the kinds of type, and how Forge normalizes them.
-- [Troubleshooting OpenAPI documents](/openapi/errors/): each error, and its fix.
-- [Adopt Forge on an existing API](/guides/adopting/): leave out what is not covered yet, and grow from there.
+- For an overview of OpenAPI authoring in Forge, refer to [OpenAPI documents](/openapi/overview/).
+- To see how Forge normalizes schemas into types, refer to [Types](/concepts/types/).
+- To fix validation and linking errors, refer to [Troubleshooting OpenAPI documents](/openapi/errors/).
+- To skip unsupported sections while adopting Forge incrementally, refer to [Adopt Forge on an existing API](/guides/adopting/).

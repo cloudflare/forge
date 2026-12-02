@@ -1,166 +1,137 @@
 ---
 title: Types
-description: Forge builds seven kinds of type from JSON Schema and normalizes nulls, unions, intersections and discriminators, so a plugin handles a small, fixed set of cases.
+description: Forge maps JSON Schema into seven normalized type kinds and resolves nulls, unions, intersections, and discriminators so every plugin handles a small, fixed set of cases.
 content_type: concept
 sidebar:
   order: 5
 ---
 
-JSON Schema can say the same thing a dozen ways. Forge reads all of them and gives a plugin one: a
-**type** of exactly one of seven kinds. A generator that handles the seven handles every schema in
-every supported version of OpenAPI.
+JSON Schema can express the same shape in many ways. Forge normalizes every supported schema into a **type** with one of seven kinds. A plugin that handles these seven kinds supports every schema in OpenAPI 3.0, 3.1, and 3.2.
 
-| Kind           | From                                                                    | Has                                  |
-| -------------- | ----------------------------------------------------------------------- | ------------------------------------ |
-| `Scalar`       | A primitive `type`, or a schema that does not constrain the type.       | Which scalar.                        |
-| `Enum`         | `enum` or `const`.                                                      | The values, in order.                |
-| `Array`        | `type: array`, or `items`.                                              | The element type, `maxItems`.        |
-| `Object`       | `type: object`, `properties` or `additionalProperties`.                 | Fields, and the type of other keys.  |
-| `Union`        | `anyOf`, `oneOf`, or a list of types.                                   | Members, exclusivity, a discriminator. |
-| `Intersection` | `allOf`.                                                                | Members.                             |
-| `Model`        | A `$ref` to a schema in `components.schemas`.                           | The model.                           |
+The following table lists the seven type kinds:
 
-In Rust, `Type` is an enum you `match`. In TypeScript it is a union you narrow with `switch
-(type.kind)`, so a `never` check turns a kind you missed into a compile error.
+| Kind | OpenAPI source | Data carried |
+| --- | --- | --- |
+| `Scalar` | A primitive `type`, or an unconstrained schema. | The scalar kind. |
+| `Enum` | `enum` or `const`. | Distinct values, in declaration order. |
+| `Array` | `type: array` or `items`. | Element type, `minItems`, and `maxItems`. |
+| `Object` | `type: object`, `properties`, or `additionalProperties`. | Fields and the extra-key value type. |
+| `Union` | `anyOf`, `oneOf`, or a list of types. | Members, exclusivity flag, and optional discriminator. |
+| `Intersection` | `allOf`. | Members. |
+| `Model` | A `$ref` to a schema in `components.schemas`. | Reference to the model. |
+
+In Rust, `Type` is an enum you handle with `match`. In TypeScript, it is a discriminated union on `type.kind`, so an exhaustive `switch` turns any unhandled kind into a compile error.
 
 ## Scalars
 
-| Scalar     | From                                                     | Typical mapping                        |
-| ---------- | -------------------------------------------------------- | -------------------------------------- |
-| `Unknown`  | `{}`, `true`, a description only, or anything not covered. | `unknown`, `any`, `interface{}`      |
-| `Null`     | `type: null`, `const: null`.                             | `null`, `None`                         |
-| `Boolean`  | `type: boolean`.                                         | `boolean`, `bool`                      |
-| `String`   | `type: string` with no format, or one not listed here (`uri`, `email`). | `string`               |
-| `Uuid`     | `format: uuid`.                                          | `string`, `UUID`                       |
-| `Number`   | `type: integer` or `number`, with its size.              | See below.                             |
-| `DateTime` | `format: date-time`.                                     | `Temporal.Instant`, `time.Time`        |
-| `Date`     | `format: date`.                                          | `Temporal.PlainDate`, `date`           |
-| `Bytes`    | `format: byte`, or `contentEncoding: base64`.            | Bytes, sent as base64 text.            |
-| `Binary`   | `format: binary`.                                        | Raw bytes, as in a file upload.        |
+The following table lists every scalar type, its OpenAPI source, and typical language mappings:
 
-`Bytes` and `Binary` are different on purpose. `Bytes` is a JSON string holding base64. `Binary` is
-the bytes themselves, such as a part of `multipart/form-data` or a whole `application/octet-stream`
-body.
+| Scalar | OpenAPI source | Typical mapping |
+| --- | --- | --- |
+| `Unknown` | `{}`, `true`, a description-only schema, or an unsupported construct. | `unknown`, `any`, `interface{}` |
+| `Null` | `type: null` or `const: null`. | `null`, `None` |
+| `Boolean` | `type: boolean`. | `boolean`, `bool` |
+| `String` | `type: string` with no recognized format (such as `uri` or `email`). | `string` |
+| `Uuid` | `format: uuid`. | `string`, `UUID` |
+| `Number` | `type: integer` or `number`, with size metadata. | Refer to [Numbers](#numbers). |
+| `DateTime` | `format: date-time`. | `Temporal.Instant`, `time.Time` |
+| `Date` | `format: date`. | `Temporal.PlainDate`, `date` |
+| `Bytes` | `format: byte` or `contentEncoding: base64`. | Base64-encoded bytes in JSON text. |
+| `Binary` | `format: binary`. | Raw bytes, such as a file upload or `application/octet-stream` body. |
+
+`Bytes` and `Binary` are distinct because they travel differently on the wire: `Bytes` is a JSON string containing base64 text, whereas `Binary` represents raw bytes in a `multipart/form-data` part or binary payload.
 
 ### Numbers
 
-`Number` carries the size its `format` gives, from the
-[format registry](https://spec.openapis.org/registry/format/):
+`Number` preserves the numeric size declared by `format`, following the [OpenAPI format registry](https://spec.openapis.org/registry/format/). The following table lists every numeric variant:
 
-| Format                         | `Number`   | Notes                                       |
-| ------------------------------ | ---------- | ------------------------------------------- |
-| `integer`, no format           | `Int`      | An integer of no particular size.           |
-| `int8` `int16` `int32` `int64` | `Int8`...  | Signed.                                     |
-| `uint8` `uint16` `uint32` `uint64` | `Uint8`... | Unsigned.                               |
-| `float`                        | `Float`    | Single precision.                           |
-| `double`, or `number` with no format | `Double` | Double precision.                       |
+| Schema | `Number` variant | Notes |
+| --- | --- | --- |
+| `integer`, no format | `Int` | Unsized integer. |
+| `int8`, `int16`, `int32`, `int64` | `Int8`, `Int16`, `Int32`, `Int64` | Signed integers. |
+| `uint8`, `uint16`, `uint32`, `uint64` | `Uint8`, `Uint16`, `Uint32`, `Uint64` | Unsigned integers. |
+| `float` | `Float` | Single-precision floating point. |
+| `double`, or `number` with no format | `Double` | Double-precision floating point. |
 
-The format decides the size whatever the `type` says, so a `number` with `format: int32` is an
-`Int32`. `is_integer()` tells you whether it is anything but `Float` or `Double`. Decide what `Int`
-is in your language. It has no size because the document gave it none.
+`format` determines the size regardless of `type`, so `type: number` with `format: int32` produces `Int32`. `is_integer()` returns `true` for every variant except `Float` and `Double`. Each target chooses how to map unsized `Int`.
 
 ## Nulls
 
-Null is never a flag. A type that allows null is a `Union` with a `Null` member, however the
-document says so: `nullable: true` in any version, `"null"` in a list of types, `const: null`, or
-`null` among an `enum`'s values. So `{ "type": ["string", "null"] }` is `String | Null`, and a
-generator writes optional-and-nullable as it likes from two separate facts: the field's
-`is_required`, and a `Null` in its type.
+Forge represents nullability as a type rather than a boolean flag. Any nullable schema becomes a `Union` containing `Null`, regardless of how the document declares it (`nullable: true`, `"type": ["string", "null"]`, `const: null`, or `null` inside `enum`). For example, `{ "type": ["string", "null"] }` becomes `String | Null`. Generators can distinguish optionality from nullability using two separate facts: `field.is_required` and whether `Null` is in the field's type.
 
 ## Enums
 
-An enum's values are strings, numbers or booleans, all different, at least one, never null. An
-`enum` that lists `null` is a union of the rest and `Null`. A `const` is an enum of one value. An
-`enum` with an object or array value is not covered, and is `Unknown`.
+An enum contains at least one distinct value, each a string, number, or boolean, and never `null`. An `enum` that includes `null` becomes a `Union` of the remaining enum values and `Null`. A `const` becomes a single-value enum. An `enum` containing an object or array value is not supported and becomes `Unknown`.
 
 ## Arrays
 
-An array has an element type, `elem()`, which is `Unknown` without `items`, and `min_items()` and
-`max_items()`, from `minItems` and `maxItems`. Tuples (`prefixItems`) are not covered yet, and are `Unknown`.
+An array exposes its element type through `elem()` (which defaults to `Unknown` when `items` is absent), along with `min_items()` and `max_items()` from `minItems` and `maxItems`. Tuples (`prefixItems`) are not supported yet and become `Unknown`.
 
 ## Objects and maps
 
-An object has **fields**, one per property, and **extra**: the type of values under any other key,
-or none if the object allows no others.
+An object has **fields** (one per property) and **extra** (the value type for additional keys, or none when extra keys are disallowed). The following table shows how OpenAPI keywords map to fields and extra values:
 
-| Schema                                         | Fields | Extra       |
-| ---------------------------------------------- | ------ | ----------- |
-| `properties`, no `additionalProperties`        | Yes    | None        |
-| `additionalProperties: { type: string }`       | Maybe  | `String`    |
-| `additionalProperties: true`, or no `properties` | Maybe | `Unknown`  |
-| `additionalProperties: false`                  | Maybe  | None        |
+| Schema | Fields | Extra |
+| --- | --- | --- |
+| `properties`, no `additionalProperties` | Yes | None |
+| `additionalProperties: { type: string }` | Optional | `String` |
+| `additionalProperties: true`, or no `properties` | Optional | `Unknown` |
+| `additionalProperties: false` | Optional | None |
 
-A **map** is an object with no fields and an extra type. `patternProperties` is ignored.
+A **map** is an object with no fields and an `extra` type. Forge ignores `patternProperties`.
 
-Each field has:
+The following table lists the members of each `Field`:
 
-| Member         | What it is                                                                    |
-| -------------- | ----------------------------------------------------------------------------- |
-| `wire_name`    | The property's name as sent.                                                  |
-| `name`         | The wire name, as a `Name`, unless `x-forge-property-name` renames it.        |
-| `is_required`  | Whether it is in `required`.                                                  |
-| `ty`           | Its type.                                                                     |
-| `description`  | The property's, following `$ref`s, never its `title`.                         |
-| `is_deprecated`| `deprecated`.                                                                 |
-| `is_read_only` | `readOnly`: the server sets it, so a client does not send it.                 |
-| `is_sensitive` | `x-forge-sensitive`: a password or token, to keep out of logs.                |
-| `default`      | The schema's `default`, as written, unchecked.                                |
-| `extensions`   | The `x-` keys Forge does not read, on the schema and the schemas read in place with it. |
+| Member | Description |
+| --- | --- |
+| `wire_name` | The property name sent on the wire. |
+| `name` | The wire name as a `Name`, unless `x-forge-property-name` overrides it. |
+| `is_required` | Whether the property appears in `required`. |
+| `ty` | The field's type. |
+| `description` | The property's description (following `$ref`), never its `title`. |
+| `is_deprecated` | The `deprecated` flag. |
+| `is_read_only` | The `readOnly` flag (set by the server, not sent by clients). |
+| `is_sensitive` | The `x-forge-sensitive` flag for secrets such as passwords or tokens. |
+| `default` | The schema's `default` value as written, unchecked. |
+| `extensions` | Unread `x-` keys on the property schema and on schemas read in place with it. |
 
-A property whose schema is `false`, or that has `x-forge-skip: true`, is not a field. Fields are
-in an unspecified order, except in a method's request and headers. Sort them if your output needs
-an order.
+A property with schema `false` or `x-forge-skip: true` is omitted. Field order is unspecified except in a method's request parameters and headers, so sort fields when your output requires deterministic order.
 
 ## Unions
 
-A union has at least two members, all different, and at most one of them an enum: Forge merges
-enums and flattens nested unions that have no discriminator of their own. A member that only
-constrains the value (one with only `required`, or `not`) is left out.
+A union contains at least two distinct members and at most one enum. Forge merges adjacent enums and flattens nested unions that have no discriminator. Constraint-only members (such as schemas containing only `required` or `not`) are omitted.
 
-`is_exclusive()` says whether a value is at most one member. It is true for `oneOf`, for a list of
-types, and for a nullable type. It is false for `anyOf`.
+`is_exclusive()` indicates whether a value matches at most one member. It is `true` for `oneOf`, type lists, and nullable types, and `false` for `anyOf`.
 
 ### Discriminators
 
-A union from a schema with a `discriminator` has one. It gives the property that says which member a
-value is, and each value of it:
+When a union schema declares a `discriminator`, Forge attaches a `Discriminator` describing the tag property and its value mapping. The following table lists its members:
 
-| Member      | What it is                                                                         |
-| ----------- | ---------------------------------------------------------------------------------- |
-| `wire_name` | The property's name as sent.                                                       |
-| `name`      | Its `Name`, as the property's field has it.                                       |
-| `cases`     | Each value, and the member it means: from `mapping`, else each member's single `enum` or `const` value of the property, else its schema name. |
-| `default`   | From OpenAPI 3.2's `defaultMapping`: the model of a value that matches no case.    |
+| Member | Description |
+| --- | --- |
+| `wire_name` | The discriminator property's wire name. |
+| `name` | The property's `Name`, matching the corresponding field. |
+| `cases` | Pairs of discriminator values and target members, read from `mapping`, or else each member's single `enum`/`const` value on that property, or else the member's schema name. |
+| `default` | From OpenAPI 3.2 `defaultMapping`: the fallback model when no case matches. |
 
 ## Intersections
 
-`allOf` is an intersection, normalized hard so that most of them are simple:
+`allOf` produces an `Intersection`. Forge simplifies intersections aggressively so most collapse to simple types:
 
-- Members that give no shape (`{}`, `true`, `{ type: object }`, a description only) are left out,
-  and a single member left is the type itself.
-- A member with only `required`, or a `required` next to the `allOf`, makes those fields of the
-  members required. A model among them that leaves one of those fields optional becomes a copy of
-  its object, so the model itself is unchanged.
-- A nested `allOf` adds its own members.
-- A `properties` keyword alongside `allOf` adds one more member.
+- Shape-less members (`{}`, `true`, `{ type: object }`, or description-only schemas) are removed. If only one member remains, Forge unwraps the intersection to that member.
+- A member containing only `required`, or a sibling `required` next to `allOf`, marks those fields required on the matching members. If a referenced model leaves one of those fields optional, Forge copies its object inline so the shared model stays unchanged.
+- Nested `allOf` members are flattened.
+- A sibling `properties` keyword alongside `allOf` becomes an additional object member.
 
 ## Models
 
-A `$ref` to a schema in `components.schemas`, or to one in its `$defs`, is a `Model`, even when the
-schema is a primitive. A plugin decides whether to refer to it by name or write it in place with
-`model.ty()`. A `$ref` deeper into a schema, such as `#/components/schemas/A/properties/b`, is
-written in place. A schema `$ref` outside `components.schemas`, such as into `paths`, is not covered
-yet, and is an error, as is one to another document.
+A `$ref` to a schema in `components.schemas` (or in its `$defs`) produces a `Model` type, even for primitive schemas. Plugins decide whether to reference the model by name or inline `model.ty()`. A `$ref` targeting a deeper subschema, such as `#/components/schemas/A/properties/b`, is inlined. A schema `$ref` pointing outside `components.schemas` (for example into `paths`) or to another document is not supported and produces an error.
 
-In OpenAPI 3.0, keywords next to a `$ref` are ignored, except `x-forge-sensitive` and, on a
-property, `x-forge-skip`, `x-forge-property-name` and `deprecated`, which count in every version.
-From 3.1, `nullable: true` makes it `Model | Null`, and keywords that give a shape, such as
-`properties`, `allOf` or a `type` other than `object`, make an intersection of the model and the
-rest. Others, such as `description`, keep the model.
+In OpenAPI 3.0, keywords beside a `$ref` are ignored except `x-forge-sensitive` and, on properties, `x-forge-skip`, `x-forge-property-name`, and `deprecated`, which apply in every version. In OpenAPI 3.1 and 3.2, `nullable: true` produces `Model | Null`, shape-defining sibling keywords (`properties`, `allOf`, or a non-`object` `type`) produce an intersection with the model, and metadata-only siblings such as `description` keep the `Model` reference intact.
 
 ## Related resources
 
-- [Models and placement](/concepts/models/): which file each model goes in.
-- [OpenAPI support](/openapi/support/): every keyword, and what is not covered yet.
-- [Plugin API (TypeScript)](/reference/plugin-api/): every type and function a TypeScript plugin uses.
-- [Write a plugin in TypeScript](/plugins/typescript/): `definePlugin`, building and errors.
+- To see how Forge assigns models to groups and files, refer to [Models and placement](/concepts/models/).
+- For a full list of supported and unsupported keywords, refer to [OpenAPI support](/openapi/support/).
+- For all TypeScript plugin types and methods, refer to [Plugin API (TypeScript)](/reference/plugin-api/).
+- To write a TypeScript plugin that handles every type kind, refer to [Write a plugin in TypeScript](/plugins/typescript/).

@@ -64,10 +64,14 @@ sidebar:
 Content here. The H1 comes from `title`; don't repeat it in the body.
 ```
 
+The rules below apply to the published pages under `src/content/docs/`, not to this file.
+
 Rules:
 
 - **Follow the [Cloudflare docs style guide](https://developers.cloudflare.com/style-guide/).**
-  Every page has one of its
+  Fetch its [`llms.txt`](https://developers.cloudflare.com/style-guide/llms.txt) index to read the
+  relevant rule pages (voice and tone, grammar, formatting, accessibility, and content types) as
+  Markdown rather than guessing from memory. Every page sets one of its
   [content types](https://developers.cloudflare.com/style-guide/documentation-content-strategy/content-types/)
   in `content_type`, and follows that type's rules for its title and shape:
 
@@ -80,13 +84,11 @@ Rules:
   | `reference`       | The surface's name                   | Every entry, uniformly; a table first if readers scan it |
   | `troubleshooting` | Troubleshooting, then the area       | Each error or symptom, its cause and its fix             |
 
-  Every page but an overview ends with **Related resources**, linking the pages the style guide's
+  Every page except an overview ends with **Related resources**, linking the pages the style guide's
   [cross-linking table](https://developers.cloudflare.com/style-guide/style-and-grammar/formatting/structure/links/#cross-linking-requirements)
-  asks for. Get-started and how-to pages then end with **Next steps**, for onward tasks only. In
-  prose: no contractions, no semicolons (split the sentence), and "refer to" rather than "see" before
-  a link.
+  asks for. Get-started and how-to pages then end with **Next steps**, for onward tasks only.
 
-- **Every claim is checked against the source.** The pages describe Forge's behaviour precisely:
+- **Every claim is checked against the source.** The pages describe Forge's behavior precisely:
   which errors, which order, which defaults. Read the Rust doc comments (`src/lib.rs`,
   `src/types.rs`, `src/method.rs`, `src/link.rs`) or run `forge` on a small document before writing
   one. Output shown on a page is real output.
@@ -106,13 +108,14 @@ Rules:
 - **Other generators live under Compatibility Modes.** Forge's own conventions (methods named by a
   dotted `operationId`, models by schema name, fields by wire name) are what every page describes.
   Extensions that Forge reads for compatibility with another generator are described only on that
-  generator's page in `src/content/docs/compatibility/`, and no other page, component or file in
+  generator's page in `src/content/docs/compatibility/`, and no other page, component, or file in
   this package names that generator. Elsewhere, say "a compatibility mode" and point at the sidebar
   group. Check with a case-insensitive grep for the generator's name before finishing.
 
-House style: no em dashes, and no `--` either, since it renders as two hyphens; every code fence
-gets a language; no code block directly under a heading, so say what it is first. Plugins are
-first-class: when a page describes a built-in target, say that it is a plugin like any other.
+Forge house overrides: no em dashes (Cloudflare's general style allows them, Forge does not), no
+`--` in prose, and no semicolons (split the sentence); every code fence gets a language; no code
+block directly under a heading, so say what it is first. Plugins are first-class: when a page
+describes a built-in target, say that it is a plugin like any other.
 
 ## Public content
 

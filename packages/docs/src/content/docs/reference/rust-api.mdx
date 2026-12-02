@@ -1,13 +1,12 @@
 ---
 title: Rust API
-description: The forge crate's public modules, types and functions, with what each is for, and links to the full rustdoc.
+description: The cloudflare-forge Rust crate exposes feature flags, public model types, plugin traits, a WebAssembly host, and a TypeScript printer module.
 content_type: reference
 sidebar:
   order: 2
 ---
 
-The package is `cloudflare-forge`. Registry publishing is currently paused. Depend on the
-repository, rename the package to `forge`, and turn off the default CLI feature:
+The Rust crate is named `cloudflare-forge`. Because crates.io publishing is currently paused, depend on the Git repository, alias the package to `forge`, and disable default features to omit the CLI binary:
 
 ```toml title="Cargo.toml"
 [dependencies.forge]
@@ -16,8 +15,7 @@ git = "https://github.com/cloudflare/forge"
 default-features = false
 ```
 
-This page lists the public API under `forge::`. The rustdoc on each item is the complete reference,
-including every OpenAPI rule. Build it with:
+This page summarizes the public API under `forge::`. For complete documentation including every OpenAPI linking rule, generate and open the rustdoc locally:
 
 ```sh
 cargo doc --no-deps --features wasm --open
@@ -25,17 +23,19 @@ cargo doc --no-deps --features wasm --open
 
 ## Features
 
-| Feature   | Default | Enables                                                                       |
-| --------- | ------- | ----------------------------------------------------------------------------- |
-| `cli`     | yes     | The `forge` binary. Turn it off with `default-features = false` in a library. |
-| `wasm`    | no      | `forge::wasm`, which runs WebAssembly plugins with Wasmtime.                  |
-| `library` | no      | The WIT's `library` world, which `@cloudflare/forge` builds to WebAssembly for [`parse`](/guides/parse/). It adds nothing to the public API. |
+The following table lists the Cargo features provided by `cloudflare-forge`:
 
-## Reading a document
+| Feature | Default | Enables |
+| --- | --- | --- |
+| `cli` | Yes | The `forge` CLI binary. Disable with `default-features = false` when embedding Forge as a library. |
+| `wasm` | No | `forge::wasm`, which executes WebAssembly plugins using Wasmtime. |
+| `library` | No | The WebAssembly Interface Type (WIT) `library` world compiled by `@cloudflare/forge` for [`parse`](/guides/parse/). Adds no public Rust API. |
 
-`Forge` implements `serde::Deserialize` for a supported JSON input. Linking happens during
-deserialization. A document with errors fails with every error, one per line, in the message. Refer
-to [Input support](/start/input-support/) for the accepted formats.
+## Read a document
+
+`Forge` implements `serde::Deserialize` for supported JSON OpenAPI inputs. Linking runs during deserialization, returning all errors one per line if validation fails. For accepted formats, refer to [Input support](/start/input-support/).
+
+Deserialize a document into `Forge` with `serde_json`:
 
 ```rust
 let forge: forge::Forge = serde_json::from_slice(&bytes)?;
@@ -43,7 +43,7 @@ let forge: forge::Forge = serde_json::from_slice(&bytes)?;
 
 ## The model
 
-The forge and its groups, methods and models, with the enums they use:
+The following signatures summarize `Forge`, `Group`, `Method`, `Model`, and their supporting enums:
 
 ```rust
 pub struct Forge {               // Default: an empty forge, whose only group is the root
@@ -112,7 +112,7 @@ pub enum Location { Path, Query { exploded: bool } }
 
 ### Bodies and responses
 
-What `Method::body`, `responses` and `errors` return:
+The following types are returned by `Method::body`, `Method::responses`, and `Method::errors`:
 
 ```rust
 impl<'f> Body<'f> {
@@ -143,7 +143,7 @@ impl<'f> Content<'f> {
 
 ## Types
 
-`Type` and the parts each kind carries:
+The following enums and handles represent normalized schema types:
 
 ```rust
 pub enum Type<'f> {
@@ -206,14 +206,11 @@ impl<'f> Discriminator<'f> {
 }
 ```
 
-`Json` is a JSON value as written, for extensions and defaults. Each `extensions()` lists the `x-`
-keys Forge does not read itself, and `extension(name)` returns the first one with that name. Refer
-to [Extensions for plugins](/openapi/extensions/#extensions-for-plugins) for which keys each part
-has.
+`Json` represents raw JSON values used for extensions and defaults. Each `extensions()` iterator yields unread `x-` keys in order, and `extension(name)` returns the first matching value. For which OpenAPI objects populate each part, refer to [Extensions for plugins](/openapi/extensions/#extensions-for-plugins).
 
 ## Names
 
-Every name in the model is a `Name`:
+Every identifier name in the model is represented by `Name`:
 
 ```rust
 impl Name {                     // Clone, Eq, Ord, Hash, Default
@@ -229,7 +226,7 @@ impl Name {                     // Clone, Eq, Ord, Hash, Default
 
 ## Plugins
 
-The trait a plugin implements, and the function that writes its files:
+Implement `Plugin` and `File` to build a native generator, then pass the files to `forge::write`:
 
 ```rust
 pub type Err = Box<dyn std::error::Error + Send + Sync + 'static>;
@@ -247,12 +244,11 @@ pub trait File: Send {
 pub fn write<F: File>(dir: impl AsRef<Path>, files: impl IntoIterator<Item = F>) -> Result<(), Err>;
 ```
 
-Run a plugin with `forge::write(out, plugin.generate(&forge)?)`. `write` checks every path, renders
-every file in parallel, and only then writes. Refer to [The pipeline](/concepts/pipeline/).
+Execute a plugin with `forge::write(out, plugin.generate(&forge)?)`. `write` validates every path, renders all file contents in parallel, and writes to disk only if every file succeeds. For details, refer to [The pipeline](/concepts/pipeline/).
 
 ## forge::wasm
 
-With the `wasm` feature:
+Enabling the `wasm` feature exposes the WebAssembly plugin host:
 
 ```rust
 pub const WIT: &str;            // the WIT package plugins and the library are built against
@@ -270,12 +266,10 @@ pub struct WasmFile {           // implements File
 
 ## forge::ts
 
-The TypeScript printer: `Module`, `Ident`, `File` (which implements `forge::File`), `Fragment`, the
-`Print` trait, `join`, `PREAMBLE`, and the `p!` and `frag!` macros. Refer to the
-[TypeScript printer](/plugins/ts-printer/), whose JavaScript API mirrors it.
+`forge::ts` provides the Rust TypeScript printer: `Module`, `Ident`, `File` (which implements `forge::File`), `Fragment`, the `Print` trait, `join`, `PREAMBLE`, and the `p!` and `frag!` macros. For usage details, refer to [TypeScript printer](/plugins/ts-printer/), whose JavaScript API mirrors `forge::ts`.
 
 ## Related resources
 
-- [The model](/concepts/the-model/): the tree every plugin reads.
-- [Write a plugin in Rust](/plugins/rust/): as a WebAssembly component, or with Forge as a library.
-- [Contribute to Forge](/guides/contributing/): build Forge from source and run its tests.
+- For a conceptual overview of the model tree, refer to [The model](/concepts/the-model/).
+- To write a WebAssembly or native library plugin in Rust, refer to [Write a plugin in Rust](/plugins/rust/).
+- To build Forge from source and run its test suite, refer to [Contribute to Forge](/guides/contributing/).

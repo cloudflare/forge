@@ -1,35 +1,31 @@
 ---
 title: Read an API description in JavaScript
-description: Parse a supported API description into Forge's model in your own JavaScript process with parse from @cloudflare/forge, without the forge command or a plugin.
+description: Parse a bundled OpenAPI JSON document into Forge's typed model inside your own JavaScript process with parse from @cloudflare/forge. Requires Node.js 18 or later.
 content_type: how-to
 sidebar:
   order: 3
 ---
 
-`parse` from `@cloudflare/forge` reads one supported, bundled JSON input into
-[the model](/concepts/the-model/) in your own process. It does not bundle or combine source files.
-[Input support](/start/input-support/) lists the accepted formats. `parse` returns the same `Forge`
-a [TypeScript plugin](/plugins/typescript/) receives, with the same groups, methods, models and types.
-Use it when a tool needs the model but does not generate files, such as a docs site that lists an
-API's methods.
+`parse` from `@cloudflare/forge` reads one supported, bundled JSON document into [the model](/concepts/the-model/) directly in your JavaScript process. It does not bundle external references or combine multiple documents. For accepted formats, refer to [Input support](/start/input-support/).
 
-It runs Forge compiled to WebAssembly, so it needs neither the `forge` binary nor a plugin.
+`parse` returns the same `Forge` model object that a [TypeScript plugin](/plugins/typescript/) receives, with identical groups, methods, models, and types. Use it when a tool needs the checked model without generating files, such as a documentation site or linter.
+
+Because `parse` runs Forge compiled to WebAssembly, it requires neither the native `forge` CLI binary nor a plugin.
 
 ## Prerequisites
 
-- Node.js 18 or later.
-- A document to read, such as the pet store document from
-  [Get started](/start/get-started/#1-write-a-document), saved as `openapi.json`.
+- Install Node.js 18 or later.
+- Save a supported OpenAPI document, such as the pet store document from [Get started](/start/get-started/#1-write-a-document), as `openapi.json`.
 
 ## 1. Install the package
 
-`parse` is the main export of Forge's package:
+Install `@cloudflare/forge` as a dependency:
 
 <PackageManagers pkg="@cloudflare/forge" dev />
 
-## 2. Parse a document
+## 2. Parse the document
 
-`parse` takes the document as JSON text, and returns its `Forge`. This script prints every method:
+Create `routes.mjs` to pass the JSON text to `parse` and iterate over every method in the returned `Forge` model:
 
 ```js title="routes.mjs"
 import { readFile } from 'node:fs/promises';
@@ -43,13 +39,15 @@ for (const group of forge.groups) {
 }
 ```
 
-Run it:
+## 3. Run and verify
+
+Run the script with Node.js:
 
 ```sh
 node routes.mjs
 ```
 
-It prints the three methods of the pet store document:
+The script prints the three pet store methods:
 
 ```text
 POST /pets create
@@ -57,29 +55,24 @@ DELETE /pets/{pet_id} delete
 GET /pets list
 ```
 
-Every type and property of the result is in the [Plugin API](/reference/plugin-api/#the-model).
-`@cloudflare/forge` exports the same model types as `@cloudflare/forge/plugin`. Each call returns a
-separate Forge model. Several documents can be read side by side, such as one for each version of an
-API, but they are not combined into one model.
+`@cloudflare/forge` exports the same model TypeScript definitions as `@cloudflare/forge/plugin`. For every property and method on the returned object, refer to [Plugin API (TypeScript)](/reference/plugin-api/#the-model). Each `parse` call returns an independent `Forge` instance, so you can inspect multiple documents (such as two API versions) side by side without merging them.
 
-## Errors
+## Error handling
 
-`parse` throws an `Error` when Forge cannot read the document, with the message the `forge` command
-prints after `forge: ` and the file name. A document with no `openapi` key, such as a Swagger 2.0
-document, throws:
+If Forge cannot parse or link the document, `parse` throws an `Error` containing the same diagnostic message that `forge` prints after `forge: <file>: `. For example, passing a Swagger 2.0 document without an `openapi` field throws:
 
 ```text
 the document has no openapi version: only OpenAPI 3.0, 3.1 and 3.2 are read
 ```
 
-Refer to [Troubleshooting OpenAPI documents](/openapi/errors/) for each message.
+For error causes and fixes, refer to [Troubleshooting OpenAPI documents](/openapi/errors/).
 
 ## Related resources
 
-- [The model](/concepts/the-model/): the tree every plugin reads.
-- [Plugin API (TypeScript)](/reference/plugin-api/): every type and function a TypeScript plugin uses.
-- [CLI](/reference/cli/): `forge inspect methods` prints a document's methods without any code.
+- To explore the model tree returned by `parse`, refer to [The model](/concepts/the-model/).
+- For all TypeScript model types and methods, refer to [Plugin API (TypeScript)](/reference/plugin-api/).
+- To list methods from the terminal without writing code, refer to [`forge inspect methods`](/reference/cli/#forge-inspect-methods).
 
 ## Next steps
 
-- [Write a plugin in TypeScript](/plugins/typescript/): `definePlugin`, building and errors.
+- To build a WebAssembly generator plugin in TypeScript, refer to [Write a plugin in TypeScript](/plugins/typescript/).

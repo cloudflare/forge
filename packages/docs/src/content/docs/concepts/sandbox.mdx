@@ -1,78 +1,63 @@
 ---
-title: Sandboxing
-description: A WebAssembly plugin runs with only the model, standard error, a clock and random numbers, and Forge writes the files it returns only under the output directory.
+title: Sandbox
+description: Forge runs WebAssembly plugins in Wasmtime with access to the API model, standard error, clocks, and random numbers, then validates returned paths before writing files.
 content_type: concept
 sidebar:
   order: 8
 ---
 
-A WebAssembly plugin is a component that Forge runs in [Wasmtime](https://wasmtime.dev/). It is a
-good fit for running a generator you did not write: it gets the model and nothing else of yours, and
-the only thing it can do to your disk is return files, which Forge checks before writing.
+Forge runs WebAssembly plugins inside [Wasmtime](https://wasmtime.dev/). The sandbox limits a plugin to the checked API model and a small set of explicitly exposed capabilities. A plugin can affect your disk only by returning files for Forge to write.
 
-## What a plugin can reach
+## Capabilities
 
-| Capability                  | Available | Notes                                                                 |
-| --------------------------- | --------- | --------------------------------------------------------------------- |
-| The model                   | Yes       | As the `forge` record of the [WIT](/reference/wit/).                  |
-| Standard error              | Yes       | Inherited, so a panic or a log line shows up in your terminal.        |
-| Standard output and input   | No        |                                                                       |
-| Files                       | No        | No directory is mounted. The plugin cannot read source files or write. |
-| Network                     | No        |                                                                       |
-| Environment variables, arguments | No   |                                                                       |
-| Clocks and random numbers   | Yes       | WASI's defaults. Do not let output depend on them.                    |
+The following table lists the capabilities available to a WebAssembly plugin inside the sandbox:
 
-A plugin's output should be a function of the model. The clock and random numbers are reachable, so
-nothing stops a plugin from writing a timestamp into a file, but that makes every run produce a
-diff. Keep generated output deterministic.
+| Capability | Available | Notes |
+| --- | --- | --- |
+| The model | Yes | Passed as the `forge` record from the [WebAssembly Interface Type (WIT)](/reference/wit/) definition. |
+| Standard error | Yes | Inherited so panics and diagnostic logs appear in your terminal. |
+| Standard output and input | No | Not exposed. |
+| Filesystem | No | No directories are mounted. Plugins cannot read or write files directly. |
+| Network | No | Not exposed. |
+| Environment variables and arguments | No | Not exposed. |
+| Clocks and random numbers | Yes | WASI defaults. Avoid letting generated output depend on them. |
 
-In a JavaScript plugin, `console` is not defined. Throw an error to report a problem. Refer to
-[Write a plugin in TypeScript](/plugins/typescript/#errors).
+Keep plugin output deterministic. Although WASI exposes clocks and random numbers, writing timestamps or random values into generated files causes unnecessary diffs on every run.
 
-## How the model is read
+In JavaScript and TypeScript plugins, `console` is unavailable. Throw an `Error` to report failures. For details, refer to [Write a plugin in TypeScript](/plugins/typescript/#errors).
 
-Forge passes the whole model to `generate` as one value, the `forge` record of the
-[WIT](/reference/wit/). The plugin gets a copy, and never calls back into Forge to read it. A
-group, method, model or type is a `u32` id: its index in the record's list of that part.
+## How plugins read the model
 
-The TypeScript library hides the ids: `group.methods` wraps each method the first time it is read
-and keeps it for the rest of the run, so reading it again is free.
+Forge passes the entire model to `generate` as a single `forge` record defined in the [WIT](/reference/wit/). The plugin receives its own copy and never calls back into the host. Each group, method, model, and type is identified by a `u32` index into the corresponding list on the `forge` record.
+
+The TypeScript plugin library hides these numeric IDs: properties like `group.methods` wrap each entry lazily on first access and cache the object for the rest of the run.
 
 ## Instances
 
-Forge compiles the component once, and makes a fresh instance for each run of `generate`, which runs
-on one thread. An instance only ever reads one model, and nothing a plugin keeps in module state
-survives to another run.
+Forge compiles a WebAssembly component once and creates a fresh instance for each `generate` call, running on a single thread. Each instance processes one model, so module-level state never persists across runs.
 
 ## What Forge checks
 
-Before writing anything, `forge::write` checks every path the plugin returned: it must be relative,
-use `/`, and have no empty, `.` or `..` parts, and no two files may share it. So a plugin cannot
-write outside `--out`, on any platform:
+Before writing any files, `forge::write` validates every path returned by the plugin. Each path must be relative, use `/` separators, contain no empty, `.`, or `..` segments, and be unique within the run. Forge rejects any path that would escape `--out` on any platform:
 
 ```text
 forge: "../evil.txt" is not a relative path with `/` separators
 ```
 
-The check is on the path, not the disk: Forge writes through any symbolic link already in `--out`.
-Point `--out` at a directory Forge owns, such as a fresh one, not one with links you did not make.
+Forge validates path strings rather than filesystem links, so it writes through any symbolic link already inside `--out`. Point `--out` at a directory you control, such as a clean build directory, rather than one containing untrusted symlinks.
 
-A plugin that returns an error, or traps, stops the run before anything is written. Refer to
-[The pipeline](/concepts/pipeline/#4-write).
+If a plugin returns an error or traps, Forge aborts before writing anything. For details, refer to [The pipeline](/concepts/pipeline/#write).
 
-## What is not limited
+## Resource limits
 
-Forge does not limit a plugin's memory, and does not time it out. A plugin that loops forever hangs
-the run. In CI, put a timeout on the step.
+Forge does not enforce a memory limit or execution timeout on WebAssembly plugins. An infinite loop inside a plugin blocks the process until terminated externally. Set a step timeout when running plugins in continuous integration (CI).
 
 ## Native plugins
 
-All of the above is about WebAssembly. A [Rust library plugin](/plugins/rust/#use-forge-as-a-library)
-is ordinary code in your own binary, with all the access your binary has. Only its paths are checked,
-by `forge::write`.
+These sandbox rules apply only to WebAssembly plugins. A [Rust library plugin](/plugins/rust/#use-forge-as-a-library) runs as native code inside your own binary with full host access. Only its output paths are validated by `forge::write`.
 
 ## Related resources
 
-- [How plugins work](/plugins/how-plugins-work/): the ways to write one, and what a plugin does.
-- [WIT](/reference/wit/): a summary of the interface, and where the complete file is.
-- [Write a plugin in TypeScript](/plugins/typescript/): `definePlugin`, building and errors.
+- To compare WebAssembly and native plugin approaches, refer to [How plugins work](/plugins/how-plugins-work/).
+- For the WebAssembly component interface definition, refer to [WIT](/reference/wit/).
+- To write and build a sandboxed plugin in TypeScript, refer to [Write a plugin in TypeScript](/plugins/typescript/).
