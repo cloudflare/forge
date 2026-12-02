@@ -36,7 +36,7 @@ const SDK_JSON: RedirectsSdkJson = {
   },
 };
 
-test('the snapshot holds the old resource and method pages, each method with its operationId, and every operationId', () => {
+test('the snapshot holds the old resource and method pages, each method with its operationId, and every operation with its endpoint', () => {
   assert.deepEqual(buildRedirectsSnapshot({ sdkJson: SDK_JSON, spec: SPEC, modelRedirects: {} }), {
     resources: ['/resources/$shared/', '/resources/zones/', '/resources/zones/subresources/holds/'],
     methods: {
@@ -44,13 +44,13 @@ test('the snapshot holds the old resource and method pages, each method with its
       '/resources/zones/subresources/holds/methods/create/': 'zone-holds-create',
     },
     models: [],
-    operations: [
-      'account-load-balancers-list',
-      'user-get',
-      'zone-holds-create',
-      'zone-load-balancers-list',
-      'zones-get',
-    ],
+    operations: {
+      'account-load-balancers-list': 'get /accounts/{account_id}/load_balancers',
+      'user-get': 'get /user',
+      'zone-holds-create': 'post /zones/{zone_id}/holds',
+      'zone-load-balancers-list': 'get /zones/{zone_id}/load_balancers',
+      'zones-get': 'get /zones',
+    },
   });
 });
 
@@ -108,13 +108,13 @@ test('a run reports what it adds, removes and remaps against the previous snapsh
     resources: ['/resources/zones/', '/resources/gone/'],
     methods: { '/resources/zones/methods/list/': 'zones-get', '/resources/zones/methods/get/': 'zones-0-get' },
     models: ['/resources/zones/models/zone/'],
-    operations: ['zones-get', 'zones-0-get'],
+    operations: { 'zones-get': 'get /zones', 'zones-0-get': 'get /zones/{zone_id}' },
   };
   const next = {
     resources: ['/resources/zones/', '/resources/new/'],
     methods: { '/resources/zones/methods/list/': 'zones-list', '/resources/zones/methods/get/': 'zones-0-get' },
     models: ['/resources/zones/models/zone/'],
-    operations: ['zones-list', 'zones-0-get'],
+    operations: { 'zones-list': 'get /zones', 'zones-0-get': 'get /zones/{zone_id}' },
   };
   assert.deepEqual(compareSnapshots(previous, next), {
     added: ['operation zones-list', 'resource /resources/new/'],

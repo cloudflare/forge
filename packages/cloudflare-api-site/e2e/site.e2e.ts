@@ -41,6 +41,10 @@ test.describe('routes', () => {
     ['/api/node/resources/zones/methods/list/', 301, '', '/api/zones/methods/list/?lang=typescript'],
     ['/api/resources/zones/methods/list/index.md', 301, '', '/api/zones/methods/list/index.md'],
     ['/api/terraform/resources/zones/methods/list/', 301, '', '/api/zones/methods/list/?lang=terraform'],
+    ['/api/operations/urlscanner-create-scan/', 301, '', '/api/url-scanner/'],
+    ['/api/resources/registrar/subresources/domains/models/domain/', 301, '', '/api/registrar/'],
+    ['/api/resources/$shared/models/asn/', 410, 'text/html'],
+    ['/api/python/resources/$shared/models/asn/', 410, 'text/html'],
     ['/api/resources/nope/', 404, 'text/html'],
     ['/api/llms.txt', 200, 'text/plain'],
     ['/api/zero-trust/llms.txt', 200, 'text/plain'],
@@ -83,7 +87,7 @@ test.describe('caching', () => {
     });
   }
 
-  for (const path of ['/api/resources/zones/', '/api/resources/nope/']) {
+  for (const path of ['/api/resources/zones/', '/api/resources/nope/', '/api/resources/$shared/']) {
     test(`${path} is not cached at the edge`, async ({ request }) => {
       const headers = (await request.get(path, { maxRedirects: 0 })).headers();
       expect(headers['cloudflare-cdn-cache-control']).toBe('no-store');
@@ -412,5 +416,11 @@ test('llms.txt indexes the API', async ({ request }) => {
 test('unknown pages render the not-found page', async ({ page }) => {
   const response = await page.goto('/api/nope.txt');
   expect(response?.status()).toBe(404);
+  await expect(page).toHaveTitle('Page not found | Cloudflare API');
+});
+
+test('retired Stainless pages with nothing today render the not-found page as 410 Gone', async ({ page }) => {
+  const response = await page.goto('/api/resources/$shared/');
+  expect(response?.status()).toBe(410);
   await expect(page).toHaveTitle('Page not found | Cloudflare API');
 });
