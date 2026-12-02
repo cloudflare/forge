@@ -1,10 +1,12 @@
 ---
 title: Forge
-description: Forge generates SDKs, Model Context Protocol (MCP) tools, servers, and custom developer surfaces from a shared API model.
+description: Forge converts inputs to outputs.  What those inputs and outputs are, is up to you - but it's still "batteries included".
 content_type: overview
 ---
 
-Forge builds one typed, language-neutral model of an API and passes it to plugins that generate SDKs, Model Context Protocol (MCP) tools, servers, and documentation. Built-in targets are plugins too, so custom plugins receive the same checked model. [Install Forge](/start/install/), then follow [Get started](/start/get-started/).
+Forge is a free pluggable toolchain for generating  code to interact with APIs.  Traditionally, this means things like taking an OpenAPI spec and generating something like a TypeScript SDK for it.  But Forge goes way beyond just that.
+
+Forge's design is that OpenAPI is just one input among many, including GraphQL, AsyncAPI, Protobuf, Cap'n Proto, and more.  Similarly, on the output side, Forge is targeting generating CLIs, language SDKs, MCPs, library bindings, servers, documentation sites, and just about anything else you can dream up.  Forge is written in Rust, but has 1st-class support for Wasm, which means if you want to target OCaml, you can write that target code in OCaml, too.
 
 ## Start here
 
