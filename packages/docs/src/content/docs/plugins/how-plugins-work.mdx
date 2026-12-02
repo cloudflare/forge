@@ -53,7 +53,7 @@ Because each model is [placed in exactly one group](/concepts/models/) (the deep
 Pass a WebAssembly plugin to `forge generate` with the `wasm://` prefix on `--target`:
 
 ```sh
-forge generate openapi.json --target wasm://plugin.wasm --out sdk
+forge generate --input openapi.json --target wasm://plugin.wasm --out sdk
 ```
 
 `wasm://` accepts a relative or absolute path to the compiled `.wasm` component. Prebuilt binaries in the `@cloudflare/forge` npm package include WebAssembly support. If you build `forge` from source with Cargo, enable the `wasm` feature. For installation steps, refer to [Install Forge](/start/install/).

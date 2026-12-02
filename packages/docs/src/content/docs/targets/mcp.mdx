@@ -11,7 +11,7 @@ sidebar:
 Run the `mcp` target with `forge generate`:
 
 ```sh
-forge generate openapi.json --target mcp --out tools
+forge generate --input openapi.json --target mcp --out tools
 ```
 
 Forge generates tool definitions and a registration helper rather than a complete server. Because servers vary in authentication, transport, and error handling, Forge outputs plain data plus one helper function to register those tools on your server.

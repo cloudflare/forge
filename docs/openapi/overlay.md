@@ -14,8 +14,8 @@ Pipe the merged spec into `forge generate` to generate from an overlaid
 document:
 
 ```
-forge openapi overlay <overlay> | forge generate - --target <t> --out <dir>
-forge openapi overlay <spec> <overlay>... | forge generate - --target <t> --out <dir>
+forge openapi overlay <overlay> | forge generate --input - --target <t> --out <dir>
+forge openapi overlay <spec> <overlay>... | forge generate --input - --target <t> --out <dir>
 ```
 
 `forge generate` and `forge inspect` take a prepared, self-contained OpenAPI

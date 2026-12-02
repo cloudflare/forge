@@ -9,10 +9,10 @@
 //! library (`@cloudflare/forge`).
 //!
 //! ```text
-//! forge generate openapi.json --target ts --out sdk
-//! forge generate openapi.json --target capnweb --out server
-//! forge generate openapi.json --target mcp --out tools
-//! forge generate openapi.json --target wasm://plugin.wasm --out sdk
+//! forge generate --input openapi.json --target ts --out sdk
+//! forge generate --input openapi.json --target capnweb --out server
+//! forge generate --input openapi.json --target mcp --out tools
+//! forge generate --input openapi.json --target wasm://plugin.wasm --out sdk
 //! forge normalize specs/*.json
 //! forge inspect methods openapi.json
 //! forge openapi overlay <overlay>                      # print or write the merged spec
@@ -69,9 +69,16 @@ enum Command {
 
 /// What `forge generate` is given.
 #[derive(clap::Args)]
+#[command(group(
+    clap::ArgGroup::new("spec_source").required(true).args(["input", "spec"])
+))]
 struct GenerateArgs {
     /// The OpenAPI JSON document, or `-` to read it from standard input.
-    spec: PathBuf,
+    #[arg(long, short = 'i', value_name = "SPEC")]
+    input: Option<PathBuf>,
+    /// Deprecated: pass the document with `--input` (or `-i`) instead.
+    #[arg(value_name = "SPEC", hide = true)]
+    spec: Option<PathBuf>,
     /// The language of the SDK: `ts` for TypeScript, `capnweb` for a Cap'n
     /// Web server of the TypeScript SDK, which it imports from `#sdk`, `mcp`
     /// for the tools of an MCP server in TypeScript, or `wasm://PATH` for the
@@ -181,9 +188,21 @@ fn run(args: Args) -> Result<(), Err> {
     }
 }
 
-/// Generates the SDK for the document at `args.spec`, and writes it to `args.out`.
+/// Generates the SDK for the document at `args.input` (or `args.spec`), and writes it to `args.out`.
 fn generate(args: GenerateArgs) -> Result<(), Err> {
-    let spec = args.spec.as_path();
+    let input = match (args.input, args.spec) {
+        (Some(input), _) => input,
+        (None, Some(spec)) => {
+            eprintln!(
+                "forge: warning: passing the OpenAPI document as a positional argument is deprecated; use `--input {0}` (or `-i {0}`) instead",
+                spec.display(),
+            );
+            spec
+        }
+        // Unreachable: clap's ArgGroup requires one of `--input` or the positional `<SPEC>`.
+        (None, None) => return Err("either `--input <SPEC>` or a positional <SPEC> is required".into()),
+    };
+    let spec = input.as_path();
     let out = args.out.as_path();
     match args.target {
         Target::Ts => run_plugin(&ts::Generator, spec, out),
@@ -266,11 +285,34 @@ mod tests {
         let inspect = parse(&["inspect", "methods", "a.json"]).unwrap();
         assert!(matches!(inspect.command, Command::Inspect(_)));
 
-        let generate = parse(&["generate", "./a.json", "--target", "ts", "--out", "sdk"]).unwrap();
+        let generate = parse(&["generate", "--input", "./a.json", "--target", "ts", "--out", "sdk"]).unwrap();
         let Command::Generate(g) = generate.command else {
             panic!("expected Generate");
         };
-        assert_eq!(g.spec.as_path(), Path::new("./a.json"));
+        assert_eq!(g.input.as_deref(), Some(Path::new("./a.json")));
+        assert_eq!(g.spec, None);
+
+        // The positional spec is still accepted for backwards compatibility.
+        let generate_positional = parse(&["generate", "./a.json", "--target", "ts", "--out", "sdk"]).unwrap();
+        let Command::Generate(g) = generate_positional.command else {
+            panic!("expected Generate");
+        };
+        assert_eq!(g.spec.as_deref(), Some(Path::new("./a.json")));
+        assert_eq!(g.input, None);
+
+        // Passing both `--input` and the positional spec is an error.
+        assert!(
+            parse(&[
+                "generate", "./a.json", "--input", "./b.json", "--target", "ts", "--out", "sdk"
+            ])
+            .is_err()
+        );
+        assert!(
+            parse(&[
+                "generate", "-i", "./b.json", "./a.json", "--target", "ts", "--out", "sdk"
+            ])
+            .is_err()
+        );
 
         let openapi = parse(&["openapi", "overlay", "a.yaml"]).unwrap();
         assert!(matches!(openapi.command, Command::Openapi(_)));
@@ -293,6 +335,8 @@ mod tests {
         assert!(parse(&["generate"]).is_err());
         assert!(parse(&["generate", "a.json"]).is_err());
         assert!(parse(&["generate", "a.json", "--target", "ts"]).is_err());
+        assert!(parse(&["generate", "--input", "a.json"]).is_err());
+        assert!(parse(&["generate", "--input", "a.json", "--target", "ts"]).is_err());
         // The old root form is gone: a bare spec + flags is an error, and
         // the removed `--target`/`--out` are not top-level flags any more.
         assert!(parse(&["a.json", "--target", "ts", "--out", "sdk"]).is_err());

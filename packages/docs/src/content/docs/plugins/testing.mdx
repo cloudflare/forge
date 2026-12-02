@@ -17,10 +17,10 @@ Forge's own WebAssembly test suite uses one compact document covering nested gro
 Run your plugin from any test runner using the CLI:
 
 ```sh
-forge generate test/fixtures/unions.json --target wasm://plugin.wasm --out test/out/unions
+forge generate --input test/fixtures/unions.json --target wasm://plugin.wasm --out test/out/unions
 ```
 
-To feed inline JSON fixtures without temporary files, pass `-` so `forge generate` reads from standard input.
+To feed inline JSON fixtures without temporary files, pass `--input -` so `forge generate` reads from standard input.
 
 ## 2. Snapshot the output
 
@@ -28,7 +28,7 @@ Commit the generated output and fail the test whenever regeneration introduces u
 
 ```sh
 rm -rf test/out && for spec in test/fixtures/*.json; do
-  forge generate "$spec" --target wasm://plugin.wasm --out "test/out/$(basename "$spec" .json)"
+  forge generate --input "$spec" --target wasm://plugin.wasm --out "test/out/$(basename "$spec" .json)"
 done
 git add --intent-to-add test/out && git diff --exit-code test/out
 ```

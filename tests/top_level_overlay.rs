@@ -1,7 +1,7 @@
 //! Tests composing `forge openapi overlay` with `forge generate`:
 //!
 //! - `forge generate` reads OpenAPI JSON documents only (from a path or `-`).
-//! - Overlays compose into `forge generate` via piping (`forge openapi overlay ... | forge generate - ...`).
+//! - Overlays compose into `forge generate` via piping (`forge openapi overlay ... | forge generate --input - ...`).
 
 use std::fs;
 use std::io::Write;
@@ -68,7 +68,7 @@ fn failed(out: Output) -> String {
 }
 
 /// Composing Mode A (`forge openapi overlay <overlay-with-extends>`) into
-/// `forge generate - --target ts --out <dir>` resolves `extends`, applies the
+/// `forge generate --input - --target ts --out <dir>` resolves `extends`, applies the
 /// overlay, and generates the SDK from stdin.
 #[test]
 fn pipe_mode_a_overlay_into_generate_stdin() {
@@ -89,7 +89,15 @@ fn pipe_mode_a_overlay_into_generate_stdin() {
     assert_eq!(merged["info"]["description"], "overlaid");
 
     let generated = forge(
-        &["generate", "-", "--target", "ts", "--out", out_dir.to_str().unwrap()],
+        &[
+            "generate",
+            "--input",
+            "-",
+            "--target",
+            "ts",
+            "--out",
+            out_dir.to_str().unwrap(),
+        ],
         merged_str,
     );
     succeeded(&generated);
@@ -97,7 +105,7 @@ fn pipe_mode_a_overlay_into_generate_stdin() {
 }
 
 /// Composing Mode B (`forge openapi overlay <spec> <a> <b>`) into
-/// `forge generate - --target ts --out <dir>` applies overlays in order and
+/// `forge generate --input - --target ts --out <dir>` applies overlays in order and
 /// generates the SDK from stdin.
 #[test]
 fn pipe_mode_b_overlay_into_generate_stdin() {
@@ -142,7 +150,15 @@ fn pipe_mode_b_overlay_into_generate_stdin() {
     assert_eq!(merged["info"]["description"], "from-b");
 
     let generated = forge(
-        &["generate", "-", "--target", "ts", "--out", out_dir.to_str().unwrap()],
+        &[
+            "generate",
+            "--input",
+            "-",
+            "--target",
+            "ts",
+            "--out",
+            out_dir.to_str().unwrap(),
+        ],
         merged_str,
     );
     succeeded(&generated);
@@ -171,6 +187,7 @@ fn generate_rejects_overlay_input_directly() {
     let err = failed(forge(
         &[
             "generate",
+            "--input",
             overlay.to_str().unwrap(),
             "--target",
             "ts",
@@ -193,6 +210,7 @@ fn sdk_generation_without_overlay_still_works() {
     let out = forge(
         &[
             "generate",
+            "--input",
             spec.to_str().unwrap(),
             "--target",
             "ts",

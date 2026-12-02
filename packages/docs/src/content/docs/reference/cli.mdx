@@ -21,31 +21,33 @@ The following table summarizes all available commands:
 
 ## forge generate
 
-Generates files from a prepared, self-contained OpenAPI JSON document using the specified target plugin. Upstream transforms such as [`forge normalize`](#forge-normalize) and [`forge openapi overlay`](#forge-openapi-overlay) can pipe into `-`. Running `forge` with no arguments prints the command list, and `forge --version` prints the installed version (such as `forge 0.2.0`).
+Generates files from a prepared, self-contained OpenAPI JSON document using the specified target plugin. Upstream transforms such as [`forge normalize`](#forge-normalize) and [`forge openapi overlay`](#forge-openapi-overlay) can pipe into `--input -`. Running `forge` with no arguments prints the command list, and `forge --version` prints the installed version (such as `forge 0.2.0`).
 
 Command syntax:
 
 ```text
-forge generate --target <TARGET> --out <OUT> <SPEC>
+forge generate --input <SPEC> --target <TARGET> --out <OUT>
 ```
 
 The following table lists the arguments and options for `forge generate`:
 
 | Argument | Description |
 | --- | --- |
-| `<SPEC>` | Path to the prepared, self-contained OpenAPI JSON document, or `-` to read from standard input. |
+| `-i`, `--input <SPEC>` | Path to the prepared, self-contained OpenAPI JSON document, or `-` to read from standard input. |
 | `--target <TARGET>` | Target plugin: `ts` for the [TypeScript SDK](/targets/typescript/), `capnweb` for a Cap'n Web server over that SDK (imported from `#sdk`), `mcp` for [Model Context Protocol (MCP) tools](/targets/mcp/), or `wasm://PATH` for a [WebAssembly plugin](/plugins/overview/) at `PATH`. |
 | `--out <OUT>` | Output directory. Created automatically if it does not exist. |
 | `--help` | Prints command help. |
 
-Both `--target` and `--out` are required. `PATH` in `wasm://PATH` accepts either a relative path or an absolute path (such as `wasm:///opt/plugins/docs.wasm`).
+`--input`, `--target`, and `--out` are required. `PATH` in `wasm://PATH` accepts either a relative path or an absolute path (such as `wasm:///opt/plugins/docs.wasm`).
+
+For backwards compatibility, the document can also be passed as a positional argument (`forge generate openapi.json --target ts --out sdk`). The positional form is deprecated, prints a warning on standard error, and will be removed in a future release. Use `--input` (or `-i`) instead.
 
 Example invocations:
 
 ```sh
-forge generate openapi.json --target ts --out sdk
-forge generate - --target mcp --out tools < openapi.json
-forge generate openapi.json --target wasm://plugin.wasm --out out
+forge generate --input openapi.json --target ts --out sdk
+forge generate --input - --target mcp --out tools < openapi.json
+forge generate --input openapi.json --target wasm://plugin.wasm --out out
 ```
 
 ### Output behavior
@@ -137,11 +139,11 @@ The following table lists the arguments and options for `forge openapi overlay`:
 | `-o`, `--out <PATH>` | Writes the result to `PATH` instead of standard output. Rewrites atomically in place when `PATH` equals the input spec, skipping the write on a no-op. |
 | `--log-level <LEVEL>` | Sets diagnostic logging on standard error (`info` logs summaries, `debug` logs actions). |
 
-Without `--out`, the overlaid document prints to standard output so you can pipe it directly into `forge generate -`:
+Without `--out`, the overlaid document prints to standard output so you can pipe it directly into `forge generate --input -`:
 
 ```sh
-forge openapi overlay overlay.yaml | forge generate - --target ts --out sdk
-forge openapi overlay openapi.json a.yaml b.yaml | forge generate - --target ts --out sdk
+forge openapi overlay overlay.yaml | forge generate --input - --target ts --out sdk
+forge openapi overlay openapi.json a.yaml b.yaml | forge generate --input - --target ts --out sdk
 forge openapi overlay openapi.yaml patch.yaml --out merged.yaml
 ```
 
