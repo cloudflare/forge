@@ -395,6 +395,58 @@ fn mode_b_malformed_yaml_spec_is_rejected() {
     );
 }
 
+/// Mode B. A YAML spec is read as YAML 1.2, where `off` and `yes` are
+/// strings, and written back so that they still are, indented as it was.
+#[test]
+fn mode_b_yaml_spec_keeps_its_strings_and_its_indentation() {
+    let (spec, ov) = files_ext(
+        "mode-b-yaml-strings",
+        (
+            "openapi: 3.1.0\ninfo:\n    title: t\n    version: '1'\ncomponents:\n    schemas:\n        Mode:\n            enum: [off, on, yes]\n",
+            "yaml",
+        ),
+        (
+            "overlay: 1.0.0\ninfo:\n  title: fix\n  version: '1'\nactions:\n  - target: $.info\n    update:\n      description: d\n",
+            "yaml",
+        ),
+    );
+
+    let out = overlay(&[spec.to_str().unwrap(), ov.to_str().unwrap()], "");
+    succeeded(&out);
+    let yaml = text(&out.stdout);
+    assert!(
+        yaml.contains("\n    description: d\n"),
+        "indented by four spaces: {yaml}"
+    );
+    let doc: serde_json::Value = forge::Syntax::Yaml.read(&out.stdout).unwrap();
+    assert_eq!(
+        doc["components"]["schemas"]["Mode"]["enum"],
+        serde_json::json!(["off", "on", "yes"])
+    );
+}
+
+/// Mode B. A YAML spec larger than serde-saphyr's default limits is read.
+#[test]
+fn mode_b_large_yaml_spec_is_read() {
+    let mut document = String::from("openapi: 3.1.0\ninfo:\n  title: t\n  version: '1'\ncomponents:\n  schemas:\n");
+    for n in 0..100_000 {
+        document.push_str(&format!("    S{n}: {{type: string}}\n"));
+    }
+    let (spec, ov) = files_ext(
+        "mode-b-large-yaml",
+        (&document, "yaml"),
+        (
+            "overlay: 1.0.0\ninfo:\n  title: fix\n  version: '1'\nactions:\n  - target: $.info\n    update:\n      description: d\n",
+            "yaml",
+        ),
+    );
+
+    let out = overlay(&[spec.to_str().unwrap(), ov.to_str().unwrap()], "");
+    succeeded(&out);
+    let doc: serde_json::Value = forge::Syntax::Yaml.read(&out.stdout).unwrap();
+    assert_eq!(doc["components"]["schemas"].as_object().unwrap().len(), 100_000);
+}
+
 /// Mode B. A malformed JSON overlay is a parse error.
 #[test]
 fn mode_b_malformed_json_overlay_is_rejected() {

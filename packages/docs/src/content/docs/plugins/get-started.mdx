@@ -10,7 +10,7 @@ Forge's built-in targets are plugins like any other, and writing a custom plugin
 
 ## Prerequisites
 
-- Save the pet store document from [Get started](/start/get-started/#1-write-a-document) as `openapi.json`.
+- Save the pet store document from [Get started](/start/get-started/#1-write-a-document) as `openapi.yaml`.
 - Install Node.js to build the plugin.
 
 ## 1. Write the plugin
@@ -46,9 +46,9 @@ export const { generate } = definePlugin({
 
    <PackageManagers type="exec" pkg="forge-plugin" args="build plugin.ts --out plugin.wasm" />
 
-3. Run the component against `openapi.json`:
+3. Run the component against `openapi.yaml`:
 
-   <PackageManagers type="exec" pkg="forge" args="generate openapi.json --target wasm://plugin.wasm --out docs" />
+   <PackageManagers type="exec" pkg="forge" args="generate openapi.yaml --target wasm://plugin.wasm --out docs" />
 
 ## 3. Check the result
 

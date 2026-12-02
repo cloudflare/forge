@@ -6,7 +6,7 @@
 //! same `forge` record plugins receive, backed by [`ForgeWasm`].
 
 use super::types::ForgeWasm;
-use crate::Forge;
+use crate::{Forge, Syntax};
 
 /// Private bindgen shim mapping WIT `forge` to [`ForgeWasm`].
 mod wit_forge {
@@ -38,8 +38,9 @@ bindings::export!(Library with_types_in bindings);
 struct Library;
 
 impl exports::Guest for Library {
-    fn parse(json: String) -> Result<ForgeWasm, String> {
-        let forge: Forge = serde_json::from_str(&json).map_err(|err| err.to_string())?;
+    fn parse(document: String) -> Result<ForgeWasm, String> {
+        let document = document.as_bytes();
+        let forge: Forge = Syntax::of(document).read(document).map_err(|err| err.to_string())?;
         Ok(ForgeWasm::from(&forge))
     }
 }

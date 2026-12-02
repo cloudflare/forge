@@ -13,33 +13,33 @@ Forge does not read OpenAPI extensions from [Fern](https://buildwithfern.com) di
 1. Check which keys would change without modifying the file. The command exits with status `1` when any keys require rewriting:
 
    ```sh
-   forge normalize --from fern --check openapi.json
+   forge normalize --from fern --check openapi.yaml
    ```
 
    Example output:
 
    ```text
-   openapi.json: would rewrite 7 keys
+   openapi.yaml: would rewrite 7 keys
    forge: 1 of 1 file would be rewritten
    ```
 
 2. Rewrite the document in place with `--write`:
 
    ```sh
-   forge normalize --from fern --write openapi.json
+   forge normalize --from fern --write openapi.yaml
    ```
 
    Example output:
 
    ```text
-   openapi.json: rewrote 7 keys
+   openapi.yaml: rewrote 7 keys
    forge: 1 file: 1 rewritten, 0 unchanged
    ```
 
 3. Verify the result by running `--check` again. The command now exits with status `0`:
 
    ```sh
-   forge normalize --from fern --check openapi.json
+   forge normalize --from fern --check openapi.yaml
    ```
 
    Example output:
@@ -52,30 +52,34 @@ Without `--write`, `forge normalize` prints the rewritten document to standard o
 
 For example, consider this Fern-annotated operation:
 
-```json
-"get": {
-  "operationId": "listPets",
-  "x-fern-sdk-group-name": ["pets"],
-  "x-fern-sdk-method-name": "list",
-  "x-fern-availability": "beta",
-  "parameters": [
-    { "name": "page_size", "in": "query", "x-fern-parameter-name": "limit", "schema": { "type": "integer" } }
-  ]
-}
+```yaml
+get:
+  operationId: listPets
+  x-fern-sdk-group-name: [pets]
+  x-fern-sdk-method-name: list
+  x-fern-availability: beta
+  parameters:
+    - name: page_size
+      in: query
+      x-fern-parameter-name: limit
+      schema:
+        type: integer
 ```
 
 After normalization, Forge outputs the equivalent `x-forge-*` extensions:
 
-```json
-"get": {
-  "operationId": "listPets",
-  "x-forge-group-name": "pets",
-  "x-forge-method-name": "list",
-  "x-forge-availability": "beta",
-  "parameters": [
-    { "name": "page_size", "in": "query", "x-forge-parameter-name": "limit", "schema": { "type": "integer" } }
-  ]
-}
+```yaml
+get:
+  operationId: listPets
+  x-forge-group-name: pets
+  x-forge-method-name: list
+  x-forge-availability: beta
+  parameters:
+    - name: page_size
+      in: query
+      x-forge-parameter-name: limit
+      schema:
+        type: integer
 ```
 
 For all command options, such as keeping original Fern keys alongside native Forge keys with `--leave-old-extensions`, refer to [CLI](/reference/cli/#forge-normalize).
