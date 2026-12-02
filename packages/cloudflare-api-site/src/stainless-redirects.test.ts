@@ -464,3 +464,133 @@ test('an old resource that a few moved methods pull up to its product goes where
   );
   assert.equal(plan.lookup['/resources/intel/subresources/threat_events/'], '/intel/threat-intel/events/');
 });
+
+test('a resource whose methods all sit on its subresources counts them all for its namesake, from exactly half', () => {
+  const plan = planStainlessRedirects(
+    {
+      resources: ['/resources/zero_trust/subresources/access/'],
+      methods: {
+        '/resources/zero_trust/subresources/access/subresources/apps/methods/list/': 'apps-list',
+        '/resources/zero_trust/subresources/access/subresources/moved/methods/list/': 'moved-list',
+      },
+      models: [],
+      operations: {},
+    },
+    {
+      operations: {
+        'apps-list': 'zero-trust/access/apps/methods/list',
+        'moved-list': 'zero-trust/gateway/methods/list',
+      },
+      endpoints: {},
+      sections: new Set(['/zero-trust/', '/zero-trust/access/', '/zero-trust/access/apps/', '/zero-trust/gateway/']),
+    },
+  );
+  assert.equal(plan.lookup['/resources/zero_trust/subresources/access/'], '/zero-trust/access/');
+});
+
+test('below the common section, a resource needs two thirds of its own methods, or stays', () => {
+  const site = {
+    operations: {
+      'a-list': 'intel/events/methods/list',
+      'a-get': 'intel/events/methods/get',
+      'a-moved': 'intel/crons/methods/list',
+    },
+    endpoints: {},
+    sections: new Set(['/intel/', '/intel/events/', '/intel/crons/']),
+  };
+  const resource = '/resources/intel/subresources/threat_events/';
+  const methods = (ids: string[]) => Object.fromEntries(ids.map((id) => [`${resource}methods/${id}/`, id]));
+  const twoThirds = planStainlessRedirects(
+    { resources: [resource], methods: methods(['a-list', 'a-get', 'a-moved']), models: [], operations: {} },
+    site,
+  );
+  assert.equal(twoThirds.lookup[resource], '/intel/events/');
+  const half = planStainlessRedirects(
+    { resources: [resource], methods: methods(['a-list', 'a-moved']), models: [], operations: {} },
+    site,
+  );
+  assert.equal(half.lookup[resource], '/intel/');
+});
+
+test('own methods that moved to another product pull no resource there', () => {
+  const resource = '/resources/intel/subresources/threat_events/';
+  const plan = planStainlessRedirects(
+    {
+      resources: [resource],
+      methods: {
+        [`${resource}methods/list/`]: 'moved-list',
+        [`${resource}methods/get/`]: 'moved-get',
+        [`${resource}subresources/crons/methods/list/`]: 'crons-list',
+        [`${resource}subresources/tags/methods/list/`]: 'tags-list',
+        [`${resource}subresources/tags/methods/get/`]: 'tags-get',
+      },
+      models: [],
+      operations: {},
+    },
+    {
+      operations: {
+        'moved-list': 'radar/events/methods/list',
+        'moved-get': 'radar/events/methods/get',
+        'crons-list': 'intel/crons/methods/list',
+        'tags-list': 'intel/tags/methods/list',
+        'tags-get': 'intel/tags/methods/get',
+      },
+      endpoints: {},
+      sections: new Set(['/intel/', '/intel/crons/', '/intel/tags/', '/radar/', '/radar/events/']),
+    },
+  );
+  assert.equal(plan.lookup[resource], '/intel/');
+});
+
+test('a product that moved keeps the deepest common section', () => {
+  const resource = '/resources/zero_trust/subresources/networks/subresources/routes/';
+  const plan = planStainlessRedirects(
+    {
+      resources: [resource],
+      methods: {
+        [`${resource}methods/list/`]: 'cidr-list',
+        [`${resource}methods/get/`]: 'cidr-get',
+        [`${resource}subresources/ips/methods/get/`]: 'resolve',
+      },
+      models: [],
+      operations: {},
+    },
+    {
+      operations: {
+        'cidr-list': 'network/routes/cidr/methods/list',
+        'cidr-get': 'network/routes/cidr/methods/get',
+        resolve: 'network/routes/methods/resolve',
+      },
+      endpoints: {},
+      sections: new Set(['/network/', '/network/routes/', '/network/routes/cidr/']),
+    },
+  );
+  assert.equal(plan.lookup[resource], '/network/routes/');
+});
+
+test("a child resource with no methods of its own takes its parent's improved target", () => {
+  const parent = '/resources/intel/subresources/threat_events/';
+  const plan = planStainlessRedirects(
+    {
+      resources: [parent, `${parent}subresources/crons/`],
+      methods: {
+        [`${parent}methods/list/`]: 'a-list',
+        [`${parent}methods/get/`]: 'a-get',
+        [`${parent}methods/moved/`]: 'a-moved',
+      },
+      models: [`${parent}subresources/crons/models/cron/`],
+      operations: {},
+    },
+    {
+      operations: {
+        'a-list': 'intel/events/methods/list',
+        'a-get': 'intel/events/methods/get',
+        'a-moved': 'intel/crons/methods/list',
+      },
+      endpoints: {},
+      sections: new Set(['/intel/', '/intel/events/', '/intel/crons/']),
+    },
+  );
+  assert.equal(plan.lookup[`${parent}subresources/crons/`], '/intel/events/');
+  assert.equal(plan.lookup[`${parent}subresources/crons/models/cron/`], '/intel/events/');
+});

@@ -195,12 +195,15 @@ const NAMESAKE_SHARE = 1 / 2;
 const OWN_SHARE = 2 / 3;
 
 /**
- * Where an old resource page goes, from where its methods went (`held`, with
- * `own` the ones on its page rather than its subresources'), as section segments:
+ * Where an old resource page goes, from the sections its methods went to, as
+ * segments: `held` for all of them, `own` for those on its page rather than its
+ * subresources'.
  *
  * - the section named for it, when it holds at least half its own methods (or,
  *   with none, of all of them): today's `/zero-trust/access/` for the old
- *   `zero_trust.access`, though a few of its 121 methods moved elsewhere;
+ *   `zero_trust.access`, whose 121 methods all sit on its subresources, though
+ *   a few moved elsewhere. Fewer means most of them went elsewhere, and so does
+ *   the page;
  * - otherwise the deepest section holding all of them, within the product that
  *   holds the most;
  * - and, when that lies above where the old resource sat in the same product,
@@ -227,6 +230,8 @@ function resourceTarget(
   if (commonSegments[0] !== old[0] || commonSegments.length >= old.length) return common;
   let deepest = common;
   for (const segments of own) {
+    // Below the common section only: a method that moved to another product names no section here.
+    if (!startsWith(segments, commonSegments)) continue;
     for (let depth = segments.length; depth > commonSegments.length; depth--) {
       const section = `/${segments.slice(0, depth).join('/')}/`;
       if (section.length <= deepest.length || !sections.has(section)) continue;

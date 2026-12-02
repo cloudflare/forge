@@ -309,8 +309,8 @@ Each build resolves the snapshot against today's pages with
 - a resource page goes to the section named for it, when that holds at least
   half its own methods (or, with none, of all its methods): the old
   `zero_trust.access` goes to `/zero-trust/access/`, though a few of its 121
-  methods moved elsewhere. A namesake that holds fewer is another resource
-  sharing the name, and loses;
+  methods moved elsewhere. A namesake that holds fewer loses to where most of
+  them went: the old `workers.scripts` goes to `/workers/legacy/scripts/`;
 - otherwise it goes to the deepest section holding all its methods, within the
   product that holds most of them. When a few methods moved out and pulled that
   above where the resource sat in the same product, it goes instead to the
