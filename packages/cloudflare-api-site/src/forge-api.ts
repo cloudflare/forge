@@ -406,8 +406,10 @@ export function unifyTagSpellings(source: Record<string, unknown>): Record<strin
 }
 
 /**
- * Gives each operation in `names` (by `METHOD path`) the SDK group and method the spec leaves out.
- * Warns for an entry the spec now names, or whose operation it no longer has, so it can be removed.
+ * Gives each operation in `names` (by `METHOD path`) the SDK group or method the spec leaves out,
+ * filling each one separately. Warns for an entry the spec now gives both names, so it can be
+ * removed, and for an entry with no operation at its method and path once account-or-zone
+ * operations are merged, so its key can be fixed.
  */
 export function addMissingSdkNames(
   source: Record<string, unknown>,
@@ -420,13 +422,20 @@ export function addMissingSdkNames(
     const name = names[key];
     if (!name) return operation;
     unused.delete(key);
-    if (operation['x-fern-sdk-group-name'] !== undefined || operation['x-fern-sdk-method-name'] !== undefined) {
+    if (operation['x-fern-sdk-group-name'] !== undefined && operation['x-fern-sdk-method-name'] !== undefined) {
       onWarning(`${key}: the spec now gives SDK names; remove its entry from MISSING_SDK_NAMES`);
       return operation;
     }
-    return { ...operation, 'x-fern-sdk-group-name': name.group, 'x-fern-sdk-method-name': name.method };
+    const named = { ...operation };
+    named['x-fern-sdk-group-name'] ??= name.group;
+    named['x-fern-sdk-method-name'] ??= name.method;
+    return named;
   });
-  for (const key of unused) onWarning(`${key}: not in the spec; remove its entry from MISSING_SDK_NAMES`);
+  for (const key of unused) {
+    onWarning(
+      `${key}: no operation at this method and path after merging account-or-zone operations; fix or remove its entry in MISSING_SDK_NAMES`,
+    );
+  }
   return result;
 }
 
@@ -590,7 +599,7 @@ export function prepareForgeSpec(source: Record<string, unknown>): Record<string
     includeIgnoredOperations: true,
     snippets: cloudflareSnippets,
     extensions: [forgeExtension(), cloudflareTerraformExtension],
-    onWarning: (message) => console.warn(`[forge-api] ${message}`),
+    onWarning: warn,
   });
   const snapshot = readStainlessSnapshot();
   const snippets = readStainlessSnippets(snapshot);
