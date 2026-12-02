@@ -102,9 +102,9 @@ The following table lists the arguments and options for `forge normalize`:
 | `--check` | Reports files that need rewriting without modifying disk, exiting with status `1` if changes are needed. |
 | `--from <SOURCE>` | Restricts rewriting to keys from one compatibility source. Run `forge normalize --help` for valid values. Repeatable. |
 | `--leave-old-extensions` | Retains rewritten third-party keys alongside the native `x-forge-*` keys. |
-| `--log-level <LEVEL>` | Sets diagnostic logging on standard error (`info` logs each rewritten key). |
+| `--log-level <LEVEL>` | Sets diagnostic logging on standard error (`warn` logs unsupported extensions from active compatibility sources, `info` also logs each rewritten key). |
 
-Without `--write`, Forge leaves files untouched and prints a single normalized document to standard output, preserving the input indentation:
+Without `--write`, Forge leaves files untouched and prints a single normalized document to standard output, preserving the input indentation. Unsupported extensions belonging to the selected compatibility sources are left unchanged and logged as warnings on standard error (pass `--log-level error` to silence them):
 
 ```sh
 forge normalize openapi.json > normalized.json
