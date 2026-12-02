@@ -1,0 +1,48 @@
+diff --git a/dist/lib/pkgm.js b/dist/lib/pkgm.js
+index 1dd69a1e1af1ae3692c4fb0250476474d9c99d40..9780b2e8b52417136a5b3ec8c503bde5defd4551 100644
+--- a/dist/lib/pkgm.js
++++ b/dist/lib/pkgm.js
+@@ -13,14 +13,14 @@ function isCommandType(value) {
+ }
+ const commands = {
+ 	npm: {
+-		add: "npm i",
++		add: "npm install",
+ 		create: "npm create",
+ 		dlx: "npx",
+ 		exec: "npx",
+ 		install: "npm install",
+ 		run: "npm run",
+ 		remove: "npm uninstall",
+-		dev: "-D"
++		dev: "--save-dev"
+ 	},
+ 	yarn: {
+ 		add: "yarn add",
+@@ -30,7 +30,7 @@ const commands = {
+ 		install: "yarn install",
+ 		run: "yarn run",
+ 		remove: "yarn remove",
+-		dev: "-D"
++		dev: "--dev"
+ 	},
+ 	pnpm: {
+ 		add: "pnpm add",
+@@ -40,7 +40,7 @@ const commands = {
+ 		install: "pnpm install",
+ 		run: "pnpm run",
+ 		remove: "pnpm remove",
+-		dev: "-D"
++		dev: "--save-dev"
+ 	},
+ 	bun: {
+ 		add: "bun add",
+@@ -50,7 +50,7 @@ const commands = {
+ 		install: "bun install",
+ 		run: "bun run",
+ 		remove: "bun remove",
+-		dev: "-d"
++		dev: "--dev"
+ 	}
+ };
+ const MANAGERS = [
