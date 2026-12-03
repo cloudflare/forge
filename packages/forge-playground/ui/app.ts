@@ -31,6 +31,7 @@ import {
   buildDefaultScratchpadCode,
   highlightCodeLine,
   loadTypeScriptCompiler,
+  resolvePlaygroundAssetUrl,
   type TsCompletionItem,
   TsScratchpadService,
 } from './ts_scratchpad.ts';
@@ -123,8 +124,28 @@ const STANDALONE_STARTER_SPEC = JSON.stringify(
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
+let compiledWasmModulePromise: Promise<WebAssembly.Module> | null = null;
+let cachedCloudflareBaselineBytes: Uint8Array | null = null;
+
+function loadPlaygroundWasmModule(): Promise<WebAssembly.Module> {
+  if (!compiledWasmModulePromise) {
+    compiledWasmModulePromise = fetch(resolvePlaygroundAssetUrl('forge_web_wasm.wasm'))
+      .then(async (resp) => {
+        if (!resp.ok) {
+          throw new Error(`Failed to fetch forge_web_wasm.wasm: ${resp.status}`);
+        }
+        return WebAssembly.compile(await resp.arrayBuffer());
+      })
+      .catch((err) => {
+        compiledWasmModulePromise = null;
+        throw err;
+      });
+  }
+  return compiledWasmModulePromise;
+}
 
 class PlaygroundApp {
+  private lifecycleAbort = new AbortController();
   private wasm: WasmExports | null = null;
   private catalog: BaselineCatalog | null = null;
   private baselineCustomFilesCache: { code: string; usedTs: boolean; files: Map<string, string> } | null = null;
@@ -163,6 +184,22 @@ class PlaygroundApp {
   private nodeModalQuery = '';
   private patchDebounceTimer: number | undefined;
   private editorSchemaNames: string[] = [];
+  destroy(): void {
+    this.asyncLoadSeq++;
+    if (this.patchDebounceTimer !== undefined) {
+      clearTimeout(this.patchDebounceTimer);
+    }
+    if (this.tsScratchpadDebounce !== undefined) {
+      clearTimeout(this.tsScratchpadDebounce);
+    }
+    if (this.viewerScrollRaf) {
+      cancelAnimationFrame(this.viewerScrollRaf);
+    }
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+    this.lifecycleAbort.abort();
+  }
+
   async init(): Promise<void> {
     this.bindDomEvents();
     this.setStatus('Loading Forge WASM engine...', true);
@@ -173,6 +210,7 @@ class PlaygroundApp {
         document.querySelector('meta[name="forge-embedded-state"]'),
       );
       document.body.classList.toggle('embedded-preview', hasEmbeddedMarker);
+      document.querySelector('.forge-playground-root')?.classList.toggle('embedded-preview', hasEmbeddedMarker);
       const urlParams = new URLSearchParams(window.location.search);
       const urlBaselineParam = urlParams.get('baseline');
       const hasUrlOverride = Boolean(urlParams.get('url') || urlParams.get('before') || urlParams.get('after'));
@@ -180,15 +218,8 @@ class PlaygroundApp {
         (hashState) => hashState ?? (!hasUrlOverride ? this.resolveEmbeddedInitialState() : null),
       );
 
-      const wasmResp = await fetch('forge_web_wasm.wasm');
-      if (!wasmResp.ok) {
-        throw new Error(`Failed to fetch forge_web_wasm.wasm: ${wasmResp.status}`);
-      }
-      const wasmBytes = await wasmResp.arrayBuffer();
-      const [{ instance }, initialHashState] = await Promise.all([
-        WebAssembly.instantiate(wasmBytes, {}),
-        initialStatePromise,
-      ]);
+      const [wasmModule, initialHashState] = await Promise.all([loadPlaygroundWasmModule(), initialStatePromise]);
+      const instance = await WebAssembly.instantiate(wasmModule, {});
       this.wasm = instance.exports as unknown as WasmExports;
       if (initialHashState) {
         this.applyShareableState(initialHashState);
@@ -226,7 +257,7 @@ class PlaygroundApp {
     let raw: Record<string, unknown> | null = winState && typeof winState === 'object' ? winState : null;
     if (!raw && document.querySelector('meta[name="forge-embedded-state"]')) {
       try {
-        const resp = await fetch('embedded-state.json');
+        const resp = await fetch(resolvePlaygroundAssetUrl('embedded-state.json'));
         if (resp.ok) {
           const parsed = (await resp.json()) as unknown;
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -328,30 +359,35 @@ class PlaygroundApp {
       specBytes = utf8Encoder.encode(JSON.stringify(parsed));
     } else {
       this.baselineLabel = 'Cloudflare api-schemas Baseline';
-      const gzResp = await fetch('openapi.baseline.json.gz');
-      if (seq !== this.asyncLoadSeq) {
-        return false;
-      }
-      if (!gzResp.ok) {
-        throw new Error(`Failed to fetch openapi.baseline.json.gz: ${gzResp.status}`);
-      }
-      const contentEncoding = (gzResp.headers.get('content-encoding') ?? '').toLowerCase();
-      if (contentEncoding.includes('gzip')) {
-        specBytes = new Uint8Array(await gzResp.arrayBuffer());
-      } else if (typeof DecompressionStream !== 'undefined') {
-        const rawBytes = new Uint8Array(await gzResp.arrayBuffer());
-        if (rawBytes[0] === 0x1f && rawBytes[1] === 0x8b && gzResp.body) {
-          const ds = new DecompressionStream('gzip');
-          const stream = new Blob([rawBytes]).stream().pipeThrough(ds);
-          specBytes = new Uint8Array(await new Response(stream).arrayBuffer());
-        } else {
-          specBytes = rawBytes;
-        }
+      if (cachedCloudflareBaselineBytes) {
+        specBytes = cachedCloudflareBaselineBytes;
       } else {
-        specBytes = new Uint8Array(await gzResp.arrayBuffer());
-      }
-      if (seq !== this.asyncLoadSeq) {
-        return false;
+        const gzResp = await fetch(resolvePlaygroundAssetUrl('openapi.baseline.json.gz'));
+        if (seq !== this.asyncLoadSeq) {
+          return false;
+        }
+        if (!gzResp.ok) {
+          throw new Error(`Failed to fetch openapi.baseline.json.gz: ${gzResp.status}`);
+        }
+        const contentEncoding = (gzResp.headers.get('content-encoding') ?? '').toLowerCase();
+        if (contentEncoding.includes('gzip')) {
+          specBytes = new Uint8Array(await gzResp.arrayBuffer());
+        } else if (typeof DecompressionStream !== 'undefined') {
+          const rawBytes = new Uint8Array(await gzResp.arrayBuffer());
+          if (rawBytes[0] === 0x1f && rawBytes[1] === 0x8b && gzResp.body) {
+            const ds = new DecompressionStream('gzip');
+            const stream = new Blob([rawBytes]).stream().pipeThrough(ds);
+            specBytes = new Uint8Array(await new Response(stream).arrayBuffer());
+          } else {
+            specBytes = rawBytes;
+          }
+        } else {
+          specBytes = new Uint8Array(await gzResp.arrayBuffer());
+        }
+        if (seq !== this.asyncLoadSeq) {
+          return false;
+        }
+        cachedCloudflareBaselineBytes = specBytes;
       }
     }
 
@@ -1505,27 +1541,31 @@ class PlaygroundApp {
     }
 
     // Support in-tab hash changes (pasting a new #s=... URL or browser Back/Forward across share links)
-    window.addEventListener('hashchange', () => {
-      void (async () => {
-        if (!this.wasm) {
-          return;
-        }
-        const hashState = await decodeShareHash(window.location.hash);
-        if (!hashState) {
-          return;
-        }
-        this.applyShareableState(hashState);
-        if (this.activePluginId === PLUGIN_CUSTOM_JS) {
-          await loadTypeScriptCompiler().catch(() => undefined);
-        }
-        try {
-          await this.loadConfiguredBaseline(this.shouldApplyQueryUrlParams(hashState), Boolean(hashState.j));
-        } catch (err) {
-          this.showToast(`Could not load shared state: ${err instanceof Error ? err.message : String(err)}`, true);
-          this.updateBaselineHeaderBadge();
-        }
-      })();
-    });
+    window.addEventListener(
+      'hashchange',
+      () => {
+        void (async () => {
+          if (!this.wasm) {
+            return;
+          }
+          const hashState = await decodeShareHash(window.location.hash);
+          if (!hashState) {
+            return;
+          }
+          this.applyShareableState(hashState);
+          if (this.activePluginId === PLUGIN_CUSTOM_JS) {
+            await loadTypeScriptCompiler().catch(() => undefined);
+          }
+          try {
+            await this.loadConfiguredBaseline(this.shouldApplyQueryUrlParams(hashState), Boolean(hashState.j));
+          } catch (err) {
+            this.showToast(`Could not load shared state: ${err instanceof Error ? err.message : String(err)}`, true);
+            this.updateBaselineHeaderBadge();
+          }
+        })();
+      },
+      { signal: this.lifecycleAbort.signal },
+    );
 
     // Inline Quick-Search / Jump Bar in the OpenAPI JSON editor header
     const quickSearchInput = document.getElementById('quick-node-search') as HTMLInputElement | null;
@@ -1681,31 +1721,39 @@ class PlaygroundApp {
         document.body.style.cursor = 'col-resize';
         document.body.style.userSelect = 'none';
       });
-      window.addEventListener('mousemove', (e) => {
-        if (!dragging) {
-          return;
-        }
-        const rect = workspace.getBoundingClientRect();
-        const rawPct = ((e.clientX - rect.left) / rect.width) * 100;
-        if (rawPct < 15) {
-          // Snap-to-collapse when dragged below 15% width (VS Code / JetBrains style)
-          this.setFullWidthDiff(true);
-          return;
-        }
-        if (this.fullWidthDiff) {
-          this.setFullWidthDiff(false);
-        }
-        const pct = Math.min(72, Math.max(22, rawPct));
-        workspace.style.setProperty('--left-pane-width', `${pct.toFixed(1)}%`);
-      });
-      window.addEventListener('mouseup', () => {
-        if (dragging) {
-          dragging = false;
-          resizer.classList.remove('dragging');
-          document.body.style.cursor = '';
-          document.body.style.userSelect = '';
-        }
-      });
+      window.addEventListener(
+        'mousemove',
+        (e) => {
+          if (!dragging) {
+            return;
+          }
+          const rect = workspace.getBoundingClientRect();
+          const rawPct = ((e.clientX - rect.left) / rect.width) * 100;
+          if (rawPct < 15) {
+            // Snap-to-collapse when dragged below 15% width (VS Code / JetBrains style)
+            this.setFullWidthDiff(true);
+            return;
+          }
+          if (this.fullWidthDiff) {
+            this.setFullWidthDiff(false);
+          }
+          const pct = Math.min(72, Math.max(22, rawPct));
+          workspace.style.setProperty('--left-pane-width', `${pct.toFixed(1)}%`);
+        },
+        { signal: this.lifecycleAbort.signal },
+      );
+      window.addEventListener(
+        'mouseup',
+        () => {
+          if (dragging) {
+            dragging = false;
+            resizer.classList.remove('dragging');
+            document.body.style.cursor = '';
+            document.body.style.userSelect = '';
+          }
+        },
+        { signal: this.lifecycleAbort.signal },
+      );
       resizer.addEventListener('dblclick', () => {
         if (this.fullWidthDiff) {
           this.setFullWidthDiff(false);
@@ -2188,15 +2236,19 @@ class PlaygroundApp {
         this.closeNodeModal();
       }
     });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        const modal = document.getElementById('node-modal-backdrop');
-        if (modal && !modal.classList.contains('hidden')) {
-          e.preventDefault();
-          this.closeNodeModal();
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'Escape') {
+          const modal = document.getElementById('node-modal-backdrop');
+          if (modal && !modal.classList.contains('hidden')) {
+            e.preventDefault();
+            this.closeNodeModal();
+          }
         }
-      }
-    });
+      },
+      { signal: this.lifecycleAbort.signal },
+    );
 
     const nodeSearchInput = document.getElementById('node-modal-search') as HTMLInputElement | null;
     nodeSearchInput?.addEventListener('input', () => {
@@ -2366,6 +2418,7 @@ class PlaygroundApp {
     if (!badge) {
       return;
     }
+    badge.dataset.mode = this.baselineMode;
     if (!hasCatalog || !this.catalog) {
       badge.disabled = true;
       badge.innerHTML =
@@ -2376,7 +2429,7 @@ class PlaygroundApp {
     }
     badge.disabled = false;
     const timing = wasmMs !== undefined ? ` · ${wasmMs}ms` : '';
-    badge.innerHTML = `<span class="dot-online"></span> <strong>${this.escapeHtml(this.baselineLabel)}</strong> (${this.catalog.groupsCount} groups · ${this.catalog.pathsCount.toLocaleString()} paths · ${this.catalog.schemasCount.toLocaleString()} schemas${timing}) <span class="badge-browse-cue">Browse</span>`;
+    badge.innerHTML = `<span class="dot-online"></span> <strong class="baseline-badge-label">${this.escapeHtml(this.baselineLabel)} ·</strong> <span>${this.catalog.groupsCount} groups · ${this.catalog.pathsCount.toLocaleString()} paths · ${this.catalog.schemasCount.toLocaleString()} schemas${timing}</span> <span class="badge-browse-cue">Browse</span>`;
   }
 
   private renderAll(): void {
@@ -4690,7 +4743,36 @@ class PlaygroundApp {
   }
 }
 
-window.addEventListener('DOMContentLoaded', () => {
+let activePlaygroundApp: PlaygroundApp | null = null;
+
+function mountPlaygroundIfPresent(): void {
+  const marker = document.getElementById('baseline-mode-select');
+  if (!marker || marker.dataset.playgroundMounted === '1') {
+    return;
+  }
+  marker.dataset.playgroundMounted = '1';
+  activePlaygroundApp?.destroy();
   const app = new PlaygroundApp();
+  activePlaygroundApp = app;
   void app.init();
-});
+}
+
+function teardownPlaygroundOnSwap(): void {
+  if (activePlaygroundApp) {
+    activePlaygroundApp.destroy();
+    activePlaygroundApp = null;
+  }
+}
+
+const winWithRegistry = window as unknown as { __forgePlaygroundLifecycleBound?: boolean };
+if (!winWithRegistry.__forgePlaygroundLifecycleBound) {
+  winWithRegistry.__forgePlaygroundLifecycleBound = true;
+  document.addEventListener('astro:before-swap', teardownPlaygroundOnSwap);
+  document.addEventListener('astro:page-load', mountPlaygroundIfPresent);
+}
+
+if (document.readyState === 'loading') {
+  window.addEventListener('DOMContentLoaded', mountPlaygroundIfPresent, { once: true });
+} else {
+  mountPlaygroundIfPresent();
+}
