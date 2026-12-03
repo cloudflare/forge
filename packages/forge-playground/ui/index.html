@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="forge-playground-standalone">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Forge Playground - Cloudflare OpenAPI SDK Diff &amp; Conflict Explorer</title>
     <link rel="stylesheet" href="style.css" />
   </head>
-  <body>
+  <body class="forge-playground-root standalone-playground">
     <header class="topbar">
       <div class="topbar-left">
         <div class="brand">
@@ -39,7 +39,7 @@
           class="btn standalone-only"
           title="Upload or drop any OpenAPI JSON or YAML (auto-detects full OpenAPI spec, service bundle with x-public-prefix, path item, operation, or schema)"
         >
-          Choose / Drop JSON or YAML
+          Upload Spec
           <input
             id="upload-json-input"
             type="file"
@@ -74,7 +74,7 @@
           type="button"
           title="Compress current patch, plugin, and selected file into a shareable URL (#s=...)"
         >
-          Copy Share URL
+          Share URL
         </button>
         <button
           id="btn-copy-markdown"
@@ -82,7 +82,7 @@
           type="button"
           title="Copy formatted GitHub PR/Issue Markdown comment with diff excerpt and deep link"
         >
-          Copy GitHub Markdown
+          Copy Markdown
         </button>
       </div>
     </header>

@@ -14,10 +14,10 @@ When your OpenAPI YAML or JSON files are publicly reachable (for example `raw.gi
 
 ```text
 # Open a standalone OpenAPI spec
-https://<playground-host>/?url=https://raw.githubusercontent.com/<org>/<repo>/main/openapi.yaml
+https://<docs-host>/playground/?url=https://raw.githubusercontent.com/<org>/<repo>/main/openapi.yaml
 
 # Open a Before vs. After PR diff between two OpenAPI specs
-https://<playground-host>/?before=https://raw.githubusercontent.com/<org>/<repo>/main/openapi.yaml&after=https://raw.githubusercontent.com/<org>/<repo>/<pr-sha>/openapi.yaml
+https://<docs-host>/playground/?before=https://raw.githubusercontent.com/<org>/<repo>/main/openapi.yaml&after=https://raw.githubusercontent.com/<org>/<repo>/<pr-sha>/openapi.yaml
 ```
 
 Standalone OpenAPI specs (without Cloudflare's `info.x-public-prefix`) load directly without downloading Cloudflare's baseline schema bundle.
@@ -51,7 +51,7 @@ You can also invoke the script directly with Node (no global install needed):
 node packages/forge-playground/scripts/encode-link.mjs --help
 ```
 
-By default `encode-link` targets the local dev server (`http://127.0.0.1:8787/`); set `--base-url https://<playground-host>/` (or `FORGE_PLAYGROUND_URL`) to target a deployed Playground instance.
+By default `encode-link` targets the local standalone dev server (`http://127.0.0.1:8787/`); set `--base-url https://<docs-host>/playground/` (or `FORGE_PLAYGROUND_URL`) to target a deployed Playground instance.
 
 ### 3. Self-Contained Static Preview Bundle (`--embed-out`)
 
@@ -73,7 +73,7 @@ Deploy `./preview-dist` to any static host (Cloudflare Workers Assets, GitHub Pa
   if: github.event_name == 'pull_request'
   env:
     GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    FORGE_PLAYGROUND_URL: https://<playground-host>/
+    FORGE_PLAYGROUND_URL: https://<docs-host>/playground/
   run: |
     git show "origin/${{ github.base_ref }}:openapi.yaml" > /tmp/before.yaml
     url=$(pnpm --filter forge-playground encode-link -- --before /tmp/before.yaml --after ./openapi.yaml)
@@ -84,10 +84,16 @@ Deploy `./preview-dist` to any static host (Cloudflare Workers Assets, GitHub Pa
 ## Local Development & Self-Hosting
 
 ```bash
-# Start local dev server with file watching (default: http://127.0.0.1:8787)
+# Run inside the Forge docs site at http://localhost:4321/playground/
+pnpm --filter forge-docs dev
+
+# Build the Forge docs site + /playground/ route
+pnpm --filter forge-docs build
+
+# Start standalone playground dev server with file watching (default: http://127.0.0.1:8787)
 pnpm --filter forge-playground dev
 
-# Build static + Cloudflare Worker bundle into packages/forge-playground/dist/
+# Build standalone static + Cloudflare Worker bundle into packages/forge-playground/dist/
 pnpm --filter forge-playground build
 
 # Build with your own default OpenAPI baseline instead of Cloudflare api-schemas

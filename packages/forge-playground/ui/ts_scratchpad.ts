@@ -206,6 +206,16 @@ interface Console { log(...args: unknown[]): void; warn(...args: unknown[]): voi
 declare var console: Console;
 `;
 
+export function resolvePlaygroundAssetUrl(asset: string): string {
+  const host =
+    typeof document !== 'undefined' ? document.querySelector<HTMLElement>('[data-playground-asset-base]') : null;
+  const base = host?.dataset.playgroundAssetBase?.trim() ?? '';
+  if (!base) {
+    return asset;
+  }
+  return `${base.endsWith('/') ? base : `${base}/`}${asset.replace(/^\/+/, '')}`;
+}
+
 let tsApiPromise: Promise<TsApi> | null = null;
 
 export function loadTypeScriptCompiler(): Promise<TsApi> {
@@ -219,7 +229,7 @@ export function loadTypeScriptCompiler(): Promise<TsApi> {
       return;
     }
     const script = document.createElement('script');
-    script.src = 'ts-compiler.js';
+    script.src = resolvePlaygroundAssetUrl('ts-compiler.js');
     script.async = true;
     script.addEventListener('load', () => {
       const loaded = (globalThis as Record<string, unknown>).__forgeTs as TsApi | undefined;

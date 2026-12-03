@@ -4,7 +4,7 @@
 // 2. Bundles `packages/forge-playground/ui/app.ts` with esbuild (wiring `forge:plugin/forge@0.5.0` to `arena_host.ts`)
 // 3. Compresses the public Cloudflare `openapi.json` baseline to `dist/openapi.baseline.json.gz`
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import {
   copyFileSync,
   createReadStream,
@@ -18,35 +18,100 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { dirname, extname, join, resolve, sep } from 'node:path';
+import { delimiter, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 const webDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(webDir, '..', '..');
 const distDir = join(webDir, 'dist');
+const docsPlaygroundDir = join(repoRoot, 'packages', 'docs', 'public', 'playground');
 const isServe = process.argv.includes('--serve');
+const isSyncDocs = process.argv.includes('--sync-docs');
 
 mkdirSync(distDir, { recursive: true });
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
 
+function resolveCargoCommand(homeDir) {
+  const cargoHomeBin = join(homeDir, '.cargo', 'bin');
+  const checkCmd = process.platform === 'win32' ? 'where cargo' : 'command -v cargo';
+  let cargoBin = null;
+  let pathEnv = process.env.PATH || '';
+  try {
+    execSync(checkCmd, { stdio: 'ignore' });
+    cargoBin = 'cargo';
+  } catch {
+    const fallbackCargo = join(cargoHomeBin, process.platform === 'win32' ? 'cargo.exe' : 'cargo');
+    if (existsSync(fallbackCargo)) {
+      cargoBin = fallbackCargo;
+      pathEnv = `${cargoHomeBin}${delimiter}${pathEnv}`;
+    }
+  }
+  if (!cargoBin) {
+    if (process.platform === 'win32') {
+      throw new Error('cargo not found on PATH; install rustup (https://rustup.rs) with target wasm32-unknown-unknown');
+    }
+    const toolchainTomlPath = join(repoRoot, 'rust-toolchain.toml');
+    let channel = 'stable';
+    if (existsSync(toolchainTomlPath)) {
+      const m = readFileSync(toolchainTomlPath, 'utf8').match(/channel\s*=\s*"([^"]+)"/);
+      if (m?.[1]) {
+        channel = m[1];
+      }
+    }
+    console.log(`[forge-web] cargo not found on PATH; bootstrapping rustup (${channel} + wasm32-unknown-unknown)...`);
+    execFileSync(
+      'sh',
+      [
+        '-c',
+        `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "${channel}" --target wasm32-unknown-unknown`,
+      ],
+      { stdio: 'inherit', env: process.env },
+    );
+    cargoBin = join(cargoHomeBin, 'cargo');
+    pathEnv = `${cargoHomeBin}${delimiter}${pathEnv}`;
+  } else if (process.platform !== 'win32') {
+    try {
+      const installedTargets = execFileSync('rustup', ['target', 'list', '--installed'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...process.env, PATH: pathEnv },
+      });
+      if (!installedTargets.split(/\s+/).includes('wasm32-unknown-unknown')) {
+        execFileSync('rustup', ['target', 'add', 'wasm32-unknown-unknown'], {
+          cwd: repoRoot,
+          stdio: 'inherit',
+          env: { ...process.env, PATH: pathEnv },
+        });
+      }
+    } catch {
+      // Non-rustup cargo installation; proceed directly to cargo build.
+    }
+  }
+  return { cargoBin, pathEnv };
+}
+
 function buildWasm() {
   console.log('[forge-web] Building wasm32-unknown-unknown core...');
   const homeDir = process.env.HOME || '/Users/me';
+  const { cargoBin, pathEnv } = resolveCargoCommand(homeDir);
   const remapFlags = [
     `--remap-path-prefix=${repoRoot}=.`,
     `--remap-path-prefix=${homeDir}/.cargo=/cargo`,
     `--remap-path-prefix=${homeDir}=~`,
   ].join(' ');
   execFileSync(
-    'cargo',
+    cargoBin,
     ['build', '--release', '--target', 'wasm32-unknown-unknown', '--manifest-path', join(webDir, 'Cargo.toml')],
     {
+      cwd: repoRoot,
       stdio: 'inherit',
       env: {
         ...process.env,
+        PATH: pathEnv,
         RUSTFLAGS: `${process.env.RUSTFLAGS || ''} ${remapFlags}`.trim(),
       },
     },
@@ -243,10 +308,25 @@ function writeCloudflareBuildOutput() {
   }
 }
 
+function syncDocsPublicAssets() {
+  mkdirSync(docsPlaygroundDir, { recursive: true });
+  rmSync(join(docsPlaygroundDir, 'index.html'), { force: true });
+  for (const name of ['app.js', 'ts-compiler.js', 'style.css', 'forge_web_wasm.wasm', 'openapi.baseline.json.gz']) {
+    const src = join(distDir, name);
+    if (existsSync(src)) {
+      copyFileSync(src, join(docsPlaygroundDir, name));
+    }
+  }
+  console.log('[forge-web] Synced Playground assets -> packages/docs/public/playground/');
+}
+
 buildWasm();
 buildUi();
 await buildBaselineGz();
 writeCloudflareBuildOutput();
+if (isSyncDocs) {
+  syncDocsPublicAssets();
+}
 console.log('[forge-web] Build complete -> packages/forge-playground/dist/');
 if (isServe) {
   const port = Number(process.env.PORT || 8787);
@@ -266,6 +346,9 @@ if (isServe) {
     debounceTimer = setTimeout(() => {
       try {
         buildUi();
+        if (isSyncDocs) {
+          syncDocsPublicAssets();
+        }
         console.log('[forge-web] Rebuilt UI assets.');
       } catch (err) {
         console.error('[forge-web] UI rebuild error:', err);
@@ -278,6 +361,9 @@ if (isServe) {
     debounceTimer = setTimeout(() => {
       try {
         buildWasm();
+        if (isSyncDocs) {
+          syncDocsPublicAssets();
+        }
         console.log('[forge-web] Rebuilt WASM core.');
       } catch (err) {
         console.error('[forge-web] WASM rebuild error:', err);

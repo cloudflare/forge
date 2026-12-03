@@ -11,9 +11,9 @@
   },
   "type": "module",
   "scripts": {
-    "dev": "cf dev",
-    "start": "astro dev",
-    "build": "cf build && nimbus-docs lint",
+    "dev": "node ../forge-playground/scripts/build.mjs --sync-docs && cf dev",
+    "start": "node ../forge-playground/scripts/build.mjs --sync-docs && astro dev",
+    "build": "node ../forge-playground/scripts/build.mjs --sync-docs && cf build && nimbus-docs lint",
     "preview": "astro preview",
     "check": "astro check",
     "typecheck": "astro check",
