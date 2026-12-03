@@ -29,12 +29,15 @@ interface Spec {
   paths: Record<string, Record<string, unknown> | undefined>;
 }
 
-/** The site's `stainless-redirects.json`: the old pages, collection-relative, and every operationId. */
+/**
+ * The site's `stainless-redirects.json`: the old pages, collection-relative, and every operationId
+ * with its endpoint (`get /zones/{zone_id}`).
+ */
 export interface RedirectsSnapshot {
   resources: string[];
   methods: Record<string, string>;
   models: string[];
-  operations: string[];
+  operations: Record<string, string>;
 }
 
 export function buildRedirectsSnapshot(input: {
@@ -71,12 +74,12 @@ export function buildRedirectsSnapshot(input: {
     );
   }
 
-  const operations = new Set<string>();
-  for (const item of Object.values(input.spec.paths)) {
-    for (const operation of Object.values(item ?? {})) {
+  const operations: Record<string, string> = {};
+  for (const [path, item] of Object.entries(input.spec.paths)) {
+    for (const [method, operation] of Object.entries(item ?? {})) {
       const id = (operation as { operationId?: unknown } | null)?.operationId;
       if (typeof id === 'string') {
-        operations.add(id);
+        operations[id] ??= `${method.toLowerCase()} ${path}`;
       }
     }
   }
@@ -88,7 +91,7 @@ export function buildRedirectsSnapshot(input: {
       .filter((path) => path.startsWith('/resources/'))
       .map((path) => `${path.replace(/\/$/, '')}/`)
       .sort(),
-    operations: [...operations].sort(),
+    operations: Object.fromEntries(Object.entries(operations).sort(([a], [b]) => a.localeCompare(b))),
   };
 }
 
@@ -161,7 +164,7 @@ export function compareSnapshots(previous: RedirectsSnapshot, next: RedirectsSna
       ...snapshot.resources.map((path) => `resource ${path}`),
       ...Object.keys(snapshot.methods).map((path) => `method ${path}`),
       ...snapshot.models.map((path) => `model ${path}`),
-      ...snapshot.operations.map((id) => `operation ${id}`),
+      ...Object.keys(snapshot.operations).map((id) => `operation ${id}`),
     ]);
   const before = entries(previous);
   const after = entries(next);

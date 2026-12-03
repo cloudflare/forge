@@ -112,7 +112,7 @@ async function main() {
 
   console.log(
     `  ${snapshot.resources.length} resources, ${Object.keys(snapshot.methods).length} methods, ` +
-      `${snapshot.models.length} models, ${snapshot.operations.length} operations`,
+      `${snapshot.models.length} models, ${Object.keys(snapshot.operations).length} operations`,
   );
   const output = path.resolve(outputFile);
   if (existsSync(output)) {

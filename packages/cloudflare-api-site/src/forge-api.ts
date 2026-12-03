@@ -677,13 +677,20 @@ function readStainlessSnippets(snapshot: StainlessSnapshot): Map<string, SdkSnip
 function writeStainlessRedirects(snapshot: StainlessSnapshot, prepared: PreparedForgeApi, dir: URL): void {
   const plan = planStainlessRedirects(snapshot, {
     operations: prepared.operations,
+    endpoints: prepared.operationPages,
     sections: new Set(prepared.sections),
   });
   if (plan.fallbacks.length > 0) {
     console.warn(
-      `[forge-api] ${plan.fallbacks.length} Stainless pages have no page today and redirect to an ancestor's; see .forge/stainless-fallbacks.json`,
+      `[forge-api] ${plan.fallbacks.length} Stainless pages have no page today and redirect to a section; see .forge/stainless-fallbacks.json`,
+    );
+  }
+  if (plan.gone.length > 0) {
+    console.warn(
+      `[forge-api] ${plan.gone.length} Stainless pages have nothing today that stands for them and answer 410 Gone; see .forge/stainless-gone.json`,
     );
   }
   writeFileSync(new URL('stainless-fallbacks.json', dir), JSON.stringify(plan.fallbacks, null, 2));
+  writeFileSync(new URL('stainless-gone.json', dir), JSON.stringify(plan.gone, null, 2));
   writeFileSync(new URL('stainless-lookup.json', dir), JSON.stringify(plan.lookup));
 }
