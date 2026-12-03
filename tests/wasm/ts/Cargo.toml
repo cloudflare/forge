@@ -26,7 +26,7 @@ dump = []
 rayon = "1.12.0"
 # Reads the JSON text the host sends for a `Json`, keeping objects in order.
 serde_json = { version = "1", features = ["preserve_order"] }
-wit-bindgen = "0.57"
+wit-bindgen = "0.63"
 
 [profile.release]
 opt-level = 3
