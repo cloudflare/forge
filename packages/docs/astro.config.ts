@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AstroIntegration } from 'astro';
 import { defineConfig } from 'astro/config';
 import cloudflare from '@astrojs/cloudflare';
 import tailwindcss from '@tailwindcss/vite';
@@ -5,6 +9,23 @@ import nimbus, { defineConfig as defineNimbusConfig } from '@cloudflare/nimbus-d
 import { tableScroll } from '@cloudflare/nimbus-docs/markdown';
 
 const REPO = 'https://github.com/cloudflare/forge';
+const PLAYGROUND_BUILD_SCRIPT = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../forge-playground/scripts/build.mjs',
+);
+
+function forgePlayground(): AstroIntegration {
+  return {
+    name: 'forge-playground',
+    hooks: {
+      'astro:build:start': () => {
+        execFileSync(process.execPath, [PLAYGROUND_BUILD_SCRIPT, '--sync-docs'], {
+          stdio: 'inherit',
+        });
+      },
+    },
+  };
+}
 
 const nimbusConfig = defineNimbusConfig({
   // The canonical origin: canonical URLs, absolute OG image URLs, robots.txt,
@@ -56,6 +77,7 @@ export default defineConfig({
     defaultStrategy: 'hover',
   },
   integrations: [
+    forgePlayground(),
     nimbus(nimbusConfig, {
       // Frontmatter has to validate for a page to render, and a broken
       // internal link is a 404 for a reader: both are errors. `nimbus-docs
