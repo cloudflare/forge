@@ -10,13 +10,13 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@types/node": "25.3.5",
-    "astro": "^7.0.2",
+    "@types/node": "26.6.11",
+    "astro": "^7.4.13",
     "astro-fern": "workspace:*",
-    "typescript": "5.9.3"
+    "typescript": "7.0.2"
   },
   "peerDependencies": {
-    "astro": "^7.0.2",
+    "astro": "^7.4.13",
     "astro-fern": "*"
   }
 }
