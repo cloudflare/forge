@@ -1,6 +1,6 @@
 // High-level readers for `NODES_ARENA` and `RESULT_ARENA` in `wasm.memory`,
 // plus in-browser execution of custom TypeScript/JavaScript plugins (`@cloudflare/forge/plugin`,
-// `@cloudflare/forge/ts`) backed directly by the flat binary arena (`forge:plugin/forge@0.5.0`).
+// `@cloudflare/forge/ts`) backed directly by the flat binary arena (`forge:plugin/forge@0.6.0`).
 
 import * as forgePlugin from '../../forge/src/plugin.ts';
 import * as forgeTs from '../../forge/src/ts.ts';

@@ -15,8 +15,8 @@ use forge::{
 use std::collections::HashMap;
 
 pub const ARENA_MAGIC: u32 = 0x4652_4731; // "FRG1"
-pub const ARENA_VERSION: u32 = 1;
-pub const HEADER_WORDS: usize = 48;
+pub const ARENA_VERSION: u32 = 2;
+pub const HEADER_WORDS: usize = 50;
 
 pub const NODES_MAGIC: u32 = 0x4E4F_4431; // "NOD1"
 pub const NODES_HEADER_WORDS: usize = 8;
@@ -31,12 +31,12 @@ pub const FLAG_PATCHED_INTO_BASELINE: u32 = 1 << 3;
 // Table strides (in u32 words).
 pub const GROUP_STRIDE: usize = 13;
 pub const METHOD_STRIDE: usize = 23;
-pub const MODEL_STRIDE: usize = 9;
+pub const MODEL_STRIDE: usize = 11;
 pub const TYPE_STRIDE: usize = 6;
-pub const FIELD_STRIDE: usize = 10;
-pub const BODY_STRIDE: usize = 6;
-pub const RESPONSE_STRIDE: usize = 7;
-pub const CONTENT_STRIDE: usize = 5;
+pub const FIELD_STRIDE: usize = 12;
+pub const BODY_STRIDE: usize = 8;
+pub const RESPONSE_STRIDE: usize = 9;
+pub const CONTENT_STRIDE: usize = 7;
 pub const DISCRIMINATOR_STRIDE: usize = 7;
 pub const ENUM_VALUE_STRIDE: usize = 3;
 pub const KV_STRIDE: usize = 5;
@@ -228,6 +228,8 @@ pub fn build_flat_arena(input: ArenaBuildInput<'_>) -> AlignedArena {
     let mut top_groups_span = (0u32, 0u32);
     let mut top_models_span = (0u32, 0u32);
 
+    let mut forge_ext_span = (0u32, 0u32);
+
     if let Some(forge) = input.forge {
         version_span = pool.intern(&forge.version);
         desc_span = pool.intern(&forge.description);
@@ -252,6 +254,7 @@ pub fn build_flat_arena(input: ArenaBuildInput<'_>) -> AlignedArena {
             method_map: HashMap::new(),
             model_map: HashMap::new(),
         };
+        forge_ext_span = builder.encode_extensions(forge.extensions());
         builder.populate(&mut top_groups_span, &mut top_models_span);
     }
 
@@ -353,6 +356,8 @@ pub fn build_flat_arena(input: ArenaBuildInput<'_>) -> AlignedArena {
     words[45] = utf8_byte_len;
     words[46] = summary_off;
     words[47] = summary_len;
+    words[48] = forge_ext_span.0;
+    words[49] = forge_ext_span.1;
 
     pack_words_and_bytes(&words, &pool.bytes)
 }
@@ -484,6 +489,7 @@ impl<'a, 'f> ForgeTableBuilder<'a, 'f> {
             let group_id = self.group_map[&m.group()];
             let ty_id = self.encode_type(m.ty(), None, None, &mut all_models);
             let flags = if m.is_deprecated() { 1u32 } else { 0u32 };
+            let (ext_start, ext_len) = self.encode_extensions(m.extensions());
             let base = model_idx * MODEL_STRIDE;
             if self.models_words.len() < (model_idx + 1) * MODEL_STRIDE {
                 self.models_words.resize((model_idx + 1) * MODEL_STRIDE, 0);
@@ -497,6 +503,8 @@ impl<'a, 'f> ForgeTableBuilder<'a, 'f> {
             self.models_words[base + 6] = desc_len;
             self.models_words[base + 7] = ty_id;
             self.models_words[base + 8] = flags;
+            self.models_words[base + 9] = ext_start;
+            self.models_words[base + 10] = ext_len;
             model_idx += 1;
         }
 
@@ -573,19 +581,7 @@ impl<'a, 'f> ForgeTableBuilder<'a, 'f> {
                 err_len += 1;
             }
 
-            let ext_start = (self.kv_words.len() / KV_STRIDE) as u32;
-            let mut ext_len = 0u32;
-            for (k, v) in m.extensions() {
-                let (k_off, k_len) = self.pool.intern(k);
-                let json_str = json_to_string(v);
-                let (v_off, v_len) = self.pool.intern(&json_str);
-                self.kv_words.push(k_off);
-                self.kv_words.push(k_len);
-                self.kv_words.push(v_off);
-                self.kv_words.push(v_len);
-                self.kv_words.push(0);
-                ext_len += 1;
-            }
+            let (ext_start, ext_len) = self.encode_extensions(m.extensions());
 
             let base = idx * METHOD_STRIDE;
             self.methods_words[base] = name_off;
@@ -612,6 +608,23 @@ impl<'a, 'f> ForgeTableBuilder<'a, 'f> {
             self.methods_words[base + 21] = ext_len;
             self.methods_words[base + 22] = params_ty_id;
         }
+    }
+
+    fn encode_extensions<'e>(&mut self, iter: impl Iterator<Item = (&'e str, &'e Json)>) -> (u32, u32) {
+        let start = (self.kv_words.len() / KV_STRIDE) as u32;
+        let mut len = 0u32;
+        for (k, v) in iter {
+            let (k_off, k_len) = self.pool.intern(k);
+            let json_str = json_to_string(v);
+            let (v_off, v_len) = self.pool.intern(&json_str);
+            self.kv_words.push(k_off);
+            self.kv_words.push(k_len);
+            self.kv_words.push(v_off);
+            self.kv_words.push(v_len);
+            self.kv_words.push(0);
+            len += 1;
+        }
+        if len == 0 { (0, 0) } else { (start, len) }
     }
 
     fn push_u32_slice(&mut self, slice: &[u32]) -> (u32, u32) {
@@ -669,8 +682,10 @@ impl<'a, 'f> ForgeTableBuilder<'a, 'f> {
                 }
                 None => (NONE_U32, 0),
             };
+            let (ext_start, ext_len) = self.encode_extensions(f.extensions());
             field_rows.push([
-                wire_off, wire_len, name_off, name_len, ty_id, flags, desc_off, desc_len, def_off, def_len,
+                wire_off, wire_len, name_off, name_len, ty_id, flags, desc_off, desc_len, def_off, def_len, ext_start,
+                ext_len,
             ]);
         }
         let fields_start = (self.fields_words.len() / FIELD_STRIDE) as u32;
@@ -855,9 +870,10 @@ impl<'a, 'f> ForgeTableBuilder<'a, 'f> {
         }
         let (desc_off, desc_len) = self.pool.intern(b.description());
         let flags = if b.is_required() { 1u32 } else { 0u32 };
+        let (ext_start, ext_len) = self.encode_extensions(b.extensions());
         let body_idx = (self.bodies_words.len() / BODY_STRIDE) as u32;
         self.bodies_words
-            .extend_from_slice(&[flags, desc_off, desc_len, c_start, c_len, json_idx]);
+            .extend_from_slice(&[flags, desc_off, desc_len, c_start, c_len, json_idx, ext_start, ext_len]);
         body_idx
     }
 
@@ -880,9 +896,11 @@ impl<'a, 'f> ForgeTableBuilder<'a, 'f> {
         }
         let (st_off, st_len) = self.pool.intern(r.status());
         let (desc_off, desc_len) = self.pool.intern(r.description());
+        let (ext_start, ext_len) = self.encode_extensions(r.extensions());
         let resp_idx = (self.responses_words.len() / RESPONSE_STRIDE) as u32;
-        self.responses_words
-            .extend_from_slice(&[st_off, st_len, desc_off, desc_len, c_start, c_len, json_idx]);
+        self.responses_words.extend_from_slice(&[
+            st_off, st_len, desc_off, desc_len, c_start, c_len, json_idx, ext_start, ext_len,
+        ]);
         resp_idx
     }
 
@@ -890,7 +908,8 @@ impl<'a, 'f> ForgeTableBuilder<'a, 'f> {
         let (mt_off, mt_len) = self.pool.intern(c.media_type());
         let ty_id = self.encode_type(c.ty(), None, None, all_models);
         let (desc_off, desc_len) = self.pool.intern(c.description());
-        [mt_off, mt_len, ty_id, desc_off, desc_len]
+        let (ext_start, ext_len) = self.encode_extensions(c.extensions());
+        [mt_off, mt_len, ty_id, desc_off, desc_len, ext_start, ext_len]
     }
 }
 

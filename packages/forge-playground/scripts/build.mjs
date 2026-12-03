@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Builds (and optionally serves + watches with `--serve`) the Forge Web Playground:
 // 1. Compiles `packages/forge-playground/` (`forge-web-wasm`) to `wasm32-unknown-unknown`
-// 2. Bundles `packages/forge-playground/ui/app.ts` with esbuild (wiring `forge:plugin/forge@0.5.0` to `arena_host.ts`)
+// 2. Bundles `packages/forge-playground/ui/app.ts` with esbuild (wiring `forge:plugin/forge@0.6.0` to `arena_host.ts`)
 // 3. Compresses the public Cloudflare `openapi.json` baseline to `dist/openapi.baseline.json.gz`
 
 import { execFileSync, execSync } from 'node:child_process';
@@ -133,8 +133,8 @@ function buildUi() {
     minify: false,
     sourcemap: false,
     alias: {
-      'forge:plugin/forge@0.5.0': arenaHostPath,
-      'forge:plugin/plugin@0.5.0': arenaHostPath,
+      'forge:plugin/forge@0.6.0': arenaHostPath,
+      'forge:plugin/plugin@0.6.0': arenaHostPath,
       yaml: yamlPath,
     },
   });

@@ -1,7 +1,7 @@
-// Zero-copy `forge:plugin/forge@0.5.0` WIT host adapter backed directly by
+// Zero-copy `forge:plugin/forge@0.6.0` WIT host adapter backed directly by
 // the flat Cap'n-Proto-style binary `RESULT_ARENA` in `wasm.memory`.
 //
-// `packages/forge/src/plugin.ts` imports `type * as host from 'forge:plugin/forge@0.5.0'`.
+// `packages/forge/src/plugin.ts` imports `type * as host from 'forge:plugin/forge@0.6.0'`.
 // `ZeroCopyArenaView.toHostForge()` exposes the exact `host.Forge` record shape with
 // lazy index-backed arrays so `@cloudflare/forge/plugin` and `@cloudflare/forge/ts` run
 // in the browser with zero eager deserialization and 100% parity with the WIT component host.
@@ -12,6 +12,7 @@ export type ModelId = number;
 export type TypeId = number;
 export type Name = string[];
 export type Json = string;
+export type Extensions = [string, Json][];
 export type Availability = 'alpha' | 'beta' | 'preview' | 'generally-available' | 'deprecated';
 export type Number =
   | 'int'
@@ -57,6 +58,7 @@ export interface ForgeInfo {
   version: string;
   description: string;
   baseUrl: string;
+  extensions: [string, Json][];
 }
 export interface ForgeCounts {
   groups: number;
@@ -77,18 +79,21 @@ export interface ContentInfo {
   mediaType: string;
   ty: TypeId;
   description: string;
+  extensions: [string, Json][];
 }
 export interface BodyInfo {
   required: boolean;
   description: string;
   contents: ContentInfo[];
   json?: number | undefined;
+  extensions: [string, Json][];
 }
 export interface ResponseInfo {
   status: string;
   description: string;
   contents: ContentInfo[];
   json?: number | undefined;
+  extensions: [string, Json][];
 }
 export interface MethodInfo {
   name: Name;
@@ -117,6 +122,7 @@ export interface ModelInfo {
   description: string;
   deprecated: boolean;
   ty: TypeId;
+  extensions: [string, Json][];
 }
 export interface FieldInfo {
   wireName: string;
@@ -128,6 +134,7 @@ export interface FieldInfo {
   sensitive: boolean;
   description: string;
   default?: Json | undefined;
+  extensions: [string, Json][];
 }
 export interface ArrayInfo {
   elem: TypeId;
@@ -172,8 +179,8 @@ export interface File {
 
 import type * as witHost from './arena_host.ts';
 export const ARENA_MAGIC = 0x4652_4731; // "FRG1"
-export const ARENA_VERSION = 1;
-export const HEADER_BYTES = 48 * 4;
+export const ARENA_VERSION = 2;
+export const HEADER_BYTES = 50 * 4;
 export const NODES_MAGIC = 0x4e4f_4431; // "NOD1"
 export const NONE_U32 = 0xffff_ffff;
 
@@ -196,12 +203,12 @@ export const NODE_KIND_LABELS: Record<number, string> = {
 
 export const GROUP_STRIDE = 13;
 export const METHOD_STRIDE = 23;
-export const MODEL_STRIDE = 9;
+export const MODEL_STRIDE = 11;
 export const TYPE_STRIDE = 6;
-export const FIELD_STRIDE = 10;
-export const BODY_STRIDE = 6;
-export const RESPONSE_STRIDE = 7;
-export const CONTENT_STRIDE = 5;
+export const FIELD_STRIDE = 12;
+export const BODY_STRIDE = 8;
+export const RESPONSE_STRIDE = 9;
+export const CONTENT_STRIDE = 7;
 export const DISCRIMINATOR_STRIDE = 7;
 export const ENUM_VALUE_STRIDE = 3;
 export const KV_STRIDE = 5;
@@ -301,6 +308,20 @@ export class ZeroCopyArenaView {
     return this.words[16 + tableIdx * 2 + 1]!;
   }
 
+  private readExtensions(extStart: number, extLen: number): [string, string][] {
+    if (extLen === 0) {
+      return [];
+    }
+    const extensions: [string, string][] = [];
+    const kvBase = this.tableOff(10);
+    const w = this.words;
+    for (let i = 0; i < extLen; i++) {
+      const kb = kvBase + (extStart + i) * KV_STRIDE;
+      extensions.push([this.readStr(w[kb]!, w[kb + 1]!), this.readStr(w[kb + 2]!, w[kb + 3]!)]);
+    }
+    return extensions;
+  }
+
   getGroup(groupId: number): witHost.GroupInfo {
     const base = this.tableOff(0) + groupId * GROUP_STRIDE;
     const w = this.words;
@@ -325,6 +346,7 @@ export class ZeroCopyArenaView {
         mediaType: this.readStr(w[b]!, w[b + 1]!),
         ty: w[b + 2]!,
         description: this.readStr(w[b + 3]!, w[b + 4]!),
+        extensions: this.readExtensions(w[b + 5]!, w[b + 6]!),
       });
     }
     return out;
@@ -340,6 +362,7 @@ export class ZeroCopyArenaView {
       description: this.readStr(w[b + 1]!, w[b + 2]!),
       contents: this.readContentsList(w[b + 3]!, w[b + 4]!),
       json: jsonIdx === NONE_U32 ? undefined : jsonIdx,
+      extensions: this.readExtensions(w[b + 6]!, w[b + 7]!),
     };
   }
 
@@ -355,6 +378,7 @@ export class ZeroCopyArenaView {
         description: this.readStr(w[b + 2]!, w[b + 3]!),
         contents: this.readContentsList(w[b + 4]!, w[b + 5]!),
         json: jsonIdx === NONE_U32 ? undefined : jsonIdx,
+        extensions: this.readExtensions(w[b + 7]!, w[b + 8]!),
       });
     }
     return out;
@@ -384,12 +408,7 @@ export class ZeroCopyArenaView {
     const extStart = w[b + 20]!;
     const extLen = w[b + 21]!;
     const paramsTyId = w[b + 22]!;
-    const extensions: [string, string][] = [];
-    const kvBase = this.tableOff(10);
-    for (let i = 0; i < extLen; i++) {
-      const kb = kvBase + (extStart + i) * KV_STRIDE;
-      extensions.push([this.readStr(w[kb]!, w[kb + 1]!), this.readStr(w[kb + 2]!, w[kb + 3]!)]);
-    }
+    const extensions = this.readExtensions(extStart, extLen);
     return {
       name: this.readNameWords(w[b]!, w[b + 1]!),
       group: w[b + 2]!,
@@ -446,6 +465,7 @@ export class ZeroCopyArenaView {
       description: this.readStr(w[b + 5]!, w[b + 6]!),
       deprecated: (w[b + 8]! & 1) !== 0,
       ty: w[b + 7]!,
+      extensions: this.readExtensions(w[b + 9]!, w[b + 10]!),
     };
   }
   getType(typeId: number): witHost.TypeInfo {
@@ -539,6 +559,7 @@ export class ZeroCopyArenaView {
             sensitive: (flags & 8) !== 0,
             description: this.readStr(w[fb + 6]!, w[fb + 7]!),
             default: defOff === NONE_U32 ? undefined : this.readStr(defOff, defLen),
+            extensions: this.readExtensions(w[fb + 10]!, w[fb + 11]!),
           });
         }
         return {
@@ -637,6 +658,7 @@ export class ZeroCopyArenaView {
         version: this.readStr(w[3]!, w[4]!),
         description: this.readStr(w[5]!, w[6]!),
         baseUrl: this.readStr(w[7]!, w[8]!),
+        extensions: this.readExtensions(w[48]!, w[49]!),
       },
       groupOrder,
       groups: lazyIndexedArray(groupCount, (id) => this.getGroup(id)),

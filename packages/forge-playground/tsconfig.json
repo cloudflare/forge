@@ -4,8 +4,8 @@
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
     "types": [],
     "paths": {
-      "forge:plugin/forge@0.5.0": ["./ui/arena_host.ts"],
-      "forge:plugin/plugin@0.5.0": ["./ui/wit_plugin.d.ts"]
+      "forge:plugin/forge@0.6.0": ["./ui/arena_host.ts"],
+      "forge:plugin/plugin@0.6.0": ["./ui/wit_plugin.d.ts"]
     }
   },
   "include": ["ui/**/*.ts", "cloudflare.config.ts"]
