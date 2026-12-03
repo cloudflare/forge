@@ -168,3 +168,17 @@ const resolveSectionHref = (href: string): string =>
     </nav>
   )}
 </header>
+
+<script>
+  const isPlaygroundPath = (url: URL) => {
+    const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+    const path = base && url.pathname.startsWith(base) ? url.pathname.slice(base.length) : url.pathname;
+    return path === "/playground" || path.startsWith("/playground/");
+  };
+
+  document.addEventListener("astro:before-swap", (event) => {
+    if (isPlaygroundPath(event.from) !== isPlaygroundPath(event.to)) {
+      event.viewTransition.skipTransition();
+    }
+  });
+</script>
