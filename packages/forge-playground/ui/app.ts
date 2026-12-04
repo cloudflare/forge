@@ -4250,7 +4250,7 @@ class PlaygroundApp {
           <div class="ts-toolbar-right">
             <button id="btn-cli-trigger-ac" class="btn small-btn primary-outline" type="button" title="Trigger CLI subcommand &amp; flag autocomplete (Tab or Ctrl+Space)">Autocomplete</button>
             <button id="btn-cli-toggle-help" class="btn small-btn" type="button" title="Toggle --help output for the current command">--help</button>
-            <button id="btn-cli-copy-curl" class="btn small-btn" type="button" title="Copy equivalent curl command to clipboard">Copy curl</button>
+            <button id="btn-cli-copy-cmd" class="btn small-btn" type="button" title="Copy cf command to clipboard">Copy command</button>
             <button id="btn-cli-reset-cmd" class="btn small-btn" type="button" title="Reset command for the selected service group">Reset</button>
           </div>
         </div>
@@ -4278,22 +4278,46 @@ class PlaygroundApp {
     const pillEl = document.getElementById('cli-status-pill');
     const acPopup = document.getElementById('cli-ac-popup');
     const toggleHelpBtn = document.getElementById('btn-cli-toggle-help');
-    const copyCurlBtn = document.getElementById('btn-cli-copy-curl') as HTMLButtonElement | null;
+    const copyCmdBtn = document.getElementById('btn-cli-copy-cmd') as HTMLButtonElement | null;
     if (!inputEl || !outEl) {
       return;
     }
 
-    let latestEval: CliEvalResult = this.cliSandbox.evaluate(inputEl.value);
     let activeAcItems: ReadonlyArray<CliCompletionItem> = [];
     let activeAcIndex = 0;
+    const stripHelpFlags = (raw: string): { cleaned: string; hadHelp: boolean } => {
+      const cur = raw.trim();
+      const { tokens } = tokenizeCommandLine(cur);
+      const helpTokens: Array<{ start: number; end: number }> = [];
+      for (const tok of tokens) {
+        if (!tok.quotedStart && tok.value === '--') {
+          break;
+        }
+        if (!tok.quotedStart && (tok.value === '--help' || tok.value === '-h')) {
+          helpTokens.push({ start: tok.start, end: tok.end });
+        }
+      }
+      if (helpTokens.length === 0) {
+        return { cleaned: cur, hadHelp: false };
+      }
+      let out = cur;
+      for (let idx = helpTokens.length - 1; idx >= 0; idx--) {
+        const span = helpTokens[idx]!;
+        out = `${out.slice(0, span.start).trimEnd()} ${out.slice(span.end).trimStart()}`.trim();
+      }
+      return { cleaned: out, hadHelp: true };
+    };
 
     const renderEval = (res: CliEvalResult) => {
-      latestEval = res;
+      const isExplicitHelp = res.kind === 'command-help' || (res.kind === 'group-help' && res.explicitHelp);
       if (toggleHelpBtn) {
-        toggleHelpBtn.classList.toggle('active', res.kind === 'group-help' || res.kind === 'command-help');
+        toggleHelpBtn.classList.toggle('active', isExplicitHelp);
+        toggleHelpBtn.setAttribute('aria-pressed', String(isExplicitHelp));
       }
-      if (copyCurlBtn) {
-        copyCurlBtn.disabled = res.kind !== 'dry-run';
+      if (copyCmdBtn) {
+        const hasCommandText = inputEl.value.trim().length > 0;
+        copyCmdBtn.disabled = !hasCommandText;
+        copyCmdBtn.title = hasCommandText ? 'Copy cf command to clipboard' : 'Type a cf command to copy';
       }
       if (pillEl) {
         if (res.kind === 'empty') {
@@ -4505,7 +4529,10 @@ class PlaygroundApp {
             <div class="cli-sub-label">Headers</div>
             <pre class="cli-code-pre">${this.escapeHtml(headersText)}</pre>
             ${bodySection}
-            <div class="cli-sub-label">Equivalent curl</div>
+            <div class="cli-sub-label-row">
+              <span class="cli-sub-label">Equivalent curl</span>
+              <button id="btn-cli-copy-curl" type="button" class="btn btn-tiny" title="Copy equivalent curl command to clipboard">Copy curl</button>
+            </div>
             <pre class="cli-code-pre">${this.escapeHtml(res.http.curlSnippet)}</pre>
           </div>
         </div>
@@ -4519,6 +4546,14 @@ class PlaygroundApp {
           </div>
         </div>
       `;
+
+      document.getElementById('btn-cli-copy-curl')?.addEventListener('click', () => {
+        void this.copyTextToClipboard(res.http.curlSnippet).then((copied) => {
+          if (copied) {
+            this.showToast('Copied curl snippet to clipboard');
+          }
+        });
+      });
 
       document.getElementById('btn-cli-add-force')?.addEventListener('click', () => {
         const raw = inputEl.value.trimEnd();
@@ -4714,31 +4749,37 @@ class PlaygroundApp {
       e.preventDefault();
     });
     triggerAcBtn?.addEventListener('click', () => {
+      const wasFocused = document.activeElement === inputEl;
       inputEl.focus();
+      if (!wasFocused) {
+        const end = inputEl.value.length;
+        inputEl.setSelectionRange(end, end);
+      }
+      const pos = inputEl.selectionStart ?? inputEl.value.length;
+      if (pos === inputEl.value.length && inputEl.value.length > 0 && !/\s$/.test(inputEl.value)) {
+        const currentItems = this.cliSandbox.getCompletions(inputEl.value, pos);
+        const onlyExact =
+          currentItems.length === 1 &&
+          inputEl.value.slice(currentItems[0]!.replaceStart, currentItems[0]!.replaceEnd).trim() ===
+            currentItems[0]!.insertText.trim();
+        if (currentItems.length === 0 || onlyExact) {
+          const withSpace = `${inputEl.value} `;
+          inputEl.value = withSpace;
+          this.cliSandbox.setCommandText(withSpace);
+          inputEl.setSelectionRange(withSpace.length, withSpace.length);
+        }
+      }
       showCompletions();
     });
 
     toggleHelpBtn?.addEventListener('click', () => {
       const cur = inputEl.value.trim();
+      const { cleaned, hadHelp } = stripHelpFlags(cur);
       const { tokens } = tokenizeCommandLine(cur);
       const dashDash = tokens.find((t) => !t.quotedStart && t.value === '--');
-      const helpTokens: Array<{ start: number; end: number }> = [];
-      for (const tok of tokens) {
-        if (!tok.quotedStart && tok.value === '--') {
-          break;
-        }
-        if (!tok.quotedStart && (tok.value === '--help' || tok.value === '-h')) {
-          helpTokens.push({ start: tok.start, end: tok.end });
-        }
-      }
       let nextCmd: string;
-      if (helpTokens.length > 0) {
-        let out = cur;
-        for (let idx = helpTokens.length - 1; idx >= 0; idx--) {
-          const span = helpTokens[idx]!;
-          out = `${out.slice(0, span.start).trimEnd()} ${out.slice(span.end).trimStart()}`.trim();
-        }
-        nextCmd = out || 'cf';
+      if (hadHelp) {
+        nextCmd = cleaned || 'cf';
       } else if (!cur) {
         nextCmd = 'cf --help';
       } else if (dashDash) {
@@ -4753,13 +4794,14 @@ class PlaygroundApp {
       inputEl.focus();
     });
 
-    copyCurlBtn?.addEventListener('click', () => {
-      if (latestEval.kind !== 'dry-run') {
+    copyCmdBtn?.addEventListener('click', () => {
+      const cmdText = inputEl.value.trim();
+      if (!cmdText) {
         return;
       }
-      void this.copyTextToClipboard(latestEval.http.curlSnippet).then((copied) => {
+      void this.copyTextToClipboard(cmdText).then((copied) => {
         if (copied) {
-          this.showToast('Copied curl snippet to clipboard');
+          this.showToast('Copied cf command to clipboard');
         }
       });
     });
@@ -4778,7 +4820,7 @@ class PlaygroundApp {
       inputEl.focus();
     });
 
-    renderEval(latestEval);
+    renderEval(this.cliSandbox.evaluate(inputEl.value));
   }
 
   private setStatus(msg: string, busy: boolean, isError = false): void {

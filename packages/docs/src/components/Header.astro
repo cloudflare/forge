@@ -178,6 +178,7 @@ const resolveSectionHref = (href: string): string =>
 
   document.addEventListener("astro:before-swap", (event) => {
     if (isPlaygroundPath(event.from) !== isPlaygroundPath(event.to)) {
+      event.viewTransition.ready?.catch(() => {});
       event.viewTransition.skipTransition();
     }
   });
