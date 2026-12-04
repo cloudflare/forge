@@ -350,8 +350,20 @@ body.embedded-preview .embedded-preview-pill,
     background 0.12s;
 }
 
-.btn:hover {
+.btn:hover:not(:disabled) {
   border-color: var(--accent);
+}
+
+.btn.active {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .btn.primary-outline {
@@ -1832,8 +1844,15 @@ body.embedded-preview .embedded-preview-pill,
 }
 
 .cli-help-pre {
-  white-space: pre;
-  word-break: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cli-sub-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .cli-sub-label {
