@@ -236,6 +236,7 @@ async function buildBaselineGz() {
   const raw = Buffer.from(await resp.arrayBuffer());
   const gz = gzipSync(raw, { level: 6 });
   writeFileSync(outGzPath, gz);
+  writeFileSync(metaPath, JSON.stringify({ url: url.href, etag: resp.headers.get('etag') ?? '' }));
   console.log(
     `[forge-web] Wrote dist/openapi.baseline.json.gz (${(gz.byteLength / 1024).toFixed(1)} KB from ${(raw.byteLength / (1024 * 1024)).toFixed(1)} MB)`,
   );
