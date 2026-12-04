@@ -124,6 +124,10 @@ function buildUi() {
   console.log('[forge-web] Bundling UI TypeScript with esbuild...');
   const arenaHostPath = join(webDir, 'ui', 'arena_host.ts');
   const yamlPath = require.resolve('yaml');
+  const hasCustomBaseline = Boolean(
+    process.env.FORGE_OPENAPI_SPEC?.trim() || process.env.FORGE_OPENAPI_REVISION?.trim(),
+  );
+  const liveBaselineUrl = hasCustomBaseline ? '' : forgeOpenApiUrl(API_SCHEMAS_BRANCH).href;
   esbuild.buildSync({
     entryPoints: [join(webDir, 'ui', 'app.ts')],
     bundle: true,
@@ -132,6 +136,9 @@ function buildUi() {
     outfile: join(distDir, 'app.js'),
     minify: false,
     sourcemap: false,
+    define: {
+      __PLAYGROUND_LIVE_BASELINE_URL__: JSON.stringify(liveBaselineUrl),
+    },
     alias: {
       'forge:plugin/forge@0.6.0': arenaHostPath,
       'forge:plugin/plugin@0.6.0': arenaHostPath,
@@ -163,55 +170,19 @@ function buildUi() {
   }
 }
 
-const FORGE_RELEASES_URL = new URL('https://github.com/cloudflare/forge/releases/');
-const FORGE_RELEASES_API_URL = 'https://api.github.com/repos/cloudflare/forge/releases?per_page=20';
-const FORGE_OPENAPI_ASSET = 'openapi.forge.json';
+const API_SCHEMAS_URL = new URL('https://raw.githubusercontent.com/cloudflare/api-schemas/');
+const API_SCHEMAS_BRANCH = 'main';
+const API_SCHEMAS_OPENAPI = 'openapi.json';
 
-function forgeOpenApiUrl(release = process.env.FORGE_OPENAPI_RELEASE) {
-  const revision = release?.trim();
-  const assetPath = revision
-    ? `download/${encodeURIComponent(revision)}/${FORGE_OPENAPI_ASSET}`
-    : `latest/download/${FORGE_OPENAPI_ASSET}`;
-  return new URL(assetPath, FORGE_RELEASES_URL);
-}
-
-async function resolveLatestOpenApiAssetUrl() {
-  const headers = {
-    Accept: 'application/vnd.github+json',
-    'User-Agent': 'cloudflare-forge-playground-build',
-  };
-  const token = process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim();
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  const resp = await fetch(FORGE_RELEASES_API_URL, { headers });
-  if (!resp.ok) {
-    console.warn(
-      `[forge-web] Warning: could not list releases from ${FORGE_RELEASES_API_URL} (${resp.status} ${resp.statusText}).`,
-    );
-    return null;
-  }
-  const releases = await resp.json();
-  if (!Array.isArray(releases)) {
-    return null;
-  }
-  for (const rel of releases) {
-    if (!rel || rel.draft || rel.prerelease || !Array.isArray(rel.assets)) {
-      continue;
-    }
-    const asset = rel.assets.find(
-      (a) => a && a.name === FORGE_OPENAPI_ASSET && typeof a.browser_download_url === 'string',
-    );
-    if (asset) {
-      return asset.browser_download_url;
-    }
-  }
-  return null;
+function forgeOpenApiUrl(revision = process.env.FORGE_OPENAPI_REVISION) {
+  const ref = revision?.trim() || API_SCHEMAS_BRANCH;
+  return new URL(`${encodeURIComponent(ref)}/${API_SCHEMAS_OPENAPI}`, API_SCHEMAS_URL);
 }
 
 async function buildBaselineGz() {
   const baselinePath = process.env.FORGE_OPENAPI_SPEC?.trim();
   const outGzPath = join(distDir, 'openapi.baseline.json.gz');
+  const metaPath = join(distDir, '.openapi.baseline.meta.json');
   if (baselinePath && existsSync(baselinePath)) {
     if (existsSync(outGzPath)) {
       const srcMtime = statSync(baselinePath).mtimeMs;
@@ -224,26 +195,39 @@ async function buildBaselineGz() {
     const raw = readFileSync(baselinePath);
     const gz = gzipSync(raw, { level: 6 });
     writeFileSync(outGzPath, gz);
+    rmSync(metaPath, { force: true });
     console.log(
       `[forge-web] Wrote dist/openapi.baseline.json.gz (${(gz.byteLength / 1024).toFixed(1)} KB from ${(raw.byteLength / (1024 * 1024)).toFixed(1)} MB)`,
     );
     return;
   }
-  if (existsSync(outGzPath) && !process.env.FORGE_OPENAPI_RELEASE) {
+
+  const url = forgeOpenApiUrl();
+  const headers = {
+    'User-Agent': 'cloudflare-forge-playground-build',
+  };
+  if (existsSync(outGzPath) && existsSync(metaPath)) {
+    try {
+      const meta = JSON.parse(readFileSync(metaPath, 'utf8'));
+      if (meta && meta.url === url.href && typeof meta.etag === 'string' && meta.etag) {
+        headers['If-None-Match'] = meta.etag;
+      }
+    } catch {
+      // Ignore corrupt cache metadata and re-fetch.
+    }
+  }
+
+  console.log(`[forge-web] Fetching baseline from ${url.href}...`);
+  let resp;
+  try {
+    resp = await fetch(url, { headers });
+  } catch (err) {
+    console.warn(`[forge-web] Warning: could not fetch ${url.href} (${err?.message ?? err}).`);
     return;
   }
-  const explicitRelease = process.env.FORGE_OPENAPI_RELEASE?.trim();
-  let url = forgeOpenApiUrl(explicitRelease);
-  console.log(`[forge-web] Fetching baseline from ${url.href}...`);
-  let resp = await fetch(url);
-  if (!resp.ok && resp.status === 404 && !explicitRelease) {
-    // Non-spec releases (e.g. `forge@0.4.0`) can supersede `openapi@*` as GitHub's `latest`.
-    const fallbackUrl = await resolveLatestOpenApiAssetUrl();
-    if (fallbackUrl) {
-      url = new URL(fallbackUrl);
-      console.log(`[forge-web] Latest release lacks ${FORGE_OPENAPI_ASSET}; falling back to ${url.href}...`);
-      resp = await fetch(url);
-    }
+  if (resp.status === 304 && existsSync(outGzPath)) {
+    console.log(`[forge-web] Baseline up to date (${url.href}).`);
+    return;
   }
   if (!resp.ok) {
     console.warn(`[forge-web] Warning: could not fetch ${url.href} (${resp.status} ${resp.statusText}).`);
