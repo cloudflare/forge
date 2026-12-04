@@ -42,6 +42,7 @@ export interface PlaygroundDiagnostic {
 }
 
 export interface PlaygroundResult {
+  readonly pluginId: number;
   readonly okForge: boolean;
   readonly okPlugin: boolean;
   readonly baselineLoaded: boolean;
@@ -90,7 +91,12 @@ export interface BaselineCatalog {
   search(query: string, kindFilter: 'all' | 'group' | 'path' | 'schema', limit?: number): BaselineNodeItem[];
 }
 
-export function readBaselineCatalog(buffer: ArrayBufferLike, byteOffset: number, byteLen: number): BaselineCatalog {
+export function readBaselineCatalog(
+  buffer: ArrayBufferLike,
+  byteOffset: number,
+  byteLen: number,
+  ownBuffer = false,
+): BaselineCatalog {
   if (byteLen < 32) {
     return {
       pathsCount: 0,
@@ -101,9 +107,14 @@ export function readBaselineCatalog(buffer: ArrayBufferLike, byteOffset: number,
     };
   }
   // Copy the compact NODES_ARENA buffer so it remains stable even if wasm.memory grows later.
-  const copy = new Uint8Array(byteLen);
-  copy.set(new Uint8Array(buffer, byteOffset, byteLen));
-  const words = new Uint32Array(copy.buffer, copy.byteOffset, byteLen >>> 2);
+  const backing = ownBuffer
+    ? new Uint8Array(buffer, byteOffset, byteLen)
+    : (() => {
+        const copy = new Uint8Array(byteLen);
+        copy.set(new Uint8Array(buffer, byteOffset, byteLen));
+        return copy;
+      })();
+  const words = new Uint32Array(backing.buffer, backing.byteOffset, byteLen >>> 2);
   if (words[0] !== NODES_MAGIC) {
     throw new Error(`Invalid NODES_ARENA magic: 0x${(words[0] ?? 0).toString(16)}`);
   }
@@ -113,7 +124,7 @@ export function readBaselineCatalog(buffer: ArrayBufferLike, byteOffset: number,
   const schemasCount = words[4]!;
   const groupsCount = words[5]!;
   const utf8Len = words[6]!;
-  const utf8Bytes = new Uint8Array(copy.buffer, copy.byteOffset + utf8Offset, utf8Len);
+  const utf8Bytes = new Uint8Array(backing.buffer, backing.byteOffset + utf8Offset, utf8Len);
 
   const readStr = (off: number, len: number): string =>
     len === 0 ? '' : utf8Decoder.decode(utf8Bytes.subarray(off, off + len));
@@ -188,11 +199,19 @@ export function readResultArena(
   byteOffset: number,
   byteLen: number,
   overrideGenerateMs?: number,
+  pluginId = -1,
+  ownBuffer = false,
 ): PlaygroundResult {
-  // Snapshot the arena slice so lazy file content decoders remain valid even if wasm.memory resizes.
-  const snapshot = new Uint8Array(byteLen);
-  snapshot.set(new Uint8Array(buffer, byteOffset, byteLen));
-  const view = createArenaView(snapshot.buffer, snapshot.byteOffset, byteLen);
+  // Snapshot the arena slice unless `buffer` is already an owned transferred ArrayBuffer.
+  let viewBuf = buffer;
+  let viewOff = byteOffset;
+  if (!ownBuffer) {
+    const snapshot = new Uint8Array(byteLen);
+    snapshot.set(new Uint8Array(buffer, byteOffset, byteLen));
+    viewBuf = snapshot.buffer;
+    viewOff = snapshot.byteOffset;
+  }
+  const view = createArenaView(viewBuf, viewOff, byteLen);
   const w = view.words;
 
   const flagsAndKind = w[2]!;
@@ -206,10 +225,10 @@ export function readResultArena(
   const generateMs = overrideGenerateMs ?? w[14]!;
   const sourceBytesLen = w[15]!;
   const targetSummary = view.readStr(w[46]!, w[47]!);
-  const groupsCount = Math.max(0, view.tableCount(0) - 1);
-  const methodsCount = view.tableCount(1);
-  const modelsCount = view.tableCount(2);
-  const typesCount = view.tableCount(3);
+  const groupsCount = Math.max(0, w[50]! - 1);
+  const methodsCount = w[51]!;
+  const modelsCount = w[52]!;
+  const typesCount = w[53]!;
 
   // Decode FILES_TABLE (Table 11) with lazy zero-copy content getters
   const filesBase = view.tableOff(11);
@@ -290,6 +309,7 @@ export function readResultArena(
   }
 
   return {
+    pluginId,
     okForge: (flags & FLAG_OK_FORGE) !== 0,
     okPlugin: (flags & FLAG_PLUGIN_OK) !== 0,
     baselineLoaded: (flags & FLAG_BASELINE_LOADED) !== 0,

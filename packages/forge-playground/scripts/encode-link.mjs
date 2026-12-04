@@ -444,7 +444,11 @@ export function writeEmbeddedPreview(patchObj, embedOutDir, options = {}) {
   const distDir = options.distDir ? resolve(options.distDir) : join(webDir, 'dist');
   const outDir = resolve(embedOutDir);
 
-  if (!existsSync(join(distDir, 'forge_web_wasm.wasm')) || !existsSync(join(distDir, 'app.js'))) {
+  if (
+    !existsSync(join(distDir, 'forge_web_wasm.wasm')) ||
+    !existsSync(join(distDir, 'app.js')) ||
+    !existsSync(join(distDir, 'wasm-worker.js'))
+  ) {
     if (options.autoBuild !== false) {
       execFileSync('node', [join(scriptDir, 'build.mjs')], { stdio: 'inherit' });
     } else {
@@ -458,6 +462,7 @@ export function writeEmbeddedPreview(patchObj, embedOutDir, options = {}) {
   const staticAssets = [
     'index.html',
     'app.js',
+    'wasm-worker.js',
     'ts-compiler.js',
     'style.css',
     'forge_web_wasm.wasm',

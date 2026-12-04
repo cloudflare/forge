@@ -179,9 +179,10 @@ export interface File {
 
 import type * as witHost from './arena_host.ts';
 export const ARENA_MAGIC = 0x4652_4731; // "FRG1"
-export const ARENA_VERSION = 2;
-export const HEADER_BYTES = 50 * 4;
+export const ARENA_VERSION = 3;
 export const NODES_MAGIC = 0x4e4f_4431; // "NOD1"
+export const HEADER_WORDS = 54;
+export const HEADER_BYTES = HEADER_WORDS * 4;
 export const NONE_U32 = 0xffff_ffff;
 
 export const FLAG_OK_FORGE = 1 << 0;

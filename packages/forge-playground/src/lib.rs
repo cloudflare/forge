@@ -18,16 +18,34 @@ use patch::{
     BaselineState, NODE_KIND_FULL_SPEC, NODE_KIND_NONE, apply_replacement_patch, collect_standalone_diagnostics,
     detect_model_scope_shifts, extract_baseline_counterpart_json,
 };
-use plugins::{PLUGIN_CUSTOM_JS, compute_diff_files, run_builtin_plugin};
+use plugins::{PLUGIN_CF_CLI, PLUGIN_CUSTOM_JS, compute_diff_files, run_builtin_plugin};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
+#[inline]
+fn plugin_needs_forge_tables(plugin_id: u32) -> bool {
+    plugin_id == PLUGIN_CUSTOM_JS || plugin_id == PLUGIN_CF_CLI
+}
+
+struct SavedBaseline {
+    raw_len: u32,
+    state: Option<BaselineState>,
+    forge: Option<Forge>,
+    diagnostics: Vec<ArenaDiagnostic>,
+    files_cache: HashMap<u32, Result<BTreeMap<String, String>, Vec<ArenaDiagnostic>>>,
+    arena_cache: HashMap<u32, AlignedArena>,
+    nodes_arena: AlignedArena,
+}
+
 struct PlaygroundEngine {
-    baseline_raw: String,
+    baseline_raw_len: u32,
     baseline_state: Option<BaselineState>,
     baseline_forge: Option<Forge>,
     baseline_diagnostics: Vec<ArenaDiagnostic>,
-    baseline_files_cache: HashMap<u32, BTreeMap<String, String>>,
+    baseline_files_cache: HashMap<u32, Result<BTreeMap<String, String>, Vec<ArenaDiagnostic>>>,
+    baseline_arena_cache: HashMap<u32, AlignedArena>,
+    is_cloudflare_active: bool,
+    parked_cloudflare: Option<SavedBaseline>,
     last_patch_key: Option<(String, String)>,
     cached_patched_forge: Option<Forge>,
     cached_patch_diags: Vec<ArenaDiagnostic>,
@@ -43,11 +61,14 @@ struct PlaygroundEngine {
 impl PlaygroundEngine {
     fn new() -> Self {
         Self {
-            baseline_raw: String::new(),
+            baseline_raw_len: 0,
             baseline_state: None,
             baseline_forge: None,
             baseline_diagnostics: Vec::new(),
             baseline_files_cache: HashMap::new(),
+            baseline_arena_cache: HashMap::new(),
+            is_cloudflare_active: false,
+            parked_cloudflare: None,
             last_patch_key: None,
             cached_patched_forge: None,
             cached_patch_diags: Vec::new(),
@@ -229,18 +250,32 @@ pub unsafe extern "C" fn forge_load_baseline(
 ) -> u32 {
     let raw_input = unsafe { slice_to_str(spec_ptr, spec_len) };
     with_engine(|engine| {
+        if engine.is_cloudflare_active && engine.baseline_state.is_some() {
+            engine.parked_cloudflare = Some(SavedBaseline {
+                raw_len: engine.baseline_raw_len,
+                state: engine.baseline_state.take(),
+                forge: engine.baseline_forge.take(),
+                diagnostics: std::mem::take(&mut engine.baseline_diagnostics),
+                files_cache: std::mem::take(&mut engine.baseline_files_cache),
+                arena_cache: std::mem::take(&mut engine.baseline_arena_cache),
+                nodes_arena: std::mem::take(&mut engine.nodes_arena),
+            });
+        }
+        engine.is_cloudflare_active = false;
         engine.baseline_files_cache.clear();
+        engine.baseline_arena_cache.clear();
         engine.baseline_diagnostics.clear();
-        engine.baseline_forge = None;
         engine.last_patch_key = None;
         engine.cached_patched_forge = None;
         engine.patched_arena_cache.clear();
         if raw_input.trim().is_empty() {
-            engine.baseline_raw.clear();
+            engine.baseline_raw_len = 0;
             engine.baseline_state = None;
+            engine.baseline_forge = None;
             engine.nodes_arena = build_nodes_arena(&[], 0, 0, 0);
             engine.result_arena = build_flat_arena(ArenaBuildInput {
                 forge: None,
+                include_forge_tables: false,
                 files: &[],
                 diagnostics: &[],
                 flags: 0,
@@ -254,11 +289,12 @@ pub unsafe extern "C" fn forge_load_baseline(
         }
 
         let mut diags = Vec::new();
-        let forge_res = normalize::parse_forge_json(raw_input);
-        let forge_opt = forge_res.as_ref().ok();
-        let state = match BaselineState::from_json_str(raw_input, parse_ms, forge_opt) {
+        let mut state = match BaselineState::from_json_str(raw_input, parse_ms) {
             Ok(s) => s,
             Err(e) => {
+                engine.baseline_raw_len = 0;
+                engine.baseline_state = None;
+                engine.baseline_forge = None;
                 diags.push(ArenaDiagnostic {
                     severity: DiagnosticSeverity::Error,
                     code: "BASELINE_JSON_ERROR".to_owned(),
@@ -268,6 +304,7 @@ pub unsafe extern "C" fn forge_load_baseline(
                 });
                 engine.result_arena = build_flat_arena(ArenaBuildInput {
                     forge: None,
+                    include_forge_tables: false,
                     files: &[],
                     diagnostics: &diags,
                     flags: 0,
@@ -281,6 +318,18 @@ pub unsafe extern "C" fn forge_load_baseline(
             }
         };
 
+        let forge_res = if state.has_legacy_ext {
+            match state.serialize_normalized() {
+                Ok(norm_json) => normalize::parse_forge_json_pre_normalized(&norm_json),
+                Err(_) => normalize::parse_forge_json(raw_input),
+            }
+        } else {
+            normalize::parse_forge_json_pre_normalized(raw_input)
+        };
+        if let Ok(forge) = &forge_res {
+            state.populate_model_groups(forge);
+        }
+
         let paths_count = state.raw_doc.paths.len() as u32;
         let schemas_count = state
             .raw_doc
@@ -290,8 +339,9 @@ pub unsafe extern "C" fn forge_load_baseline(
             .unwrap_or(0);
         let groups_count = state.nodes.iter().filter(|n| n.kind == 0).count() as u32;
         engine.nodes_arena = build_nodes_arena(&state.nodes, paths_count, schemas_count, groups_count);
+        engine.baseline_raw_len = raw_input.len() as u32;
         engine.baseline_state = Some(state);
-        engine.baseline_raw = raw_input.to_owned();
+
         match forge_res {
             Ok(forge) => {
                 // Cache plugin-agnostic baseline diagnostics before running a specific plugin
@@ -306,16 +356,19 @@ pub unsafe extern "C" fn forge_load_baseline(
                         Ok(files_map) => {
                             flags |= FLAG_PLUGIN_OK;
                             arena_files = compute_diff_files(None, &files_map);
-                            engine.baseline_files_cache.insert(plugin_id, files_map);
+                            engine.baseline_files_cache.insert(plugin_id, Ok(files_map));
                         }
                         Err(p_err) => {
-                            push_forge_err_diagnostics(&p_err.into(), &mut diags);
+                            let mut err_diags = Vec::new();
+                            push_forge_err_diagnostics(&p_err.into(), &mut err_diags);
+                            diags.extend(err_diags.iter().cloned());
+                            engine.baseline_files_cache.insert(plugin_id, Err(err_diags));
                         }
                     }
                 }
-
-                engine.result_arena = build_flat_arena(ArenaBuildInput {
+                let arena = build_flat_arena(ArenaBuildInput {
                     forge: Some(&forge),
+                    include_forge_tables: plugin_needs_forge_tables(plugin_id),
                     files: &arena_files,
                     diagnostics: &diags,
                     flags,
@@ -325,6 +378,8 @@ pub unsafe extern "C" fn forge_load_baseline(
                     generate_ms: 0,
                     source_bytes_len: spec_len as u32,
                 });
+                engine.baseline_arena_cache.insert(plugin_id, arena.clone());
+                engine.result_arena = arena;
                 engine.baseline_forge = Some(forge);
                 1
             }
@@ -333,6 +388,7 @@ pub unsafe extern "C" fn forge_load_baseline(
                 engine.baseline_diagnostics = diags.clone();
                 engine.result_arena = build_flat_arena(ArenaBuildInput {
                     forge: None,
+                    include_forge_tables: false,
                     files: &[],
                     diagnostics: &diags,
                     flags: FLAG_BASELINE_LOADED,
@@ -342,10 +398,56 @@ pub unsafe extern "C" fn forge_load_baseline(
                     generate_ms: 0,
                     source_bytes_len: spec_len as u32,
                 });
+                engine.baseline_forge = None;
                 0
             }
         }
     })
+}
+
+/// Marks the currently loaded baseline as the canonical Cloudflare `api-schemas` baseline
+/// so switching to Standalone/Custom baseline parks it instead of dropping the 28.7 MB index.
+#[unsafe(no_mangle)]
+pub extern "C" fn forge_mark_cloudflare_baseline() {
+    with_engine(|engine| {
+        if engine.baseline_state.is_some() {
+            engine.is_cloudflare_active = true;
+            engine.parked_cloudflare = None;
+        }
+    });
+}
+
+/// Restores a previously loaded Cloudflare `api-schemas` baseline in O(1) without re-parsing.
+/// Returns `1` (ok Forge), `0` (upstream conflicts), or `-1` if not yet loaded.
+#[unsafe(no_mangle)]
+pub extern "C" fn forge_restore_cloudflare_baseline(plugin_id: u32) -> i32 {
+    let has_cf = with_engine(|engine| {
+        if engine.is_cloudflare_active && engine.baseline_state.is_some() {
+            engine.last_patch_key = None;
+            engine.cached_patched_forge = None;
+            engine.patched_arena_cache.clear();
+            return true;
+        }
+        if let Some(saved) = engine.parked_cloudflare.take() {
+            engine.baseline_raw_len = saved.raw_len;
+            engine.baseline_state = saved.state;
+            engine.baseline_forge = saved.forge;
+            engine.baseline_diagnostics = saved.diagnostics;
+            engine.baseline_files_cache = saved.files_cache;
+            engine.baseline_arena_cache = saved.arena_cache;
+            engine.nodes_arena = saved.nodes_arena;
+            engine.is_cloudflare_active = true;
+            engine.last_patch_key = None;
+            engine.cached_patched_forge = None;
+            engine.patched_arena_cache.clear();
+            return true;
+        }
+        false
+    });
+    if !has_cf {
+        return -1;
+    }
+    (unsafe { forge_run_with_patch(std::ptr::null(), 0, std::ptr::null(), 0, plugin_id, 0) }) as i32
 }
 
 /// Extracts the pretty-printed JSON of a node (`group:<name>`, `/path/...`, or `<schema_name>`)
@@ -421,6 +523,7 @@ pub unsafe extern "C" fn forge_run_with_patch(
             let Some(_state) = &engine.baseline_state else {
                 engine.result_arena = build_flat_arena(ArenaBuildInput {
                     forge: None,
+                    include_forge_tables: false,
                     files: &[],
                     diagnostics: &[],
                     flags: 0,
@@ -432,27 +535,43 @@ pub unsafe extern "C" fn forge_run_with_patch(
                 });
                 return 0;
             };
-            let mut diags = engine.baseline_diagnostics.clone();
             if let Some(forge) = &engine.baseline_forge {
+                if let Some(cached_arena) = engine.baseline_arena_cache.get(&plugin_id) {
+                    engine.result_arena.clone_from(cached_arena);
+                    return 1;
+                }
+                let mut diags = engine.baseline_diagnostics.clone();
                 let mut flags = FLAG_BASELINE_LOADED | FLAG_OK_FORGE;
                 let mut arena_files: Vec<ArenaFile> = Vec::new();
                 if plugin_id == PLUGIN_CUSTOM_JS {
                     flags |= FLAG_PLUGIN_OK;
                 } else {
-                    if !engine.baseline_files_cache.contains_key(&plugin_id)
-                        && let Ok(m) = run_builtin_plugin(forge, plugin_id)
-                    {
-                        engine.baseline_files_cache.insert(plugin_id, m);
+                    if !engine.baseline_files_cache.contains_key(&plugin_id) {
+                        match run_builtin_plugin(forge, plugin_id) {
+                            Ok(m) => {
+                                engine.baseline_files_cache.insert(plugin_id, Ok(m));
+                            }
+                            Err(e) => {
+                                let mut err_diags = Vec::new();
+                                push_forge_err_diagnostics(&e.into(), &mut err_diags);
+                                engine.baseline_files_cache.insert(plugin_id, Err(err_diags));
+                            }
+                        }
                     }
-                    if let Some(files_map) = engine.baseline_files_cache.get(&plugin_id) {
-                        flags |= FLAG_PLUGIN_OK;
-                        arena_files = compute_diff_files(None, files_map);
-                    } else if let Err(e) = run_builtin_plugin(forge, plugin_id) {
-                        push_forge_err_diagnostics(&e.into(), &mut diags);
+                    match engine.baseline_files_cache.get(&plugin_id) {
+                        Some(Ok(files_map)) => {
+                            flags |= FLAG_PLUGIN_OK;
+                            arena_files = compute_diff_files(None, files_map);
+                        }
+                        Some(Err(err_diags)) => {
+                            diags.extend(err_diags.iter().cloned());
+                        }
+                        None => {}
                     }
                 }
-                engine.result_arena = build_flat_arena(ArenaBuildInput {
+                let arena = build_flat_arena(ArenaBuildInput {
                     forge: Some(forge),
+                    include_forge_tables: plugin_needs_forge_tables(plugin_id),
                     files: &arena_files,
                     diagnostics: &diags,
                     flags,
@@ -460,20 +579,23 @@ pub unsafe extern "C" fn forge_run_with_patch(
                     target_summary: "Baseline (Unmodified)",
                     parse_ms,
                     generate_ms: 0,
-                    source_bytes_len: engine.baseline_raw.len() as u32,
+                    source_bytes_len: engine.baseline_raw_len,
                 });
+                engine.baseline_arena_cache.insert(plugin_id, arena.clone());
+                engine.result_arena = arena;
                 return 1;
             } else {
                 engine.result_arena = build_flat_arena(ArenaBuildInput {
                     forge: None,
+                    include_forge_tables: false,
                     files: &[],
-                    diagnostics: &diags,
+                    diagnostics: &engine.baseline_diagnostics,
                     flags: FLAG_BASELINE_LOADED,
                     detected_node_kind: NODE_KIND_FULL_SPEC,
                     target_summary: "Baseline (Has Upstream Conflicts)",
                     parse_ms,
                     generate_ms: 0,
-                    source_bytes_len: engine.baseline_raw.len() as u32,
+                    source_bytes_len: engine.baseline_raw_len,
                 });
                 return 0;
             }
@@ -481,60 +603,74 @@ pub unsafe extern "C" fn forge_run_with_patch(
 
         // Case 2: Baseline is loaded and replacement node is non-empty -> detect & patch into baseline
         if engine.baseline_state.is_some() {
-            // Ensure baseline cache for `plugin_id` is warm if baseline is valid
-            if plugin_id != PLUGIN_CUSTOM_JS
-                && !engine.baseline_files_cache.contains_key(&plugin_id)
-                && let Some(base_forge) = &engine.baseline_forge
-                && let Ok(base_files) = run_builtin_plugin(base_forge, plugin_id)
-            {
-                engine.baseline_files_cache.insert(plugin_id, base_files);
-            }
-
             let same_patch = engine
                 .last_patch_key
                 .as_ref()
                 .is_some_and(|(p, h)| p == patch_str && h == hint_str);
 
-            if same_patch {
-                if let Some(cached_arena) = engine.patched_arena_cache.get(&plugin_id) {
-                    engine.result_arena.clone_from(cached_arena);
-                    return if engine.cached_patched_forge.is_some() { 1 } else { 0 };
+            if same_patch
+                && plugin_id != PLUGIN_CUSTOM_JS
+                && let Some(cached_arena) = engine.patched_arena_cache.get(&plugin_id)
+            {
+                engine.result_arena.clone_from(cached_arena);
+                return if engine.cached_patched_forge.is_some() { 1 } else { 0 };
+            }
+
+            // Ensure baseline cache for `plugin_id` is warm if baseline is valid
+            if plugin_id != PLUGIN_CUSTOM_JS
+                && !engine.baseline_files_cache.contains_key(&plugin_id)
+                && let Some(base_forge) = &engine.baseline_forge
+            {
+                match run_builtin_plugin(base_forge, plugin_id) {
+                    Ok(base_files) => {
+                        engine.baseline_files_cache.insert(plugin_id, Ok(base_files));
+                    }
+                    Err(e) => {
+                        let mut err_diags = Vec::new();
+                        push_forge_err_diagnostics(&e.into(), &mut err_diags);
+                        engine.baseline_files_cache.insert(plugin_id, Err(err_diags));
+                    }
                 }
-                if let Some(patched_forge) = &engine.cached_patched_forge {
-                    let mut diags = engine.cached_patch_diags.clone();
-                    let mut flags = FLAG_BASELINE_LOADED | FLAG_PATCHED_INTO_BASELINE | FLAG_OK_FORGE;
-                    let mut arena_files = Vec::new();
-                    if plugin_id == PLUGIN_CUSTOM_JS {
-                        flags |= FLAG_PLUGIN_OK;
-                    } else {
-                        match run_builtin_plugin(patched_forge, plugin_id) {
-                            Ok(after_files) => {
-                                flags |= FLAG_PLUGIN_OK;
-                                let before_ref = engine.baseline_files_cache.get(&plugin_id);
-                                arena_files = compute_diff_files(before_ref, &after_files);
-                            }
-                            Err(p_err) => {
-                                push_forge_err_diagnostics(&p_err.into(), &mut diags);
-                            }
+            }
+
+            if same_patch && let Some(patched_forge) = &engine.cached_patched_forge {
+                let mut diags = engine.cached_patch_diags.clone();
+                let mut flags = FLAG_BASELINE_LOADED | FLAG_PATCHED_INTO_BASELINE | FLAG_OK_FORGE;
+                let mut arena_files = Vec::new();
+                if plugin_id == PLUGIN_CUSTOM_JS {
+                    flags |= FLAG_PLUGIN_OK;
+                } else {
+                    match run_builtin_plugin(patched_forge, plugin_id) {
+                        Ok(after_files) => {
+                            flags |= FLAG_PLUGIN_OK;
+                            let before_ref = engine
+                                .baseline_files_cache
+                                .get(&plugin_id)
+                                .and_then(|r| r.as_ref().ok());
+                            arena_files = compute_diff_files(before_ref, &after_files);
+                        }
+                        Err(p_err) => {
+                            push_forge_err_diagnostics(&p_err.into(), &mut diags);
                         }
                     }
-                    let arena = build_flat_arena(ArenaBuildInput {
-                        forge: Some(patched_forge),
-                        files: &arena_files,
-                        diagnostics: &diags,
-                        flags,
-                        detected_node_kind: engine.cached_patch_kind,
-                        target_summary: &engine.cached_patch_summary,
-                        parse_ms,
-                        generate_ms: 0,
-                        source_bytes_len: engine.cached_patch_source_len,
-                    });
-                    if plugin_id != PLUGIN_CUSTOM_JS {
-                        engine.patched_arena_cache.insert(plugin_id, arena.clone());
-                    }
-                    engine.result_arena = arena;
-                    return 1;
                 }
+                let arena = build_flat_arena(ArenaBuildInput {
+                    forge: Some(patched_forge),
+                    include_forge_tables: plugin_needs_forge_tables(plugin_id),
+                    files: &arena_files,
+                    diagnostics: &diags,
+                    flags,
+                    detected_node_kind: engine.cached_patch_kind,
+                    target_summary: &engine.cached_patch_summary,
+                    parse_ms,
+                    generate_ms: 0,
+                    source_bytes_len: engine.cached_patch_source_len,
+                });
+                if plugin_id != PLUGIN_CUSTOM_JS {
+                    engine.patched_arena_cache.insert(plugin_id, arena.clone());
+                }
+                engine.result_arena = arena;
+                return 1;
             }
 
             engine.patched_arena_cache.clear();
@@ -556,6 +692,7 @@ pub unsafe extern "C" fn forge_run_with_patch(
                     }];
                     engine.result_arena = build_flat_arena(ArenaBuildInput {
                         forge: None,
+                        include_forge_tables: false,
                         files: &[],
                         diagnostics: &diags,
                         flags: FLAG_BASELINE_LOADED | FLAG_PATCHED_INTO_BASELINE,
@@ -573,8 +710,13 @@ pub unsafe extern "C" fn forge_run_with_patch(
             let detected_kind = outcome.detected_kind;
             let summary = outcome.target_summary;
             let source_bytes_len = outcome.patched_json.len() as u32;
+            let parse_res = if outcome.pre_normalized {
+                normalize::parse_forge_json_pre_normalized(&outcome.patched_json)
+            } else {
+                normalize::parse_forge_json(&outcome.patched_json)
+            };
 
-            match normalize::parse_forge_json(&outcome.patched_json) {
+            match parse_res {
                 Ok(patched_forge) => {
                     if let Some(state) = &engine.baseline_state {
                         detect_model_scope_shifts(state, &patched_forge, &mut diags);
@@ -591,7 +733,10 @@ pub unsafe extern "C" fn forge_run_with_patch(
                         match run_builtin_plugin(&patched_forge, plugin_id) {
                             Ok(after_files) => {
                                 flags |= FLAG_PLUGIN_OK;
-                                let before_ref = engine.baseline_files_cache.get(&plugin_id);
+                                let before_ref = engine
+                                    .baseline_files_cache
+                                    .get(&plugin_id)
+                                    .and_then(|r| r.as_ref().ok());
                                 arena_files = compute_diff_files(before_ref, &after_files);
                             }
                             Err(p_err) => {
@@ -602,6 +747,7 @@ pub unsafe extern "C" fn forge_run_with_patch(
 
                     let arena = build_flat_arena(ArenaBuildInput {
                         forge: Some(&patched_forge),
+                        include_forge_tables: plugin_needs_forge_tables(plugin_id),
                         files: &arena_files,
                         diagnostics: &diags,
                         flags,
@@ -626,6 +772,7 @@ pub unsafe extern "C" fn forge_run_with_patch(
                     push_forge_err_diagnostics(&f_err, &mut diags);
                     let arena = build_flat_arena(ArenaBuildInput {
                         forge: None,
+                        include_forge_tables: false,
                         files: &[],
                         diagnostics: &diags,
                         flags: FLAG_BASELINE_LOADED | FLAG_PATCHED_INTO_BASELINE,
@@ -635,7 +782,6 @@ pub unsafe extern "C" fn forge_run_with_patch(
                         generate_ms: 0,
                         source_bytes_len,
                     });
-                    engine.cached_patch_diags = diags;
                     engine.cached_patch_kind = detected_kind;
                     engine.cached_patch_summary = summary;
                     engine.cached_patch_source_len = source_bytes_len;
@@ -667,6 +813,7 @@ pub unsafe extern "C" fn forge_run_with_patch(
                     }
                     engine.result_arena = build_flat_arena(ArenaBuildInput {
                         forge: Some(&forge),
+                        include_forge_tables: plugin_needs_forge_tables(plugin_id),
                         files: &arena_files,
                         diagnostics: &diags,
                         flags,
@@ -682,6 +829,7 @@ pub unsafe extern "C" fn forge_run_with_patch(
                     push_forge_err_diagnostics(&e, &mut diags);
                     engine.result_arena = build_flat_arena(ArenaBuildInput {
                         forge: None,
+                        include_forge_tables: false,
                         files: &[],
                         diagnostics: &diags,
                         flags: 0,
