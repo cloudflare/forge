@@ -822,11 +822,13 @@ body.embedded-preview .embedded-preview-pill,
   pointer-events: none;
   overflow: hidden;
   z-index: 1;
+  contain: strict;
 }
 
 .patch-bg-line {
   height: 18px;
   width: 100%;
+  box-sizing: border-box;
 }
 
 .patch-bg-line.changed {
@@ -1142,6 +1144,7 @@ body.embedded-preview .embedded-preview-pill,
   display: flex;
   flex-direction: column;
   gap: 1px;
+  contain: layout style paint;
 }
 
 .file-tree-row {
@@ -1208,6 +1211,21 @@ body.embedded-preview .embedded-preview-pill,
   color: var(--muted);
   font-size: 11.5px;
   text-align: center;
+}
+
+button.tree-more {
+  background: transparent;
+  border: 1px dashed var(--border);
+  border-radius: 5px;
+  margin: 4px 2px;
+  cursor: pointer;
+  font-family: var(--font-sans);
+}
+
+button.tree-more:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--panel-alt);
 }
 
 /* Diff Viewer Pane */
@@ -1295,6 +1313,7 @@ body.embedded-preview .embedded-preview-pill,
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
+  contain: layout style paint;
 }
 
 .viewer-empty {
@@ -1310,12 +1329,23 @@ body.embedded-preview .embedded-preview-pill,
   font-size: 12px;
 }
 
+.diff-spacer td {
+  padding: 0;
+  border: 0;
+  line-height: 0;
+  pointer-events: none;
+}
+
+.diff-table.code-only td.code,
+.diff-table.unified-diff td.code {
+  width: 100%;
+}
+
 .diff-row td {
   padding: 1px 8px;
   vertical-align: top;
   white-space: pre;
 }
-
 .diff-row td.ln {
   width: 44px;
   min-width: 44px;

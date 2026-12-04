@@ -4,8 +4,13 @@
 // 28.7 MB JSON parsing, AST linking, SDK diffing, and arena packing off the main UI thread,
 // transferring compact flat binary arenas (`ArrayBuffer`s) back with zero-copy ownership.
 
-import { FLAG_PATCHED_INTO_BASELINE } from './arena_host.ts';
-
+import {
+  executeCustomPluginOnView,
+  packCustomPluginDiff,
+  type PretranspiledCustomPlugin,
+  type SerializedCustomPluginPayload,
+} from './arena.ts';
+import { createArenaView, FLAG_BASELINE_LOADED, FLAG_OK_FORGE, FLAG_PATCHED_INTO_BASELINE } from './arena_host.ts';
 interface WasmExports {
   memory: WebAssembly.Memory;
   forge_alloc(len: number): number;
@@ -40,6 +45,7 @@ export type WorkerRequest =
       liveUrl: string;
       bundledGzUrl: string;
       timeoutMs: number;
+      customPlugin?: PretranspiledCustomPlugin | undefined;
     }
   | {
       id: number;
@@ -49,6 +55,7 @@ export type WorkerRequest =
       parseMs: number;
       isCloudflare: boolean;
       label?: string | undefined;
+      customPlugin?: PretranspiledCustomPlugin | undefined;
     }
   | { id: number; type: 'clearBaseline'; pluginId: number }
   | {
@@ -57,6 +64,7 @@ export type WorkerRequest =
       patchJson: string;
       targetHint: string;
       pluginId: number;
+      customPlugin?: PretranspiledCustomPlugin | undefined;
     }
   | { id: number; type: 'extractNode'; key: string };
 
@@ -110,6 +118,81 @@ let cloudflareByteLen = 0;
 let activeBaselineIsCloudflare = false;
 let activePluginIdHint = 4;
 let revalidatingInFlight = false;
+const PLUGIN_CUSTOM_JS_ID = 3;
+let workerBaselineEpoch = 0;
+let workerCustomBaselineCache: {
+  epoch: number;
+  codeKey: string;
+  files: Map<string, string>;
+} | null = null;
+
+function invalidateWorkerCustomCache(): void {
+  workerBaselineEpoch++;
+  workerCustomBaselineCache = null;
+}
+
+function computeCustomPayloadForResult(
+  w: WasmExports,
+  resultBuffer: ArrayBuffer,
+  customPlugin?: PretranspiledCustomPlugin | undefined,
+): SerializedCustomPluginPayload | undefined {
+  if (!customPlugin || resultBuffer.byteLength < 16) {
+    return undefined;
+  }
+  const flags = new Uint32Array(resultBuffer, 0, 4)[2]! & 0xff;
+  if ((flags & FLAG_OK_FORGE) === 0) {
+    return undefined;
+  }
+  const isPatched = (flags & FLAG_PATCHED_INTO_BASELINE) !== 0;
+  const isBaselineLoaded = (flags & FLAG_BASELINE_LOADED) !== 0;
+  const codeKey = `${customPlugin.rawCode}\0${Boolean(customPlugin.compiledCjs)}`;
+  const t0 = performance.now();
+  try {
+    const afterView = createArenaView(resultBuffer, 0, resultBuffer.byteLength);
+    const afterMap = executeCustomPluginOnView(afterView, customPlugin.rawCode, customPlugin);
+    let beforeMap: Map<string, string> | null = null;
+    if (isPatched) {
+      if (
+        workerCustomBaselineCache &&
+        workerCustomBaselineCache.epoch === workerBaselineEpoch &&
+        workerCustomBaselineCache.codeKey === codeKey
+      ) {
+        beforeMap = workerCustomBaselineCache.files;
+      } else {
+        w.forge_run_with_patch(0, 0, 0, 0, PLUGIN_CUSTOM_JS_ID, 0);
+        const bPtr = w.forge_result_ptr();
+        const bLen = w.forge_result_len();
+        if (bLen >= 16) {
+          const bFlags = new Uint32Array(w.memory.buffer, bPtr, 4)[2]! & 0xff;
+          if ((bFlags & FLAG_OK_FORGE) !== 0) {
+            const baseView = createArenaView(w.memory.buffer, bPtr, bLen);
+            const baseFiles = executeCustomPluginOnView(baseView, customPlugin.rawCode, customPlugin);
+            workerCustomBaselineCache = { epoch: workerBaselineEpoch, codeKey, files: baseFiles };
+            beforeMap = baseFiles;
+          }
+        }
+      }
+    } else if (isBaselineLoaded) {
+      workerCustomBaselineCache = { epoch: workerBaselineEpoch, codeKey, files: afterMap };
+    }
+    const customMs = Math.max(1, Math.round(performance.now() - t0));
+    return packCustomPluginDiff(beforeMap, afterMap, customMs);
+  } catch (err) {
+    const customMs = Math.max(1, Math.round(performance.now() - t0));
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, customMs, error: msg };
+  }
+}
+
+function withOptionalCustomTransfer(
+  baseTransfer: Transferable[],
+  customPayload?: SerializedCustomPluginPayload | undefined,
+): Transferable[] {
+  if (customPayload?.textBuffer) {
+    baseTransfer.push(customPayload.textBuffer);
+  }
+  return baseTransfer;
+}
 
 const workerScope = self as unknown as {
   postMessage(message: unknown, transfer?: Transferable[]): void;
@@ -327,6 +410,7 @@ function runLoadBaselineInWasm(
     if (len > 0) {
       new Uint8Array(w.memory.buffer, ptr, len).set(specBytes);
     }
+    invalidateWorkerCustomCache();
     rc = w.forge_load_baseline(ptr, len, pluginId, parseMs);
     if (markCloudflare && rc === 1) {
       w.forge_mark_cloudflare_baseline();
@@ -462,10 +546,12 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
         const tRestore = performance.now();
         const restoredRc = wasm.forge_restore_cloudflare_baseline(msg.pluginId);
         if (restoredRc >= 0) {
+          invalidateWorkerCustomCache();
           activeBaselineIsCloudflare = true;
           const wasmMs = Math.round(performance.now() - tRestore);
           const nodesBuffer = copyArenaSlice(wasm, wasm.forge_nodes_ptr(), wasm.forge_nodes_len());
           const resultBuffer = copyArenaSlice(wasm, wasm.forge_result_ptr(), wasm.forge_result_len());
+          const customPayload = computeCustomPayloadForResult(wasm, resultBuffer, msg.customPlugin);
           return {
             payload: {
               ok: restoredRc === 1,
@@ -475,8 +561,9 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
               wasmMs,
               nodesBuffer,
               resultBuffer,
+              customPayload,
             },
-            transfer: [nodesBuffer, resultBuffer],
+            transfer: withOptionalCustomTransfer([nodesBuffer, resultBuffer], customPayload),
           };
         }
       }
@@ -502,6 +589,7 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
             cloudflareHash = cached.hash;
             cloudflareByteLen = cachedBytes.byteLength;
             scheduleBackgroundRevalidation(msg.liveUrl, cacheKey, msg.timeoutMs);
+            const customPayload = computeCustomPayloadForResult(w, loaded.resultBuffer, msg.customPlugin);
             return {
               payload: {
                 ok: true,
@@ -511,8 +599,9 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
                 wasmMs: loaded.wasmMs,
                 nodesBuffer: loaded.nodesBuffer,
                 resultBuffer: loaded.resultBuffer,
+                customPayload,
               },
-              transfer: [loaded.nodesBuffer, loaded.resultBuffer],
+              transfer: withOptionalCustomTransfer([loaded.nodesBuffer, loaded.resultBuffer], customPayload),
             };
           }
         }
@@ -551,6 +640,7 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
                   savedAt: Date.now(),
                 });
               }
+              const customPayload = computeCustomPayloadForResult(w, loaded.resultBuffer, msg.customPlugin);
               return {
                 payload: {
                   ok: true,
@@ -560,8 +650,9 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
                   wasmMs: loaded.wasmMs,
                   nodesBuffer: loaded.nodesBuffer,
                   resultBuffer: loaded.resultBuffer,
+                  customPayload,
                 },
-                transfer: [loaded.nodesBuffer, loaded.resultBuffer],
+                transfer: withOptionalCustomTransfer([loaded.nodesBuffer, loaded.resultBuffer], customPayload),
               };
             }
             emitEvent({
@@ -596,6 +687,7 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
       activeBaselineIsCloudflare = true;
       cloudflareLabel = msg.liveUrl ? 'Cloudflare api-schemas (bundled)' : 'Cloudflare api-schemas Baseline';
       cloudflareSource = 'bundled';
+      const customPayload = computeCustomPayloadForResult(w, loaded.resultBuffer, msg.customPlugin);
       return {
         payload: {
           ok: loaded.ok,
@@ -605,8 +697,9 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
           wasmMs: loaded.wasmMs,
           nodesBuffer: loaded.nodesBuffer,
           resultBuffer: loaded.resultBuffer,
+          customPayload,
         },
-        transfer: [loaded.nodesBuffer, loaded.resultBuffer],
+        transfer: withOptionalCustomTransfer([loaded.nodesBuffer, loaded.resultBuffer], customPayload),
       };
     }
 
@@ -619,14 +712,16 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
       if (msg.isCloudflare && msg.label) {
         cloudflareLabel = msg.label;
       }
+      const customPayload = computeCustomPayloadForResult(w, loaded.resultBuffer, msg.customPlugin);
       return {
         payload: {
           ok: loaded.ok,
           wasmMs: loaded.wasmMs,
           nodesBuffer: loaded.nodesBuffer,
           resultBuffer: loaded.resultBuffer,
+          customPayload,
         },
-        transfer: [loaded.nodesBuffer, loaded.resultBuffer],
+        transfer: withOptionalCustomTransfer([loaded.nodesBuffer, loaded.resultBuffer], customPayload),
       };
     }
 
@@ -634,6 +729,7 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
       const w = await requireWasmAsync();
       activePluginIdHint = msg.pluginId;
       activeBaselineIsCloudflare = false;
+      invalidateWorkerCustomCache();
       const rc = w.forge_load_baseline(0, 0, msg.pluginId, 0);
       const nodesBuffer = copyArenaSlice(w, w.forge_nodes_ptr(), w.forge_nodes_len());
       const resultBuffer = copyArenaSlice(w, w.forge_result_ptr(), w.forge_result_len());
@@ -656,6 +752,7 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
       let rc = 0;
       let counterpartJson: string | null = null;
       let resultBuffer = new ArrayBuffer(0);
+      let customPayload: SerializedCustomPluginPayload | undefined;
       try {
         hintSlice = writeUtf8(w, msg.targetHint);
         rc = w.forge_run_with_patch(patchSlice.ptr, patchSlice.len, hintSlice.ptr, hintSlice.len, msg.pluginId, 0);
@@ -678,6 +775,7 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
             }
           }
         }
+        customPayload = computeCustomPayloadForResult(w, resultBuffer, msg.customPlugin);
       } finally {
         if (patchSlice.len > 0) {
           w.forge_dealloc(patchSlice.ptr, patchSlice.len);
@@ -693,8 +791,9 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
           elapsedMs,
           resultBuffer,
           counterpartJson,
+          customPayload,
         },
-        transfer: [resultBuffer],
+        transfer: withOptionalCustomTransfer([resultBuffer], customPayload),
       };
     }
 

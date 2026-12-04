@@ -131,6 +131,8 @@ export function readBaselineCatalog(
 
   // Lazily decoded node cache
   const decoded = Array.from<BaselineNodeItem | undefined>({ length: totalNodes });
+  const searchHayCache = Array.from<string | undefined>({ length: totalNodes });
+  const searchNormCache = Array.from<string | undefined>({ length: totalNodes });
   const getNode = (idx: number): BaselineNodeItem => {
     let item = decoded[idx];
     if (!item) {
@@ -158,6 +160,7 @@ export function readBaselineCatalog(
     search(query: string, kindFilter: 'all' | 'group' | 'path' | 'schema', limit = 120): BaselineNodeItem[] {
       const q = query.trim().toLowerCase();
       const qNorm = q.replace(/[-_]/g, '');
+      const useNorm = qNorm.length >= 2 && qNorm !== q;
       const results: BaselineNodeItem[] = [];
       for (let i = 0; i < totalNodes; i++) {
         const b = 8 + i * 8;
@@ -167,19 +170,28 @@ export function readBaselineCatalog(
           continue;
         }
         const node = getNode(i);
-        const keyLower = node.key.toLowerCase();
-        const labelLower = node.label.toLowerCase();
-        const groupLower = node.group.toLowerCase();
-        if (
-          q === '' ||
-          keyLower.includes(q) ||
-          labelLower.includes(q) ||
-          groupLower.includes(q) ||
-          (qNorm.length >= 2 &&
-            (keyLower.replace(/[-_]/g, '').includes(qNorm) ||
-              labelLower.replace(/[-_]/g, '').includes(qNorm) ||
-              groupLower.replace(/[-_]/g, '').includes(qNorm)))
-        ) {
+        if (q === '') {
+          results.push(node);
+          if (results.length >= limit) {
+            break;
+          }
+          continue;
+        }
+        let hay = searchHayCache[i];
+        if (hay === undefined) {
+          hay = `${node.key}\n${node.label}\n${node.group}`.toLowerCase();
+          searchHayCache[i] = hay;
+        }
+        let matched = hay.includes(q);
+        if (!matched && useNorm) {
+          let norm = searchNormCache[i];
+          if (norm === undefined) {
+            norm = hay.replace(/[-_]/g, '');
+            searchNormCache[i] = norm;
+          }
+          matched = norm.includes(qNorm);
+        }
+        if (matched) {
           results.push(node);
           if (results.length >= limit) {
             break;
@@ -434,10 +446,51 @@ interface TsTranspileApi {
   flattenDiagnosticMessageText?(diag: unknown, newLine: string): string;
 }
 
+export interface PretranspiledCustomPlugin {
+  readonly rawCode: string;
+  readonly compiledCjs?: string;
+  readonly syntaxError?: string;
+}
+
+/**
+ * Pre-transpiles a short custom TS plugin snippet on the main thread when `window.__forgeTs`
+ * is available (~0.3ms), so `wasm-worker.js` can execute arbitrary TypeScript plugins off-thread
+ * without loading the 3.4 MB TypeScript compiler inside the Worker.
+ */
+export function prepareCustomPluginForWorker(pluginCode: string): PretranspiledCustomPlugin {
+  const tsApi = (globalThis as Record<string, unknown>).__forgeTs as TsTranspileApi | undefined;
+  if (tsApi && typeof tsApi.transpileModule === 'function') {
+    const transpiled = tsApi.transpileModule(pluginCode, {
+      compilerOptions: {
+        target: tsApi.ScriptTarget.ES2022,
+        module: tsApi.ModuleKind.CommonJS,
+        removeComments: false,
+      },
+      reportDiagnostics: true,
+    });
+    const syntaxErr = transpiled.diagnostics?.find((d) => d.category === 1);
+    if (syntaxErr) {
+      const msg = tsApi.flattenDiagnosticMessageText
+        ? tsApi.flattenDiagnosticMessageText(syntaxErr.messageText, ' ')
+        : String(syntaxErr.messageText);
+      return { rawCode: pluginCode, syntaxError: msg };
+    }
+    return { rawCode: pluginCode, compiledCjs: transpiled.outputText };
+  }
+  return { rawCode: pluginCode };
+}
+
 /**
  * Executes a custom JS/TS plugin against a `ZeroCopyArenaView` and returns a `Map<path, content>`.
  */
-export function executeCustomPluginOnView(view: ZeroCopyArenaView, pluginCode: string): Map<string, string> {
+export function executeCustomPluginOnView(
+  view: ZeroCopyArenaView,
+  pluginCode: string,
+  pretranspiled?: PretranspiledCustomPlugin | undefined,
+): Map<string, string> {
+  if (pretranspiled?.syntaxError) {
+    throw new SyntaxError(pretranspiled.syntaxError);
+  }
   const wrappedForgePlugin = {
     ...forgePlugin,
     definePlugin: (
@@ -474,24 +527,7 @@ export function executeCustomPluginOnView(view: ZeroCopyArenaView, pluginCode: s
     p: (f: (...a: unknown[]) => void, ...args: unknown[]) => f(...args),
   };
 
-  let rawExports: Record<string, unknown> | undefined;
-  const tsApi = (globalThis as Record<string, unknown>).__forgeTs as TsTranspileApi | undefined;
-  if (tsApi && typeof tsApi.transpileModule === 'function') {
-    const transpiled = tsApi.transpileModule(pluginCode, {
-      compilerOptions: {
-        target: tsApi.ScriptTarget.ES2022,
-        module: tsApi.ModuleKind.CommonJS,
-        removeComments: false,
-      },
-      reportDiagnostics: true,
-    });
-    const syntaxErr = transpiled.diagnostics?.find((d) => d.category === 1);
-    if (syntaxErr) {
-      const msg = tsApi.flattenDiagnosticMessageText
-        ? tsApi.flattenDiagnosticMessageText(syntaxErr.messageText, ' ')
-        : String(syntaxErr.messageText);
-      throw new SyntaxError(msg);
-    }
+  const runCommonJs = (cjsCode: string): Record<string, unknown> => {
     const modExports: Record<string, unknown> = {};
     const mod: { exports: unknown } = { exports: modExports };
     const customRequire = (specifier: string): unknown => {
@@ -503,17 +539,28 @@ export function executeCustomPluginOnView(view: ZeroCopyArenaView, pluginCode: s
       }
       throw new Error(`Unsupported import "${specifier}" in browser custom plugin`);
     };
-    const runner = new Function('require', 'exports', 'module', transpiled.outputText);
+    const runner = new Function('require', 'exports', 'module', cjsCode);
     runner(customRequire, modExports, mod);
     const modVal = mod.exports && typeof mod.exports === 'object' ? (mod.exports as Record<string, unknown>) : {};
-    rawExports =
-      modVal.default && typeof modVal.default === 'object' ? (modVal.default as Record<string, unknown>) : modVal;
-  } else {
-    const body = transpileCustomPluginCode(pluginCode);
-    const factory = new Function('__forgePlugin', '__forgeTs', body);
-    rawExports = factory(wrappedForgePlugin, wrappedForgeTs) as Record<string, unknown> | undefined;
-  }
+    return modVal.default && typeof modVal.default === 'object' ? (modVal.default as Record<string, unknown>) : modVal;
+  };
 
+  let rawExports: Record<string, unknown> | undefined;
+  if (pretranspiled?.compiledCjs !== undefined) {
+    rawExports = runCommonJs(pretranspiled.compiledCjs);
+  } else {
+    const prepared = prepareCustomPluginForWorker(pluginCode);
+    if (prepared.syntaxError) {
+      throw new SyntaxError(prepared.syntaxError);
+    }
+    if (prepared.compiledCjs !== undefined) {
+      rawExports = runCommonJs(prepared.compiledCjs);
+    } else {
+      const body = transpileCustomPluginCode(pluginCode);
+      const factory = new Function('__forgePlugin', '__forgeTs', body);
+      rawExports = factory(wrappedForgePlugin, wrappedForgeTs) as Record<string, unknown> | undefined;
+    }
+  }
   const rawGenVal = rawExports?.generate;
   const nestedPluginObj =
     rawGenVal && typeof rawGenVal === 'object' ? (rawGenVal as Record<string, unknown>) : undefined;
@@ -725,4 +772,153 @@ export function compareFilePaths(a: string, b: string): number {
     }
   }
   return partsA.length - partsB.length;
+}
+
+export interface SerializedCustomFileMeta {
+  readonly path: string;
+  readonly status: DiffStatus;
+  readonly addedLines: number;
+  readonly removedLines: number;
+  readonly contentOff: number;
+  readonly contentLen: number;
+  readonly beforeOff: number;
+  readonly beforeLen: number;
+}
+
+export interface SerializedCustomPluginPayload {
+  readonly ok: boolean;
+  readonly customMs: number;
+  readonly error?: string;
+  readonly filesMeta?: SerializedCustomFileMeta[];
+  readonly diffStats?: PlaygroundResult['diffStats'];
+  readonly textBuffer?: ArrayBuffer;
+}
+
+/**
+ * Packs Custom TS Plugin generated files and diffs inside the Web Worker into a single
+ * contiguous UTF-8 ArrayBuffer so it transfers back to the main thread with zero copy.
+ */
+export function packCustomPluginDiff(
+  beforeMap: Map<string, string> | null,
+  afterMap: Map<string, string>,
+  customMs: number,
+): SerializedCustomPluginPayload {
+  const { files, diffStats } = computeJsDiffFiles(beforeMap, afterMap);
+  const encodedChunks: Uint8Array[] = [];
+  const filesMeta: SerializedCustomFileMeta[] = [];
+  let totalBytes = 0;
+
+  for (const entry of files) {
+    const afterStr = entry.status === 'deleted' ? '' : entry.getContent();
+    const afterBytes = afterStr.length > 0 ? utf8Encoder.encode(afterStr) : new Uint8Array(0);
+    const contentOff = totalBytes;
+    const contentLen = afterBytes.byteLength;
+    if (contentLen > 0) {
+      encodedChunks.push(afterBytes);
+      totalBytes += contentLen;
+    }
+
+    let beforeOff = contentOff;
+    let beforeLen = 0;
+    if (entry.status === 'unchanged') {
+      beforeLen = contentLen;
+    } else if (entry.status === 'modified' || entry.status === 'deleted') {
+      const beforeStr = entry.getBeforeContent();
+      const beforeBytes = beforeStr.length > 0 ? utf8Encoder.encode(beforeStr) : new Uint8Array(0);
+      beforeOff = totalBytes;
+      beforeLen = beforeBytes.byteLength;
+      if (beforeLen > 0) {
+        encodedChunks.push(beforeBytes);
+        totalBytes += beforeLen;
+      }
+    }
+
+    filesMeta.push({
+      path: entry.path,
+      status: entry.status,
+      addedLines: entry.addedLines,
+      removedLines: entry.removedLines,
+      contentOff,
+      contentLen,
+      beforeOff,
+      beforeLen,
+    });
+  }
+
+  const textBuffer = new ArrayBuffer(totalBytes);
+  const outBytes = new Uint8Array(textBuffer);
+  let cursor = 0;
+  for (const chunk of encodedChunks) {
+    outBytes.set(chunk, cursor);
+    cursor += chunk.byteLength;
+  }
+
+  return {
+    ok: true,
+    customMs,
+    filesMeta,
+    diffStats,
+    textBuffer,
+  };
+}
+
+/**
+ * Hydrates a Worker-packed Custom TS Plugin payload onto a PlaygroundResult in O(files)
+ * with lazy UTF-8 decoding on the main thread.
+ */
+export function applyCustomPluginPayload(
+  result: PlaygroundResult,
+  payload: SerializedCustomPluginPayload,
+): PlaygroundResult {
+  if (!payload.ok) {
+    const diag: PlaygroundDiagnostic = {
+      severity: 'error',
+      code: 'CUSTOM_PLUGIN_ERROR',
+      message: `Custom TS Plugin threw an error: ${payload.error ?? 'Unknown error'}`,
+      jsonPointer: '',
+      relatedPointer: '',
+    };
+    return {
+      ...result,
+      okPlugin: false,
+      diagnostics: [diag, ...result.diagnostics],
+    };
+  }
+
+  const textBytes = payload.textBuffer ? new Uint8Array(payload.textBuffer) : new Uint8Array(0);
+  const metas = payload.filesMeta ?? [];
+  const files: PlaygroundFileEntry[] = metas.map((m) => {
+    let cachedContent: string | undefined;
+    let cachedBefore: string | undefined;
+    return {
+      path: m.path,
+      status: m.status,
+      addedLines: m.addedLines,
+      removedLines: m.removedLines,
+      contentByteLen: m.contentLen,
+      beforeByteLen: m.beforeLen,
+      getContent(): string {
+        if (cachedContent === undefined) {
+          cachedContent =
+            m.contentLen === 0 ? '' : utf8Decoder.decode(textBytes.subarray(m.contentOff, m.contentOff + m.contentLen));
+        }
+        return cachedContent;
+      },
+      getBeforeContent(): string {
+        if (cachedBefore === undefined) {
+          cachedBefore =
+            m.beforeLen === 0 ? '' : utf8Decoder.decode(textBytes.subarray(m.beforeOff, m.beforeOff + m.beforeLen));
+        }
+        return cachedBefore;
+      },
+    };
+  });
+
+  return {
+    ...result,
+    okPlugin: true,
+    generateMs: result.generateMs + payload.customMs,
+    files,
+    diffStats: payload.diffStats ?? result.diffStats,
+  };
 }

@@ -6,15 +6,16 @@
 
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import {
+  applyCustomPluginPayload,
   type BaselineCatalog,
   type BaselineNodeItem,
-  computeJsDiffFiles,
-  executeCustomPluginOnView,
-  type PlaygroundDiagnostic,
   type PlaygroundFileEntry,
   type PlaygroundResult,
+  type PretranspiledCustomPlugin,
+  prepareCustomPluginForWorker,
   readBaselineCatalog,
   readResultArena,
+  type SerializedCustomPluginPayload,
 } from './arena.ts';
 import { computeUnifiedDiff, toSplitDiffRows } from './diff.ts';
 import { CUSTOM_PLUGIN_PRESETS, PATCH_SCENARIOS } from './presets.ts';
@@ -30,14 +31,15 @@ import { decodeShareHash, encodeShareHash, formatGitHubMarkdown, type ShareableS
 import {
   buildDefaultScratchpadCode,
   highlightCodeLine,
+  type LazySdkFileEntry,
   loadTypeScriptCompiler,
   resolvePlaygroundAssetUrl,
   type TsCompletionItem,
+  type TsScratchpadContext,
   TsScratchpadService,
 } from './ts_scratchpad.ts';
 import { getSharedWasmWorkerClient, type WasmWorkerClient } from './wasm_client.ts';
 import type { WorkerEventMessage } from './wasm_worker.ts';
-
 const PLUGIN_CUSTOM_JS = 3;
 const PLUGIN_CF_CLI = 4;
 
@@ -114,7 +116,26 @@ class PlaygroundApp {
   private patchRunSeq = 0;
   private lastCounterpartJson: string | null = null;
   private catalog: BaselineCatalog | null = null;
-  private baselineCustomFilesCache: { code: string; usedTs: boolean; files: Map<string, string> } | null = null;
+  private cachedPreparedCustomPlugin: {
+    code: string;
+    usedTs: boolean;
+    prepared: PretranspiledCustomPlugin;
+  } | null = null;
+  private patchGutterCachedCount = -1;
+  private patchGutterMarkedKey = '';
+  private patchBackdropCachedKey = '';
+  private fileTreeVisibleLimit = 300;
+  private fileTreeLastContextKey = '';
+  private viewerLastFilePath: string | null = null;
+  private virtualViewerState: {
+    tableClass: string;
+    colCount: number;
+    totalRows: number;
+    renderedStart: number;
+    renderedEnd: number;
+    renderRowHtml: (idx: number) => string;
+    findLineIndex: (needle: string, changedOnly: boolean) => number;
+  } | null = null;
   private asyncLoadSeq = 0;
   private activePluginId = PLUGIN_CF_CLI;
   private baselineMode: 'cloudflare' | 'none' | 'inline' | string = 'cloudflare';
@@ -197,7 +218,10 @@ class PlaygroundApp {
       void (async () => {
         const runPluginId = this.activePluginId === PLUGIN_CUSTOM_JS ? PLUGIN_CUSTOM_JS : this.activePluginId;
         await this.applyLoadedBaselineBuffers(ev.nodesBuffer, ev.resultBuffer, ev.wasmMs, runPluginId);
-        if (this.patchJson.trim() && !this.lifecycleAbort.signal.aborted) {
+        if (
+          (this.patchJson.trim() || this.activePluginId === PLUGIN_CUSTOM_JS) &&
+          !this.lifecycleAbort.signal.aborted
+        ) {
           await this.runCurrentPatchAsync(true);
         }
       })();
@@ -376,18 +400,26 @@ class PlaygroundApp {
     }
 
     const runPluginId = this.activePluginId === PLUGIN_CUSTOM_JS ? PLUGIN_CUSTOM_JS : this.activePluginId;
+    const customPlugin = runPluginId === PLUGIN_CUSTOM_JS ? this.getPreparedCustomPlugin() : undefined;
     const bundledGzUrl = new URL(resolvePlaygroundAssetUrl('openapi.baseline.json.gz'), window.location.href).href;
     const res = await this.wasmWorker.ensureCloudflareBaseline({
       pluginId: runPluginId,
       liveUrl: LIVE_CLOUDFLARE_BASELINE_URL,
       bundledGzUrl,
       timeoutMs: LIVE_BASELINE_TIMEOUT_MS,
+      customPlugin,
     });
     if (this.lifecycleAbort.signal.aborted || seq !== this.asyncLoadSeq) {
       return false;
     }
     this.baselineLabel = res.label;
-    await this.applyLoadedBaselineBuffers(res.nodesBuffer, res.resultBuffer, res.wasmMs, runPluginId);
+    await this.applyLoadedBaselineBuffers(
+      res.nodesBuffer,
+      res.resultBuffer,
+      res.wasmMs,
+      runPluginId,
+      res.customPayload,
+    );
     return seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted && res.ok;
   }
 
@@ -499,7 +531,6 @@ class PlaygroundApp {
       return;
     }
     this.catalog = readBaselineCatalog(res.nodesBuffer, 0, res.nodesBuffer.byteLength, true);
-    this.baselineCustomFilesCache = null;
     this.lastCounterpartJson = null;
     this.cliSandbox.clearModel();
     this.updateBaselineHeaderBadge(0);
@@ -973,12 +1004,31 @@ class PlaygroundApp {
     this.showToast(`Auto-detected & patched ${sourceLabel} into baseline`);
   }
 
+  private getPreparedCustomPlugin(): PretranspiledCustomPlugin {
+    const usedTs = Boolean((globalThis as Record<string, unknown>).__forgeTs);
+    if (
+      this.cachedPreparedCustomPlugin &&
+      this.cachedPreparedCustomPlugin.code === this.customPluginCode &&
+      this.cachedPreparedCustomPlugin.usedTs === usedTs
+    ) {
+      return this.cachedPreparedCustomPlugin.prepared;
+    }
+    const prepared = prepareCustomPluginForWorker(this.customPluginCode);
+    this.cachedPreparedCustomPlugin = {
+      code: this.customPluginCode,
+      usedTs,
+      prepared,
+    };
+    return prepared;
+  }
+
   private async loadBaselineBytes(specBytes: Uint8Array, parseMs: number, ownBuffer = false): Promise<void> {
     this.setStatus(
       `Indexing OpenAPI baseline (${(specBytes.byteLength / (1024 * 1024)).toFixed(1)} MB) in Rust/WASM...`,
       true,
     );
     const runPluginId = this.activePluginId === PLUGIN_CUSTOM_JS ? PLUGIN_CUSTOM_JS : this.activePluginId;
+    const customPlugin = runPluginId === PLUGIN_CUSTOM_JS ? this.getPreparedCustomPlugin() : undefined;
     const res = await this.wasmWorker.loadBaseline({
       specBytes,
       ownBuffer,
@@ -986,11 +1036,18 @@ class PlaygroundApp {
       parseMs,
       isCloudflare: false,
       label: this.baselineLabel,
+      customPlugin,
     });
     if (this.lifecycleAbort.signal.aborted) {
       return;
     }
-    await this.applyLoadedBaselineBuffers(res.nodesBuffer, res.resultBuffer, res.wasmMs, runPluginId);
+    await this.applyLoadedBaselineBuffers(
+      res.nodesBuffer,
+      res.resultBuffer,
+      res.wasmMs,
+      runPluginId,
+      res.customPayload,
+    );
   }
 
   private async applyLoadedBaselineBuffers(
@@ -998,20 +1055,17 @@ class PlaygroundApp {
     resultBuffer: ArrayBuffer,
     wasmMs: number,
     runPluginId: number,
+    customPayload?: SerializedCustomPluginPayload | undefined,
   ): Promise<void> {
     if (this.lifecycleAbort.signal.aborted) {
       return;
     }
     this.catalog = readBaselineCatalog(nodesBuffer, 0, nodesBuffer.byteLength, true);
-    this.baselineCustomFilesCache = null;
     this.lastCounterpartJson = null;
     let result = readResultArena(resultBuffer, 0, resultBuffer.byteLength, undefined, runPluginId, true);
     this.updateCliSandboxForResult(result);
-    if (this.activePluginId === PLUGIN_CUSTOM_JS && result.okForge) {
-      result = await this.augmentWithCustomPlugin(result, false);
-      if (this.lifecycleAbort.signal.aborted) {
-        return;
-      }
+    if (this.activePluginId === PLUGIN_CUSTOM_JS && result.okForge && customPayload) {
+      result = applyCustomPluginPayload(result, customPayload);
     }
     this.currentResult = result;
     this.updateBaselineHeaderBadge(wasmMs);
@@ -1084,11 +1138,13 @@ class PlaygroundApp {
     }
 
     const runPluginId = this.activePluginId === PLUGIN_CUSTOM_JS ? PLUGIN_CUSTOM_JS : this.activePluginId;
+    const customPlugin = runPluginId === PLUGIN_CUSTOM_JS ? this.getPreparedCustomPlugin() : undefined;
     const workerRes = await this.wasmWorker.runPatch({
       patchJson: effectivePatchJson,
       targetHint: this.targetHint,
       pluginId: runPluginId,
       coalesce,
+      customPlugin,
     });
     if (this.lifecycleAbort.signal.aborted || workerRes.superseded || seq !== this.patchRunSeq) {
       return;
@@ -1104,14 +1160,11 @@ class PlaygroundApp {
       true,
     );
 
-    // Update CLI sandbox before augmentWithCustomPlugin
+    // Update CLI sandbox before hydrating custom plugin files
     this.updateCliSandboxForResult(result);
 
-    if (this.activePluginId === PLUGIN_CUSTOM_JS && result.okForge) {
-      result = await this.augmentWithCustomPlugin(result, result.patchedIntoBaseline);
-      if (this.lifecycleAbort.signal.aborted || seq !== this.patchRunSeq) {
-        return;
-      }
+    if (this.activePluginId === PLUGIN_CUSTOM_JS && result.okForge && workerRes.customPayload) {
+      result = applyCustomPluginPayload(result, workerRes.customPayload);
     }
 
     // Automatically toggle changedFilesOnly when patching produces diffs;
@@ -1136,69 +1189,6 @@ class PlaygroundApp {
     this.ensureValidSelectedFile();
     this.renderAll();
     this.setStatus('', false);
-  }
-
-  private async augmentWithCustomPlugin(result: PlaygroundResult, isPatched: boolean): Promise<PlaygroundResult> {
-    const t0 = performance.now();
-    try {
-      const afterMap = executeCustomPluginOnView(result.view, this.customPluginCode);
-      let beforeMap: Map<string, string> | null = null;
-      const usedTs = Boolean((globalThis as Record<string, unknown>).__forgeTs);
-      if (isPatched) {
-        if (
-          !this.baselineCustomFilesCache ||
-          this.baselineCustomFilesCache.code !== this.customPluginCode ||
-          this.baselineCustomFilesCache.usedTs !== usedTs
-        ) {
-          const baseWorkerRes = await this.wasmWorker.runPatch({
-            patchJson: '',
-            targetHint: '',
-            pluginId: PLUGIN_CUSTOM_JS,
-            coalesce: false,
-          });
-          if (baseWorkerRes.superseded) {
-            return result;
-          }
-          const baseRes = readResultArena(
-            baseWorkerRes.resultBuffer,
-            0,
-            baseWorkerRes.resultBuffer.byteLength,
-            undefined,
-            PLUGIN_CUSTOM_JS,
-            true,
-          );
-          const baseFiles = executeCustomPluginOnView(baseRes.view, this.customPluginCode);
-          this.baselineCustomFilesCache = { code: this.customPluginCode, usedTs, files: baseFiles };
-        }
-        beforeMap = this.baselineCustomFilesCache.files;
-      } else {
-        this.baselineCustomFilesCache = { code: this.customPluginCode, usedTs, files: afterMap };
-      }
-
-      const { files, diffStats } = computeJsDiffFiles(isPatched ? beforeMap : null, afterMap);
-      const customMs = Math.max(1, Math.round(performance.now() - t0));
-      return {
-        ...result,
-        okPlugin: true,
-        generateMs: result.generateMs + customMs,
-        files,
-        diffStats,
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const diag: PlaygroundDiagnostic = {
-        severity: 'error',
-        code: 'CUSTOM_PLUGIN_ERROR',
-        message: `Custom TS Plugin threw an error: ${msg}`,
-        jsonPointer: '',
-        relatedPointer: '',
-      };
-      return {
-        ...result,
-        okPlugin: false,
-        diagnostics: [diag, ...result.diagnostics],
-      };
-    }
   }
 
   private getFilteredFiles(): PlaygroundFileEntry[] {
@@ -1307,19 +1297,38 @@ class PlaygroundApp {
   }
 
   private updateEditorFormatLabels(): void {
-    const trimmed = this.patchJson.trimStart();
-    const isYaml = trimmed.length > 0 && !trimmed.startsWith('{') && !trimmed.startsWith('[');
+    let firstChar = '';
+    for (let i = 0; i < this.patchJson.length; i++) {
+      const code = this.patchJson.charCodeAt(i);
+      if (code > 32) {
+        firstChar = this.patchJson[i]!;
+        break;
+      }
+    }
+    const isYaml = firstChar !== '' && firstChar !== '{' && firstChar !== '[';
+    const wantToggle = isYaml ? 'JSON' : 'YAML';
     const toggleBtn = document.getElementById('btn-toggle-yaml-json');
-    if (toggleBtn) {
-      toggleBtn.textContent = isYaml ? 'JSON' : 'YAML';
+    if (toggleBtn && toggleBtn.textContent !== wantToggle) {
+      toggleBtn.textContent = wantToggle;
       toggleBtn.title = isYaml
         ? 'Convert the OpenAPI editor from YAML to JSON'
         : 'Convert the OpenAPI editor from JSON to YAML';
     }
+    const wantTitle = isYaml ? 'OpenAPI YAML' : 'OpenAPI JSON';
     const cardTitle = document.getElementById('openapi-card-title');
-    if (cardTitle) {
-      cardTitle.textContent = isYaml ? 'OpenAPI YAML' : 'OpenAPI JSON';
+    if (cardTitle && cardTitle.textContent !== wantTitle) {
+      cardTitle.textContent = wantTitle;
     }
+  }
+
+  private countLinesFast(text: string): number {
+    let count = 1;
+    for (let i = 0; i < text.length; i++) {
+      if (text.charCodeAt(i) === 10) {
+        count++;
+      }
+    }
+    return count;
   }
 
   private updateEditorLineNumbers(textareaId: string, gutterId: string): void {
@@ -1328,7 +1337,7 @@ class PlaygroundApp {
     if (!ta || !gutter) {
       return;
     }
-    const count = Math.max(1, ta.value.split('\n').length);
+    const count = this.countLinesFast(ta.value);
     if (textareaId === 'patch-editor') {
       this.renderPatchEditorGutterAndBackdrop(count);
       return;
@@ -1347,28 +1356,86 @@ class PlaygroundApp {
     if (!ta || !gutter) {
       return;
     }
-    const count = lineCount ?? Math.max(1, ta.value.split('\n').length);
-    const gutterHtml: string[] = [];
-    const backdropHtml: string[] = [];
-    for (let i = 1; i <= count; i++) {
-      const isError = this.openApiErrorLines.has(i);
-      const isChanged = this.openApiChangedLines.has(i);
-      const isPulse = this.openApiPulseLine === i;
-      if (isError) {
-        gutterHtml.push(`<span class="gutter-ln-error">${i} !</span>`);
-      } else if (isChanged) {
-        gutterHtml.push(`<span class="gutter-ln-changed">${i} +</span>`);
+    const count = lineCount ?? this.countLinesFast(ta.value);
+    const errKey = this.openApiErrorLines.size > 0 ? Array.from(this.openApiErrorLines).join(',') : '';
+    const chgKey = this.openApiChangedLines.size > 0 ? Array.from(this.openApiChangedLines).join(',') : '';
+    const markedKey = `${errKey}|${chgKey}`;
+
+    if (count !== this.patchGutterCachedCount || markedKey !== this.patchGutterMarkedKey) {
+      this.patchGutterCachedCount = count;
+      this.patchGutterMarkedKey = markedKey;
+      if (this.openApiErrorLines.size === 0 && this.openApiChangedLines.size === 0) {
+        const lines = Array.from<unknown, string>({ length: count }, (_, idx) => `${idx + 1}  `);
+        gutter.textContent = lines.join('\n');
       } else {
-        gutterHtml.push(`${i}  `);
+        const gutterHtml = Array.from<unknown, string>({ length: count }, (_, idx) => {
+          const i = idx + 1;
+          if (this.openApiErrorLines.has(i)) {
+            return `<span class="gutter-ln-error">${i} !</span>`;
+          }
+          if (this.openApiChangedLines.has(i)) {
+            return `<span class="gutter-ln-changed">${i} +</span>`;
+          }
+          return `${i}  `;
+        });
+        gutter.innerHTML = gutterHtml.join('\n');
       }
-      backdropHtml.push(
-        `<div class="patch-bg-line${isError ? ' error' : isChanged ? ' changed' : ''}${isPulse ? ' jump-pulse' : ''}"></div>`,
-      );
     }
-    gutter.innerHTML = gutterHtml.join('\n');
+
     if (backdrop) {
-      backdrop.innerHTML = backdropHtml.join('');
-      backdrop.scrollTop = ta.scrollTop;
+      const backdropKey = `${count}|${markedKey}|${this.openApiPulseLine}`;
+      if (backdropKey !== this.patchBackdropCachedKey) {
+        this.patchBackdropCachedKey = backdropKey;
+        const activeSet = new Set<number>();
+        for (const ln of this.openApiErrorLines) {
+          if (ln >= 1 && ln <= count) {
+            activeSet.add(ln);
+          }
+        }
+        for (const ln of this.openApiChangedLines) {
+          if (ln >= 1 && ln <= count) {
+            activeSet.add(ln);
+          }
+        }
+        if (this.openApiPulseLine >= 1 && this.openApiPulseLine <= count) {
+          activeSet.add(this.openApiPulseLine);
+        }
+        if (activeSet.size === 0) {
+          backdrop.innerHTML = `<div style="height:${count * 18}px"></div>`;
+        } else {
+          const sorted = Array.from(activeSet).sort((a, b) => a - b);
+          const bands: string[] = [];
+          let runStart = 0;
+          let runEnd = 0;
+          let runCls = '';
+          for (let idx = 0; idx < sorted.length; idx++) {
+            const ln = sorted[idx]!;
+            const isError = this.openApiErrorLines.has(ln);
+            const isChanged = this.openApiChangedLines.has(ln);
+            const isPulse = this.openApiPulseLine === ln;
+            const cls = `${isError ? ' error' : isChanged ? ' changed' : ''}${isPulse ? ' jump-pulse' : ''}`;
+            if (runStart > 0 && ln === runEnd + 1 && cls === runCls) {
+              runEnd = ln;
+            } else {
+              if (runStart > 0) {
+                bands.push(
+                  `<div class="patch-bg-line${runCls}" style="position:absolute;left:0;right:0;top:${(runStart - 1) * 18}px;height:${(runEnd - runStart + 1) * 18}px"></div>`,
+                );
+              }
+              runStart = ln;
+              runEnd = ln;
+              runCls = cls;
+            }
+          }
+          if (runStart > 0) {
+            bands.push(
+              `<div class="patch-bg-line${runCls}" style="position:absolute;left:0;right:0;top:${(runStart - 1) * 18}px;height:${(runEnd - runStart + 1) * 18}px"></div>`,
+            );
+          }
+          backdrop.innerHTML = `<div style="position:relative;width:100%;height:${count * 18}px">${bands.join('')}</div>`;
+        }
+        backdrop.scrollTop = ta.scrollTop;
+      }
     }
     this.updateEditorFormatLabels();
   }
@@ -1421,7 +1488,6 @@ class PlaygroundApp {
         const inputEv = e as InputEvent;
         this.patchJson = patchEditor.value;
         this.updateEditorLineNumbers('patch-editor', 'patch-gutter');
-        this.updateEditorFormatLabels();
         this.updatePatchAutocomplete(patchEditor, inputEv.data ?? '');
         clearTimeout(this.patchDebounceTimer);
         this.patchDebounceTimer = window.setTimeout(() => this.runCurrentPatch(true), 220);
@@ -1917,14 +1983,16 @@ class PlaygroundApp {
       }
       this.renderPluginTabsAndDiffBar();
       if (pid === PLUGIN_CUSTOM_JS && !(globalThis as Record<string, unknown>).__forgeTs) {
+        this.setStatus('Loading TypeScript compiler...', true);
         void loadTypeScriptCompiler()
           .catch(() => undefined)
           .then(() => {
-            this.baselineCustomFilesCache = null;
+            this.cachedPreparedCustomPlugin = null;
             if (this.activePluginId === PLUGIN_CUSTOM_JS) {
               this.runCurrentPatch(true);
             }
           });
+        return;
       }
       this.runCurrentPatch(true);
     };
@@ -1988,7 +2056,11 @@ class PlaygroundApp {
         }
         this.viewerScrollRaf = window.requestAnimationFrame(() => {
           this.viewerScrollRaf = 0;
-          this.highlightVisibleRows(viewerBody);
+          if (this.virtualViewerState) {
+            this.updateVirtualViewerOnScroll(viewerBody);
+          } else {
+            this.highlightVisibleRows(viewerBody);
+          }
         });
       },
       { passive: true },
@@ -2065,13 +2137,49 @@ class PlaygroundApp {
       }
     });
 
-    // File tree filter & Changed Only toggle
+    // File tree filter, delegated click, & progressive scroll
     const fileFilter = document.getElementById('file-filter-input') as HTMLInputElement | null;
     fileFilter?.addEventListener('input', () => {
       this.fileFilterQuery = fileFilter.value;
       this.renderFileTree();
     });
-
+    const fileTreeList = document.getElementById('file-tree-list');
+    fileTreeList?.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) {
+        return;
+      }
+      const moreBtn = target.closest<HTMLElement>('[data-tree-more]');
+      if (moreBtn) {
+        this.appendMoreFileTreeRows();
+        return;
+      }
+      const rowBtn = target.closest<HTMLButtonElement>('button[data-file-path]');
+      if (rowBtn) {
+        const nextPath = rowBtn.dataset.filePath ?? null;
+        if (nextPath === this.selectedFilePath) {
+          return;
+        }
+        this.selectedFilePath = nextPath;
+        this.expandedDiffRanges = [];
+        if (!this.updateSelectedFileInTree()) {
+          this.renderFileTree();
+        }
+        this.renderViewer();
+      }
+    });
+    fileTreeList?.addEventListener(
+      'scroll',
+      () => {
+        if (
+          fileTreeList.scrollTop + fileTreeList.clientHeight >= fileTreeList.scrollHeight - 240 &&
+          fileTreeList.querySelector('[data-tree-more]')
+        ) {
+          this.appendMoreFileTreeRows();
+        }
+      },
+      { passive: true },
+    );
     document.getElementById('btn-all-files')?.addEventListener('click', () => {
       this.changedFilesOnly = false;
       this.ensureValidSelectedFile();
@@ -2626,6 +2734,36 @@ class PlaygroundApp {
     }
 
     const highlightRowInViewer = (): boolean => {
+      if (this.virtualViewerState) {
+        let matchedIdx = -1;
+        for (const needle of needles) {
+          matchedIdx = this.virtualViewerState.findLineIndex(needle, true);
+          if (matchedIdx >= 0) {
+            break;
+          }
+        }
+        if (matchedIdx < 0) {
+          for (const needle of needles) {
+            matchedIdx = this.virtualViewerState.findLineIndex(needle, false);
+            if (matchedIdx >= 0) {
+              break;
+            }
+          }
+        }
+        if (matchedIdx >= 0) {
+          const vh = viewerBody.clientHeight || 500;
+          viewerBody.scrollTop = Math.max(0, matchedIdx * 20 - Math.max(80, Math.floor(vh * 0.35)));
+          this.renderVirtualViewerSlice(viewerBody, true);
+          viewerBody.querySelectorAll('.jump-highlight').forEach((el) => el.classList.remove('jump-highlight'));
+          const vRow = viewerBody.querySelector<HTMLTableRowElement>(`tr[data-vrow="${matchedIdx}"]`);
+          if (vRow) {
+            vRow.classList.add('jump-highlight');
+            window.setTimeout(() => vRow.classList.remove('jump-highlight'), 1800);
+          }
+          return true;
+        }
+        return false;
+      }
       const rows = Array.from(viewerBody.querySelectorAll<HTMLTableRowElement>('tr.diff-row:not(.hunk)'));
       for (const needle of needles) {
         const matchedRow =
@@ -2976,10 +3114,9 @@ class PlaygroundApp {
     }
 
     const pos = editor.selectionStart ?? 0;
-    const before = editor.value.slice(0, pos);
-    const linesBefore = before.split('\n');
-    const curLine = linesBefore[linesBefore.length - 1] ?? '';
-
+    const val = editor.value;
+    const lineStart = pos > 0 ? val.lastIndexOf('\n', pos - 1) + 1 : 0;
+    const curLine = val.slice(lineStart, pos);
     const items: Array<{ insert: string; label: string; kind: string; detail: string; isRef: boolean }> = [];
 
     // Case 1: Typing a `$ref` schema target (`"$ref": "#/components/schemas/...` or `$ref: '#/components/schemas/...`)
@@ -3021,14 +3158,14 @@ class PlaygroundApp {
         }
         return null;
       };
-      const parsedNames =
-        tryExtractInlineSchemas(editor.value) ??
-        tryExtractInlineSchemas(
-          `${linesBefore.slice(0, -1).join('\n')}\n${editor.value.slice(pos).split('\n').slice(1).join('\n')}`,
-        );
-      if (parsedNames) {
-        inlineNames = parsedNames;
-        this.editorSchemaNames = parsedNames;
+      if (val.length <= 32_768) {
+        const lineEndIdx = val.indexOf('\n', pos);
+        const withoutCurLine = `${lineStart > 0 ? val.slice(0, lineStart - 1) : ''}\n${lineEndIdx >= 0 ? val.slice(lineEndIdx + 1) : ''}`;
+        const parsedNames = tryExtractInlineSchemas(val) ?? tryExtractInlineSchemas(withoutCurLine);
+        if (parsedNames) {
+          inlineNames = parsedNames;
+          this.editorSchemaNames = parsedNames;
+        }
       }
       for (const name of inlineNames) {
         const escaped = escapeRefSegment(name);
@@ -3164,7 +3301,7 @@ class PlaygroundApp {
       return;
     }
 
-    const curLineIdx = linesBefore.length - 1;
+    const curLineIdx = lineStart > 0 ? this.countLinesFast(val.slice(0, lineStart - 1)) : 0;
     const curCol = curLine.length;
     const topPx = Math.min(200, Math.max(24, (curLineIdx + 1) * 18 - editor.scrollTop + 8));
     const leftPx = Math.min(240, Math.max(12, curCol * 7.2));
@@ -3383,6 +3520,80 @@ class PlaygroundApp {
     }
   }
 
+  private formatFileTreeRowHtml(f: PlaygroundFileEntry): string {
+    const isSelected = f.path === this.selectedFilePath;
+    const badge =
+      f.status === 'modified'
+        ? `<span class="file-status-badge mod" title="Modified">+${f.addedLines} -${f.removedLines}</span>`
+        : f.status === 'added'
+          ? `<span class="file-status-badge add" title="Added">+${f.addedLines}</span>`
+          : f.status === 'deleted'
+            ? `<span class="file-status-badge del" title="Deleted">-${f.removedLines}</span>`
+            : '';
+    const escPath = this.escapeHtml(f.path);
+    return `<button class="file-tree-row ${isSelected ? 'selected' : ''} status-${f.status}" data-file-path="${escPath}"><span class="file-row-path" title="${escPath}">${escPath}</span>${badge}</button>`;
+  }
+
+  private updateSelectedFileInTree(): boolean {
+    const treeEl = document.getElementById('file-tree-list');
+    if (!treeEl || !treeEl.querySelector('.file-tree-row')) {
+      return false;
+    }
+    let foundSelected = false;
+    treeEl.querySelectorAll<HTMLButtonElement>('button.file-tree-row.selected').forEach((el) => {
+      if (el.dataset.filePath === this.selectedFilePath) {
+        foundSelected = true;
+      } else {
+        el.classList.remove('selected');
+      }
+    });
+    if (!foundSelected && this.selectedFilePath !== null) {
+      const buttons = treeEl.querySelectorAll<HTMLButtonElement>('button.file-tree-row');
+      for (let i = 0; i < buttons.length; i++) {
+        const btn = buttons[i]!;
+        if (btn.dataset.filePath === this.selectedFilePath) {
+          btn.classList.add('selected');
+          foundSelected = true;
+          break;
+        }
+      }
+      if (!foundSelected) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private appendMoreFileTreeRows(): void {
+    const treeEl = document.getElementById('file-tree-list');
+    if (!treeEl || !this.currentResult) {
+      return;
+    }
+    const files = this.getFilteredFiles();
+    const prevLimit = this.fileTreeVisibleLimit;
+    if (prevLimit >= files.length) {
+      treeEl.querySelector('[data-tree-more]')?.remove();
+      return;
+    }
+    const nextLimit = Math.min(files.length, prevLimit + 400);
+    this.fileTreeVisibleLimit = nextLimit;
+    const moreEl = treeEl.querySelector('[data-tree-more]');
+    const chunkHtml = files
+      .slice(prevLimit, nextLimit)
+      .map((f) => this.formatFileTreeRowHtml(f))
+      .join('');
+    if (moreEl) {
+      moreEl.insertAdjacentHTML('beforebegin', chunkHtml);
+      if (nextLimit >= files.length) {
+        moreEl.remove();
+      } else {
+        moreEl.textContent = `+ ${(files.length - nextLimit).toLocaleString()} more files (scroll or click to load more)`;
+      }
+    } else {
+      treeEl.insertAdjacentHTML('beforeend', chunkHtml);
+    }
+  }
+
   private renderFileTree(): void {
     const treeEl = document.getElementById('file-tree-list');
     if (!treeEl || !this.currentResult) {
@@ -3390,49 +3601,29 @@ class PlaygroundApp {
     }
 
     const files = this.getFilteredFiles();
+    const contextKey = `${this.activePluginId}|${this.changedFilesOnly}|${this.fileFilterQuery.trim().toLowerCase()}|${files.length}`;
+    if (contextKey !== this.fileTreeLastContextKey) {
+      this.fileTreeLastContextKey = contextKey;
+      this.fileTreeVisibleLimit = 300;
+      treeEl.scrollTop = 0;
+    }
+
     if (files.length === 0) {
       treeEl.innerHTML = `<div class="tree-empty">No matching files${this.changedFilesOnly ? ' (try turning off "Changed Files Only")' : ''}.</div>`;
       return;
     }
 
-    // Render up to 600 items directly for snappy DOM updates
-    const displayFiles = files.slice(0, 600);
-    treeEl.innerHTML = displayFiles
-      .map((f) => {
-        const isSelected = f.path === this.selectedFilePath;
-        const badge =
-          f.status === 'modified'
-            ? `<span class="file-status-badge mod" title="Modified">+${f.addedLines} -${f.removedLines}</span>`
-            : f.status === 'added'
-              ? `<span class="file-status-badge add" title="Added">+${f.addedLines}</span>`
-              : f.status === 'deleted'
-                ? `<span class="file-status-badge del" title="Deleted">-${f.removedLines}</span>`
-                : '';
-        return `<button class="file-tree-row ${isSelected ? 'selected' : ''} status-${f.status}" data-file-path="${this.escapeHtml(f.path)}">
-          <span class="file-row-path" title="${this.escapeHtml(f.path)}">${this.escapeHtml(f.path)}</span>
-          ${badge}
-        </button>`;
-      })
-      .join('');
-
-    if (files.length > displayFiles.length) {
-      treeEl.insertAdjacentHTML(
-        'beforeend',
-        `<div class="tree-more">+ ${(files.length - displayFiles.length).toLocaleString()} more files (use filter above to narrow)</div>`,
-      );
-    }
-
-    treeEl.querySelectorAll<HTMLButtonElement>('button[data-file-path]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.selectedFilePath = btn.dataset.filePath ?? null;
-        this.expandedDiffRanges = [];
-        this.renderFileTree();
-        this.renderViewer();
-      });
-    });
+    const displayFiles = files.slice(0, this.fileTreeVisibleLimit);
+    const rowsHtml = displayFiles.map((f) => this.formatFileTreeRowHtml(f)).join('');
+    const moreHtml =
+      files.length > displayFiles.length
+        ? `<button type="button" class="tree-more" data-tree-more="1">+ ${(files.length - displayFiles.length).toLocaleString()} more files (scroll or click to load more)</button>`
+        : '';
+    treeEl.innerHTML = rowsHtml + moreHtml;
   }
 
   private renderViewer(): void {
+    this.virtualViewerState = null;
     const pathEl = document.getElementById('viewer-file-path');
     const metaEl = document.getElementById('viewer-file-meta');
     const bodyEl = document.getElementById('viewer-body');
@@ -3446,6 +3637,7 @@ class PlaygroundApp {
 
     const file = this.currentResult.files.find((f) => f.path === this.selectedFilePath);
     if (this.viewMode === 'try-cli') {
+      this.viewerLastFilePath = null;
       pathEl.textContent = file ? file.path : 'cf CLI Dry-Run';
       if (file) {
         const isChanged = file.status !== 'unchanged';
@@ -3461,10 +3653,16 @@ class PlaygroundApp {
     }
 
     if (!file) {
+      this.viewerLastFilePath = null;
       pathEl.textContent = 'No file selected';
       metaEl.textContent = '';
       bodyEl.innerHTML = '<div class="viewer-empty">Select a generated SDK file from the tree on the left.</div>';
       return;
+    }
+
+    if (this.viewerLastFilePath !== file.path) {
+      this.viewerLastFilePath = file.path;
+      bodyEl.scrollTop = 0;
     }
 
     pathEl.textContent = file.path;
@@ -3521,6 +3719,38 @@ class PlaygroundApp {
         this.renderCodeLines(bodyEl, afterText);
         return;
       }
+      if (diffLines.length > 350) {
+        this.mountVirtualViewer(bodyEl, {
+          tableClass: 'diff-table unified-diff',
+          colCount: 3,
+          totalRows: diffLines.length,
+          renderRowHtml: (idx) => {
+            const d = diffLines[idx]!;
+            if (d.type === 'hunk') {
+              const btns = renderHunkActions(d.hiddenCount, d.gapStart, d.gapEnd, d.isTrailing);
+              return `<tr class="diff-row hunk" data-vrow="${idx}"><td class="ln">...</td><td class="ln">...</td><td class="code"><div class="hunk-bar">${btns}<span>${this.escapeHtml(d.text)}</span></div></td></tr>`;
+            }
+            const sign = d.type === 'add' ? '+' : d.type === 'del' ? '-' : ' ';
+            return `<tr class="diff-row ${d.type}" data-vrow="${idx}"><td class="ln">${d.oldLine ?? ''}</td><td class="ln">${d.newLine ?? ''}</td><td class="code" data-hl="1" data-sign="${sign}"><span class="diff-sign">${sign}</span>${highlightCodeLine(d.text)}</td></tr>`;
+          },
+          findLineIndex: (needle, changedOnly) => {
+            for (let i = 0; i < diffLines.length; i++) {
+              const d = diffLines[i]!;
+              if (d.type === 'hunk') {
+                continue;
+              }
+              if (changedOnly && d.type !== 'add' && d.type !== 'del') {
+                continue;
+              }
+              if (d.text.includes(needle)) {
+                return i;
+              }
+            }
+            return -1;
+          },
+        });
+        return;
+      }
       bodyEl.innerHTML = `<table class="diff-table unified-diff"><tbody>${diffLines
         .map((d) => {
           if (d.type === 'hunk') {
@@ -3546,6 +3776,38 @@ class PlaygroundApp {
         return;
       }
       const splitRows = toSplitDiffRows(unified);
+      if (splitRows.length > 350) {
+        this.mountVirtualViewer(bodyEl, {
+          tableClass: 'diff-table split-diff',
+          colCount: 4,
+          totalRows: splitRows.length,
+          renderRowHtml: (idx) => {
+            const r = splitRows[idx]!;
+            if (r.isHunk) {
+              const btns = renderHunkActions(r.hiddenCount, r.gapStart, r.gapEnd, r.isTrailing);
+              return `<tr class="diff-row hunk" data-vrow="${idx}"><td colspan="4" class="code"><div class="hunk-bar">${btns}<span>${this.escapeHtml(r.hunkText ?? '')}</span></div></td></tr>`;
+            }
+            return `<tr class="diff-row" data-vrow="${idx}"><td class="ln ${r.leftType ?? ''}">${r.leftLine ?? ''}</td><td class="code split-col ${r.leftType ?? ''}" data-hl="1">${highlightCodeLine(r.leftText ?? '')}</td><td class="ln ${r.rightType ?? ''}">${r.rightLine ?? ''}</td><td class="code split-col ${r.rightType ?? ''}" data-hl="1">${highlightCodeLine(r.rightText ?? '')}</td></tr>`;
+          },
+          findLineIndex: (needle, changedOnly) => {
+            for (let i = 0; i < splitRows.length; i++) {
+              const r = splitRows[i]!;
+              if (r.isHunk) {
+                continue;
+              }
+              const isChg = r.leftType === 'del' || r.rightType === 'add';
+              if (changedOnly && !isChg) {
+                continue;
+              }
+              if ((r.leftText && r.leftText.includes(needle)) || (r.rightText && r.rightText.includes(needle))) {
+                return i;
+              }
+            }
+            return -1;
+          },
+        });
+        return;
+      }
       bodyEl.innerHTML = `<table class="diff-table split-diff"><tbody>${splitRows
         .map((r) => {
           if (r.isHunk) {
@@ -3597,8 +3859,96 @@ class PlaygroundApp {
     });
   }
 
+  private mountVirtualViewer(
+    container: HTMLElement,
+    spec: {
+      tableClass: string;
+      colCount: number;
+      totalRows: number;
+      renderRowHtml: (idx: number) => string;
+      findLineIndex: (needle: string, changedOnly: boolean) => number;
+    },
+  ): void {
+    this.virtualViewerState = {
+      ...spec,
+      renderedStart: -1,
+      renderedEnd: -1,
+    };
+    container.innerHTML = `<table class="${spec.tableClass}"><tbody></tbody></table>`;
+    this.renderVirtualViewerSlice(container, true);
+  }
+
+  private updateVirtualViewerOnScroll(container: HTMLElement): void {
+    this.renderVirtualViewerSlice(container, false);
+  }
+
+  private renderVirtualViewerSlice(container: HTMLElement, force: boolean): void {
+    const state = this.virtualViewerState;
+    if (!state) {
+      return;
+    }
+    const tbody = container.querySelector('tbody');
+    if (!tbody) {
+      return;
+    }
+    const rowHeight = 20;
+    const overscan = 60;
+    const scrollTop = container.scrollTop;
+    const viewportHeight = container.clientHeight || 700;
+    const visFirst = Math.max(0, Math.floor(scrollTop / rowHeight));
+    const visLast = Math.min(state.totalRows - 1, Math.ceil((scrollTop + viewportHeight) / rowHeight));
+    if (
+      !force &&
+      state.renderedStart >= 0 &&
+      visFirst >= state.renderedStart + 20 &&
+      visLast <= state.renderedEnd - 20
+    ) {
+      return;
+    }
+    const start = Math.max(0, visFirst - overscan);
+    const end = Math.min(state.totalRows - 1, visLast + overscan);
+    state.renderedStart = start;
+    state.renderedEnd = end;
+
+    const parts: string[] = [];
+    if (start > 0) {
+      parts.push(
+        `<tr class="diff-spacer"><td colspan="${state.colCount}" style="height:${start * rowHeight}px"></td></tr>`,
+      );
+    }
+    for (let i = start; i <= end; i++) {
+      parts.push(state.renderRowHtml(i));
+    }
+    const trailingRows = state.totalRows - 1 - end;
+    if (trailingRows > 0) {
+      parts.push(
+        `<tr class="diff-spacer"><td colspan="${state.colCount}" style="height:${trailingRows * rowHeight}px"></td></tr>`,
+      );
+    }
+    tbody.innerHTML = parts.join('');
+    this.bindHunkExpandButtons(tbody);
+  }
+
   private renderCodeLines(container: HTMLElement, text: string): void {
     const lines = text.split('\n');
+    if (lines.length > 350) {
+      this.mountVirtualViewer(container, {
+        tableClass: 'diff-table code-only',
+        colCount: 2,
+        totalRows: lines.length,
+        renderRowHtml: (idx) =>
+          `<tr class="diff-row context" data-vrow="${idx}"><td class="ln">${idx + 1}</td><td class="code" data-hl="1">${highlightCodeLine(lines[idx]!)}</td></tr>`,
+        findLineIndex: (needle) => {
+          for (let i = 0; i < lines.length; i++) {
+            if (lines[i]!.includes(needle)) {
+              return i;
+            }
+          }
+          return -1;
+        },
+      });
+      return;
+    }
     container.innerHTML = `<table class="diff-table code-only"><tbody>${lines
       .map(
         (line, idx) =>
@@ -3607,7 +3957,6 @@ class PlaygroundApp {
       .join('')}</tbody></table>`;
     this.highlightVisibleRows(container);
   }
-
   /**
    * Highlights only the table rows currently visible in the scroll viewport (+ overscan buffer),
    * leaving off-screen rows as plain text until scrolled into view.
@@ -3648,33 +3997,28 @@ class PlaygroundApp {
     }
   }
 
-  private async collectTsSdkFilesForScratchpad(): Promise<{
-    files: Map<string, string>;
-    beforeFiles: Map<string, string>;
-    changedPaths: Set<string>;
-  }> {
-    const files = new Map<string, string>();
-    const beforeFiles = new Map<string, string>();
+  private async collectTsSdkFilesForScratchpad(): Promise<TsScratchpadContext> {
+    const entries: LazySdkFileEntry[] = [];
     const changedPaths = new Set<string>();
     if (!this.currentResult) {
-      return { files, beforeFiles, changedPaths };
+      return { entries, changedPaths };
     }
-    const populateFromEntries = (entries: PlaygroundFileEntry[]) => {
-      for (const f of entries) {
-        if (f.status !== 'deleted') {
-          files.set(f.path, f.getContent());
-        }
+    const populateFromEntries = (fileEntries: readonly PlaygroundFileEntry[]) => {
+      for (const f of fileEntries) {
+        entries.push({
+          path: f.path,
+          status: f.status,
+          getContent: () => f.getContent(),
+          getBeforeContent: () => f.getBeforeContent(),
+        });
         if (f.status === 'modified' || f.status === 'added') {
           changedPaths.add(f.path);
-          if (f.status === 'modified') {
-            beforeFiles.set(f.path, f.getBeforeContent());
-          }
         }
       }
     };
     if (this.activePluginId === 0) {
       populateFromEntries(this.currentResult.files);
-      return { files, beforeFiles, changedPaths };
+      return { entries, changedPaths };
     }
     // Run PLUGIN_TS = 0 in the Worker (hits patched_arena_cache or baseline_arena_cache in ~1ms)
     let effectivePatchJson = this.patchJson;
@@ -3693,7 +4037,7 @@ class PlaygroundApp {
       coalesce: false,
     });
     if (tsWorkerRes.superseded) {
-      return { files, beforeFiles, changedPaths };
+      return { entries, changedPaths };
     }
     const tsRes = readResultArena(
       tsWorkerRes.resultBuffer,
@@ -3704,7 +4048,7 @@ class PlaygroundApp {
       true,
     );
     populateFromEntries(tsRes.files);
-    return { files, beforeFiles, changedPaths };
+    return { entries, changedPaths };
   }
 
   private async renderTsScratchpadView(container: HTMLElement): Promise<void> {
@@ -3727,7 +4071,8 @@ class PlaygroundApp {
     if (this.viewMode !== 'try-ts' || this.lifecycleAbort.signal.aborted) {
       return;
     }
-    this.tsScratchpad.updateSdkFiles(tsCtx.files);
+    const baselineIdentity = this.currentResult?.baselineLoaded ? this.catalog : Symbol('standalone');
+    this.tsScratchpad.updateSdkEntries(tsCtx.entries ?? [], baselineIdentity);
 
     const cleanSel = this.selectedFilePath?.replace(/^\/?(?:src\/)?/, '') ?? '';
     const selSlash = cleanSel.lastIndexOf('/');

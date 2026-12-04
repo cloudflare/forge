@@ -153,6 +153,11 @@ function buildUi() {
     outfile: join(distDir, 'wasm-worker.js'),
     minify: true,
     sourcemap: false,
+    alias: {
+      'forge:plugin/forge@0.6.0': arenaHostPath,
+      'forge:plugin/plugin@0.6.0': arenaHostPath,
+      yaml: yamlPath,
+    },
   });
   const tsCompilerOut = join(distDir, 'ts-compiler.js');
   if (!existsSync(tsCompilerOut)) {
