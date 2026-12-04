@@ -4,9 +4,9 @@
 // off-thread, transfers arena `ArrayBuffer`s with zero copy, and coalesces rapid patch/tab
 // requests while the Worker is busy so keystrokes never queue up stale work.
 
+import type { PretranspiledCustomPlugin, SerializedCustomPluginPayload } from './arena.ts';
 import { resolvePlaygroundAssetUrl } from './ts_scratchpad.ts';
 import type { WorkerEventMessage, WorkerRequest, WorkerResponseMessage } from './wasm_worker.ts';
-
 export interface EnsureCloudflareBaselineResponse {
   ok: boolean;
   source: 'live' | 'cached' | 'bundled';
@@ -15,6 +15,7 @@ export interface EnsureCloudflareBaselineResponse {
   wasmMs: number;
   nodesBuffer: ArrayBuffer;
   resultBuffer: ArrayBuffer;
+  customPayload?: SerializedCustomPluginPayload | undefined;
 }
 
 export interface LoadBaselineResponse {
@@ -22,8 +23,8 @@ export interface LoadBaselineResponse {
   wasmMs: number;
   nodesBuffer: ArrayBuffer;
   resultBuffer: ArrayBuffer;
+  customPayload?: SerializedCustomPluginPayload | undefined;
 }
-
 export interface ClearBaselineResponse {
   ok: boolean;
   nodesBuffer: ArrayBuffer;
@@ -36,6 +37,7 @@ export interface RunPatchResponse {
   elapsedMs: number;
   resultBuffer: ArrayBuffer;
   counterpartJson: string | null;
+  customPayload?: SerializedCustomPluginPayload | undefined;
 }
 
 export type CoalescedRunPatchResult = RunPatchResponse | { superseded: true };
@@ -49,6 +51,7 @@ interface QueuedPatch {
   patchJson: string;
   targetHint: string;
   pluginId: number;
+  customPlugin?: PretranspiledCustomPlugin | undefined;
   resolve: (val: CoalescedRunPatchResult) => void;
   reject: (err: Error) => void;
 }
@@ -207,6 +210,7 @@ export class WasmWorkerClient {
       patchJson: next.patchJson,
       targetHint: next.targetHint,
       pluginId: next.pluginId,
+      customPlugin: next.customPlugin,
     }).then(next.resolve, next.reject);
   }
 
@@ -223,6 +227,7 @@ export class WasmWorkerClient {
     liveUrl: string;
     bundledGzUrl: string;
     timeoutMs: number;
+    customPlugin?: PretranspiledCustomPlugin | undefined;
   }): Promise<EnsureCloudflareBaselineResponse> {
     this.ensureWorkerBooted();
     this.cancelQueuedPatch();
@@ -233,6 +238,7 @@ export class WasmWorkerClient {
       liveUrl: opts.liveUrl,
       bundledGzUrl: opts.bundledGzUrl,
       timeoutMs: opts.timeoutMs,
+      customPlugin: opts.customPlugin,
     });
   }
 
@@ -243,6 +249,7 @@ export class WasmWorkerClient {
     parseMs: number;
     isCloudflare: boolean;
     label?: string | undefined;
+    customPlugin?: PretranspiledCustomPlugin | undefined;
   }): Promise<LoadBaselineResponse> {
     this.ensureWorkerBooted();
     this.cancelQueuedPatch();
@@ -262,6 +269,7 @@ export class WasmWorkerClient {
         parseMs: opts.parseMs,
         isCloudflare: opts.isCloudflare,
         label: opts.label,
+        customPlugin: opts.customPlugin,
       },
       [specBuffer],
     );
@@ -281,6 +289,7 @@ export class WasmWorkerClient {
     patchJson: string;
     targetHint: string;
     pluginId: number;
+    customPlugin?: PretranspiledCustomPlugin | undefined;
     coalesce?: boolean;
   }): Promise<CoalescedRunPatchResult> {
     this.ensureWorkerBooted();
@@ -293,6 +302,7 @@ export class WasmWorkerClient {
           patchJson: opts.patchJson,
           targetHint: opts.targetHint,
           pluginId: opts.pluginId,
+          customPlugin: opts.customPlugin,
           resolve,
           reject,
         };
@@ -304,6 +314,7 @@ export class WasmWorkerClient {
       patchJson: opts.patchJson,
       targetHint: opts.targetHint,
       pluginId: opts.pluginId,
+      customPlugin: opts.customPlugin,
     });
   }
 

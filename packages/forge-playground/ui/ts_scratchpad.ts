@@ -17,6 +17,13 @@ export interface TsCompletionItem {
   readonly detail?: string;
 }
 
+export interface LazySdkFileEntry {
+  readonly path: string;
+  readonly status: 'unchanged' | 'modified' | 'added' | 'deleted';
+  readonly getContent: () => string;
+  readonly getBeforeContent: () => string;
+}
+
 // Minimal TypeScript compiler API surface we use from `/ts-compiler.js`.
 interface TsApi {
   ScriptTarget: { ES2022: number; Latest: number };
@@ -270,11 +277,14 @@ function normalizeVirtualPath(p: string): string {
 export class TsScratchpadService {
   private ts: TsApi;
   private ls: TsLanguageService;
-  private sdkFiles = new Map<string, string>();
-  private sdkGeneration = 1;
+  private sdkEntries = new Map<string, () => string>();
+  private sdkEpoch = 1;
+  private fileVersions = new Map<string, number>();
+  private prevNonUnchanged = new Set<string>();
+  private lastBaselineIdentity: unknown = undefined;
   private playgroundCode = '';
   private playgroundVersion = 1;
-  private snapshotCache = new Map<string, { version: string; snapshot: unknown }>();
+  private snapshotCache = new Map<string, { version: string; text: string; snapshot: unknown }>();
 
   constructor(ts: TsApi) {
     this.ts = ts;
@@ -298,7 +308,7 @@ export class TsScratchpadService {
         if (norm === '/lib.d.ts') {
           return '1';
         }
-        return `sdk-${this.sdkGeneration}`;
+        return `${this.sdkEpoch}-${this.fileVersions.get(norm) ?? 1}`;
       },
       getScriptSnapshot: (fileName: string) => {
         const norm = this.resolveVfsKey(fileName);
@@ -312,14 +322,14 @@ export class TsScratchpadService {
           return undefined;
         }
         const snap = ts.ScriptSnapshot.fromString(text);
-        this.snapshotCache.set(norm, { version: ver, snapshot: snap });
+        this.snapshotCache.set(norm, { version: ver, text, snapshot: snap });
         return snap;
       },
       getCurrentDirectory: () => '/',
       getDefaultLibFileName: () => '/lib.d.ts',
       fileExists: (fileName: string) => {
         const norm = this.resolveVfsKey(fileName);
-        return this.readVfsFile(norm) !== undefined;
+        return this.hasVfsFile(norm);
       },
       readFile: (fileName: string) => {
         const norm = this.resolveVfsKey(fileName);
@@ -332,7 +342,7 @@ export class TsScratchpadService {
         return moduleNames.map((modName) => {
           const joined = modName.startsWith('.') ? `${containingDir}/${modName}` : `/${modName}`;
           const resolved = this.resolveVfsKey(joined);
-          if (this.readVfsFile(resolved) !== undefined) {
+          if (this.hasVfsFile(resolved)) {
             return {
               resolvedFileName: resolved,
               isExternalLibraryImport: false,
@@ -353,26 +363,30 @@ export class TsScratchpadService {
     }
     const candidates = [norm, `/src${norm}`];
     for (const base of candidates) {
-      if (this.sdkFiles.has(base)) {
+      if (this.sdkEntries.has(base)) {
         return base;
       }
       if (base.endsWith('.js')) {
         const asTs = `${base.slice(0, -3)}.ts`;
-        if (this.sdkFiles.has(asTs)) {
+        if (this.sdkEntries.has(asTs)) {
           return asTs;
         }
       } else if (!base.endsWith('.ts')) {
         const asTs = `${base}.ts`;
-        if (this.sdkFiles.has(asTs)) {
+        if (this.sdkEntries.has(asTs)) {
           return asTs;
         }
         const asIndex = `${base}/index.ts`;
-        if (this.sdkFiles.has(asIndex)) {
+        if (this.sdkEntries.has(asIndex)) {
           return asIndex;
         }
       }
     }
     return norm;
+  }
+
+  private hasVfsFile(norm: string): boolean {
+    return norm === '/playground.ts' || norm === '/lib.d.ts' || this.sdkEntries.has(norm);
   }
 
   private readVfsFile(norm: string): string | undefined {
@@ -382,24 +396,82 @@ export class TsScratchpadService {
     if (norm === '/lib.d.ts') {
       return MINIMAL_LIB_DTS;
     }
-    return this.sdkFiles.get(norm);
+    return this.sdkEntries.get(norm)?.();
+  }
+
+  updateSdkEntries(entries: readonly LazySdkFileEntry[], baselineIdentity?: unknown): void {
+    const nextEntries = new Map<string, () => string>();
+    const currNonUnchanged = new Set<string>();
+    for (const entry of entries) {
+      if (entry.status === 'deleted') {
+        continue;
+      }
+      const norm = normalizeVirtualPath(entry.path);
+      const getter = () => entry.getContent();
+      nextEntries.set(norm, getter);
+      const alias = norm.startsWith('/src/') ? norm.slice(4) : null;
+      if (alias) {
+        nextEntries.set(alias, getter);
+      }
+      if (entry.status !== 'unchanged') {
+        currNonUnchanged.add(norm);
+        if (alias) {
+          currNonUnchanged.add(alias);
+        }
+      }
+    }
+
+    if (baselineIdentity === undefined || baselineIdentity !== this.lastBaselineIdentity) {
+      this.sdkEpoch++;
+      this.fileVersions.clear();
+      for (const key of this.snapshotCache.keys()) {
+        if (key !== '/playground.ts' && key !== '/lib.d.ts') {
+          this.snapshotCache.delete(key);
+        }
+      }
+      this.playgroundVersion++;
+    } else {
+      const candidates = new Set<string>([...this.prevNonUnchanged, ...currNonUnchanged]);
+      let anyChanged = false;
+      for (const key of candidates) {
+        const nextGetter = nextEntries.get(key);
+        const cached = this.snapshotCache.get(key);
+        if (!nextGetter) {
+          this.snapshotCache.delete(key);
+          this.fileVersions.set(key, (this.fileVersions.get(key) ?? 1) + 1);
+          anyChanged = true;
+        } else if (cached) {
+          if (nextGetter() !== cached.text) {
+            this.snapshotCache.delete(key);
+            this.fileVersions.set(key, (this.fileVersions.get(key) ?? 1) + 1);
+            anyChanged = true;
+          }
+        } else {
+          this.fileVersions.set(key, (this.fileVersions.get(key) ?? 1) + 1);
+          anyChanged = true;
+        }
+      }
+      if (anyChanged) {
+        this.playgroundVersion++;
+      }
+    }
+
+    this.sdkEntries = nextEntries;
+    this.prevNonUnchanged = currNonUnchanged;
+    this.lastBaselineIdentity = baselineIdentity;
   }
 
   updateSdkFiles(files: Map<string, string>): void {
-    this.sdkFiles.clear();
-    for (const key of this.snapshotCache.keys()) {
-      if (key !== '/playground.ts' && key !== '/lib.d.ts') {
-        this.snapshotCache.delete(key);
-      }
+    const entries: LazySdkFileEntry[] = [];
+    for (const [path, content] of files.entries()) {
+      entries.push({
+        path,
+        status: 'added',
+        getContent: () => content,
+        getBeforeContent: () => '',
+      });
     }
-    for (const [rawPath, content] of files.entries()) {
-      const norm = normalizeVirtualPath(rawPath);
-      this.sdkFiles.set(norm, content);
-      if (norm.startsWith('/src/')) {
-        this.sdkFiles.set(norm.slice(4), content);
-      }
-    }
-    this.sdkGeneration++;
+    this.updateSdkEntries(entries, undefined);
   }
 
   setPlaygroundCode(code: string): void {
@@ -536,7 +608,8 @@ export class TsScratchpadService {
  * against the patched models and client methods.
  */
 export interface TsScratchpadContext {
-  files: Map<string, string>;
+  entries?: readonly LazySdkFileEntry[];
+  files?: Map<string, string>;
   beforeFiles?: Map<string, string>;
   changedPaths?: Set<string>;
 }
@@ -551,9 +624,76 @@ export function buildDefaultScratchpadCode(
   selectedFilePath: string | null,
   ctxOrMap: Map<string, string> | TsScratchpadContext,
 ): string {
-  const tsFiles = ctxOrMap instanceof Map ? ctxOrMap : ctxOrMap.files;
-  const beforeFiles = ctxOrMap instanceof Map ? new Map<string, string>() : (ctxOrMap.beforeFiles ?? new Map());
-  const changedPaths = ctxOrMap instanceof Map ? new Set<string>() : (ctxOrMap.changedPaths ?? new Set());
+  let filePaths: string[];
+  let changedPaths: Set<string>;
+  let findAfter: (rel: string) => string | undefined;
+  let findBefore: (rel: string) => string | undefined;
+
+  if (ctxOrMap instanceof Map) {
+    filePaths = Array.from(ctxOrMap.keys());
+    changedPaths = new Set();
+    findAfter = (rel: string) => {
+      const cleanRel = rel.replace(/^\/+/, '');
+      return (
+        ctxOrMap.get(cleanRel) ??
+        ctxOrMap.get(`src/${cleanRel}`) ??
+        ctxOrMap.get(`/${cleanRel}`) ??
+        ctxOrMap.get(`/src/${cleanRel}`)
+      );
+    };
+    findBefore = () => undefined;
+  } else if (ctxOrMap.entries) {
+    const byPath = new Map<string, LazySdkFileEntry>();
+    filePaths = [];
+    changedPaths = ctxOrMap.changedPaths ?? new Set<string>();
+    const autoChanged = !ctxOrMap.changedPaths;
+    for (const e of ctxOrMap.entries) {
+      if (e.status !== 'deleted') {
+        byPath.set(e.path, e);
+        filePaths.push(e.path);
+      }
+      if (autoChanged && (e.status === 'modified' || e.status === 'added')) {
+        changedPaths.add(e.path);
+      }
+    }
+    const lookupEntry = (rel: string): LazySdkFileEntry | undefined => {
+      const cleanRel = rel.replace(/^\/+/, '');
+      return (
+        byPath.get(cleanRel) ??
+        byPath.get(`src/${cleanRel}`) ??
+        byPath.get(`/${cleanRel}`) ??
+        byPath.get(`/src/${cleanRel}`)
+      );
+    };
+    findAfter = (rel: string) => lookupEntry(rel)?.getContent();
+    findBefore = (rel: string) => {
+      const e = lookupEntry(rel);
+      return e && e.status === 'modified' ? e.getBeforeContent() : undefined;
+    };
+  } else {
+    const tsFiles = ctxOrMap.files ?? new Map<string, string>();
+    const beforeFiles = ctxOrMap.beforeFiles ?? new Map<string, string>();
+    filePaths = Array.from(tsFiles.keys());
+    changedPaths = ctxOrMap.changedPaths ?? new Set<string>();
+    findAfter = (rel: string) => {
+      const cleanRel = rel.replace(/^\/+/, '');
+      return (
+        tsFiles.get(cleanRel) ??
+        tsFiles.get(`src/${cleanRel}`) ??
+        tsFiles.get(`/${cleanRel}`) ??
+        tsFiles.get(`/src/${cleanRel}`)
+      );
+    };
+    findBefore = (rel: string) => {
+      const cleanRel = rel.replace(/^\/+/, '');
+      return (
+        beforeFiles.get(cleanRel) ??
+        beforeFiles.get(`src/${cleanRel}`) ??
+        beforeFiles.get(`/${cleanRel}`) ??
+        beforeFiles.get(`/src/${cleanRel}`)
+      );
+    };
+  }
 
   // Determine group directory from `selectedFilePath` or from the first changed TS SDK file
   const isInternalDir = (dir: string): boolean => dir === '_' || dir.startsWith('_/') || dir === 'commands';
@@ -576,13 +716,10 @@ export function buildDefaultScratchpadCode(
   const normDirKey = (s: string): string => s.replace(/[_-]/g, '').toLowerCase();
   const targetNorm = normDirKey(requestedDir);
 
-  const findFile = (rel: string, map: Map<string, string> = tsFiles): string | undefined => {
-    const cleanRel = rel.replace(/^\/+/, '');
-    return map.get(cleanRel) ?? map.get(`src/${cleanRel}`) ?? map.get(`/${cleanRel}`) ?? map.get(`/src/${cleanRel}`);
-  };
+  const findFile = (rel: string): string | undefined => findAfter(rel);
   let groupDir = requestedDir;
   if (!(explicitlySelectedRoot && (findFile('models.ts') || findFile('client.ts')))) {
-    for (const key of tsFiles.keys()) {
+    for (const key of filePaths) {
       const cleanKey = key.replace(/^\/?(?:src\/)?/, '');
       const slash = cleanKey.lastIndexOf('/');
       if (slash > 0) {
@@ -618,7 +755,7 @@ export function buildDefaultScratchpadCode(
   const initPrefix = groupDir ? `${groupDir}/` : '';
   if (!findFile(`${initPrefix}models.ts`) && !findFile(`${initPrefix}client.ts`)) {
     let foundGroup = '';
-    for (const key of tsFiles.keys()) {
+    for (const key of filePaths) {
       const cleanKey = key.replace(/^\/?(?:src\/)?/, '');
       const slash = cleanKey.lastIndexOf('/');
       if (slash > 0) {
@@ -633,7 +770,7 @@ export function buildDefaultScratchpadCode(
   }
   const dirPrefix = groupDir ? `${groupDir}/` : '';
   const modelsSource = findFile(`${dirPrefix}models.ts`) ?? '';
-  const beforeModelsSource = findFile(`${dirPrefix}models.ts`, beforeFiles) ?? '';
+  const beforeModelsSource = findBefore(`${dirPrefix}models.ts`) ?? '';
   const clientSource = findFile(`${dirPrefix}client.ts`) ?? '';
   // Parse all `export interface <Name> { ... }` blocks and their properties in `<groupDir>/models.ts`
   const interfaces: ParsedInterfaceInfo[] = [];
