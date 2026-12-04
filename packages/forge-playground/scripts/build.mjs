@@ -134,7 +134,7 @@ function buildUi() {
     format: 'iife',
     target: ['es2022'],
     outfile: join(distDir, 'app.js'),
-    minify: false,
+    minify: true,
     sourcemap: false,
     define: {
       __PLAYGROUND_LIVE_BASELINE_URL__: JSON.stringify(liveBaselineUrl),
@@ -144,6 +144,15 @@ function buildUi() {
       'forge:plugin/plugin@0.6.0': arenaHostPath,
       yaml: yamlPath,
     },
+  });
+  esbuild.buildSync({
+    entryPoints: [join(webDir, 'ui', 'wasm_worker.ts')],
+    bundle: true,
+    format: 'iife',
+    target: ['es2022'],
+    outfile: join(distDir, 'wasm-worker.js'),
+    minify: true,
+    sourcemap: false,
   });
   const tsCompilerOut = join(distDir, 'ts-compiler.js');
   if (!existsSync(tsCompilerOut)) {
@@ -163,7 +172,13 @@ function buildUi() {
     });
   }
   copyFileSync(join(webDir, 'ui', 'index.html'), join(distDir, 'index.html'));
-  copyFileSync(join(webDir, 'ui', 'style.css'), join(distDir, 'style.css'));
+  esbuild.buildSync({
+    entryPoints: [join(webDir, 'ui', 'style.css')],
+    bundle: false,
+    minify: true,
+    sourcemap: false,
+    outfile: join(distDir, 'style.css'),
+  });
   const embeddedStatePath = join(distDir, 'embedded-state.json');
   if (existsSync(embeddedStatePath) && process.env.FORGE_KEEP_EMBED !== '1') {
     rmSync(embeddedStatePath, { force: true });
@@ -280,6 +295,7 @@ function writeCloudflareBuildOutput() {
   for (const name of [
     'index.html',
     'app.js',
+    'wasm-worker.js',
     'ts-compiler.js',
     'style.css',
     'forge_web_wasm.wasm',
@@ -296,7 +312,14 @@ function writeCloudflareBuildOutput() {
 function syncDocsPublicAssets() {
   mkdirSync(docsPlaygroundDir, { recursive: true });
   rmSync(join(docsPlaygroundDir, 'index.html'), { force: true });
-  for (const name of ['app.js', 'ts-compiler.js', 'style.css', 'forge_web_wasm.wasm', 'openapi.baseline.json.gz']) {
+  for (const name of [
+    'app.js',
+    'wasm-worker.js',
+    'ts-compiler.js',
+    'style.css',
+    'forge_web_wasm.wasm',
+    'openapi.baseline.json.gz',
+  ]) {
     const src = join(distDir, name);
     if (existsSync(src)) {
       copyFileSync(src, join(docsPlaygroundDir, name));

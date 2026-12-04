@@ -15,8 +15,8 @@ use forge::{
 use std::collections::HashMap;
 
 pub const ARENA_MAGIC: u32 = 0x4652_4731; // "FRG1"
-pub const ARENA_VERSION: u32 = 2;
-pub const HEADER_WORDS: usize = 50;
+pub const ARENA_VERSION: u32 = 3;
+pub const HEADER_WORDS: usize = 54;
 
 pub const NODES_MAGIC: u32 = 0x4E4F_4431; // "NOD1"
 pub const NODES_HEADER_WORDS: usize = 8;
@@ -192,14 +192,15 @@ pub fn build_nodes_arena(
 
 pub struct ArenaBuildInput<'a> {
     pub forge: Option<&'a Forge>,
+    pub include_forge_tables: bool,
     pub files: &'a [ArenaFile],
     pub diagnostics: &'a [ArenaDiagnostic],
     pub flags: u32,
     pub detected_node_kind: u32,
+    pub target_summary: &'a str,
     pub parse_ms: u32,
     pub generate_ms: u32,
     pub source_bytes_len: u32,
-    pub target_summary: &'a str,
 }
 
 /// Packs the complete `Forge` AST, generated `ArenaFile`s, and `ArenaDiagnostic`s
@@ -227,37 +228,51 @@ pub fn build_flat_arena(input: ArenaBuildInput<'_>) -> AlignedArena {
     let mut base_url_span = (0u32, 0u32);
     let mut top_groups_span = (0u32, 0u32);
     let mut top_models_span = (0u32, 0u32);
-
     let mut forge_ext_span = (0u32, 0u32);
+    let mut summary_groups_count = 0u32;
+    let mut summary_methods_count = 0u32;
+    let mut summary_models_count = 0u32;
+    let mut summary_types_count = 0u32;
 
     if let Some(forge) = input.forge {
         version_span = pool.intern(&forge.version);
         desc_span = pool.intern(&forge.description);
         base_url_span = pool.intern(&forge.base_url);
 
-        let mut builder = ForgeTableBuilder {
-            forge,
-            pool: &mut pool,
-            u32_list: &mut u32_list,
-            groups_words: &mut groups_words,
-            methods_words: &mut methods_words,
-            models_words: &mut models_words,
-            types_words: &mut types_words,
-            fields_words: &mut fields_words,
-            bodies_words: &mut bodies_words,
-            responses_words: &mut responses_words,
-            contents_words: &mut contents_words,
-            discriminators_words: &mut discriminators_words,
-            enum_values_words: &mut enum_values_words,
-            kv_words: &mut kv_words,
-            group_map: HashMap::new(),
-            method_map: HashMap::new(),
-            model_map: HashMap::new(),
-        };
-        forge_ext_span = builder.encode_extensions(forge.extensions());
-        builder.populate(&mut top_groups_span, &mut top_models_span);
+        if input.include_forge_tables {
+            let mut builder = ForgeTableBuilder {
+                forge,
+                pool: &mut pool,
+                u32_list: &mut u32_list,
+                groups_words: &mut groups_words,
+                methods_words: &mut methods_words,
+                models_words: &mut models_words,
+                types_words: &mut types_words,
+                fields_words: &mut fields_words,
+                bodies_words: &mut bodies_words,
+                responses_words: &mut responses_words,
+                contents_words: &mut contents_words,
+                discriminators_words: &mut discriminators_words,
+                enum_values_words: &mut enum_values_words,
+                kv_words: &mut kv_words,
+                group_map: HashMap::new(),
+                method_map: HashMap::new(),
+                model_map: HashMap::new(),
+            };
+            forge_ext_span = builder.encode_extensions(forge.extensions());
+            builder.populate(&mut top_groups_span, &mut top_models_span);
+            summary_groups_count = (groups_words.len() / GROUP_STRIDE) as u32;
+            summary_methods_count = (methods_words.len() / METHOD_STRIDE) as u32;
+            summary_models_count = (models_words.len() / MODEL_STRIDE) as u32;
+            summary_types_count = (types_words.len() / TYPE_STRIDE) as u32;
+        } else {
+            for g in forge.groups() {
+                summary_groups_count += 1;
+                summary_methods_count += g.methods().len() as u32;
+                summary_models_count += g.models().len() as u32;
+            }
+        }
     }
-
     // Populate FILES_TABLE (Table 11).
     for file in input.files {
         let (path_off, path_len) = pool.intern(&file.path);
@@ -358,6 +373,10 @@ pub fn build_flat_arena(input: ArenaBuildInput<'_>) -> AlignedArena {
     words[47] = summary_len;
     words[48] = forge_ext_span.0;
     words[49] = forge_ext_span.1;
+    words[50] = summary_groups_count;
+    words[51] = summary_methods_count;
+    words[52] = summary_models_count;
+    words[53] = summary_types_count;
 
     pack_words_and_bytes(&words, &pool.bytes)
 }

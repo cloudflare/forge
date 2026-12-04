@@ -2,12 +2,56 @@
 //! `api-schemas` baseline, and full-picture conflict/diagnostic analysis.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-
+use std::ops::Deref;
+use std::sync::Arc;
 use forge::{Forge, Name};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, value::RawValue};
-
 use crate::arena::{ArenaDiagnostic, BaselineNodeEntry, DiagnosticSeverity};
+
+/// Reference-counted `RawValue` so cloning `FastOpenApiDoc` on each patch is O(N) pointer increments
+/// instead of copying 28.7 MB of heap strings on every keystroke.
+#[derive(Clone, Debug)]
+pub struct SharedRawValue(Arc<RawValue>);
+
+impl SharedRawValue {
+    #[inline]
+    pub fn from_raw_box(b: Box<RawValue>) -> Self {
+        Self(Arc::from(b))
+    }
+
+    #[inline]
+    pub fn from_string(s: String) -> Result<Self, serde_json::Error> {
+        RawValue::from_string(s).map(Self::from_raw_box)
+    }
+
+    #[inline]
+    pub fn from_value<T: Serialize>(v: &T) -> Result<Self, serde_json::Error> {
+        serde_json::value::to_raw_value(v).map(Self::from_raw_box)
+    }
+}
+
+impl Deref for SharedRawValue {
+    type Target = RawValue;
+    #[inline]
+    fn deref(&self) -> &RawValue {
+        &self.0
+    }
+}
+
+impl Serialize for SharedRawValue {
+    #[inline]
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedRawValue {
+    #[inline]
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Box::<RawValue>::deserialize(deserializer).map(Self::from_raw_box)
+    }
+}
 
 pub const NODE_KIND_NONE: u32 = 0;
 pub const NODE_KIND_FULL_SPEC: u32 = 1;
@@ -38,47 +82,114 @@ pub struct OperationMeta {
 #[derive(Default, Deserialize, Serialize, Clone)]
 pub struct FastComponents {
     #[serde(default)]
-    pub schemas: BTreeMap<String, Box<RawValue>>,
+    pub schemas: BTreeMap<String, SharedRawValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parameters: Option<Box<RawValue>>,
+    pub parameters: Option<SharedRawValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub responses: Option<Box<RawValue>>,
+    pub responses: Option<SharedRawValue>,
     #[serde(default, rename = "requestBodies", skip_serializing_if = "Option::is_none")]
-    pub request_bodies: Option<Box<RawValue>>,
+    pub request_bodies: Option<SharedRawValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub headers: Option<Box<RawValue>>,
+    pub headers: Option<SharedRawValue>,
     #[serde(default, rename = "pathItems", skip_serializing_if = "Option::is_none")]
-    pub path_items: Option<Box<RawValue>>,
+    pub path_items: Option<SharedRawValue>,
     #[serde(default, rename = "securitySchemes", skip_serializing_if = "Option::is_none")]
-    pub security_schemes: Option<Box<RawValue>>,
+    pub security_schemes: Option<SharedRawValue>,
 }
 
-#[derive(Default, Deserialize, Serialize, Clone)]
+#[derive(Default, Clone)]
 pub struct FastOpenApiDoc {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub openapi: Option<Box<RawValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub info: Option<Box<RawValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub servers: Option<Box<RawValue>>,
-    #[serde(default)]
-    pub paths: BTreeMap<String, Box<RawValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub webhooks: Option<Box<RawValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openapi: Option<SharedRawValue>,
+    pub info: Option<SharedRawValue>,
+    pub servers: Option<SharedRawValue>,
+    pub paths: BTreeMap<String, SharedRawValue>,
+    pub webhooks: Option<SharedRawValue>,
     pub components: Option<FastComponents>,
-    #[serde(default, rename = "x-forge-commands", skip_serializing_if = "Option::is_none")]
-    pub commands: Option<BTreeMap<String, Box<RawValue>>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub security: Option<Box<RawValue>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tags: Option<Box<RawValue>>,
-    #[serde(default, rename = "externalDocs", skip_serializing_if = "Option::is_none")]
-    pub external_docs: Option<Box<RawValue>>,
+    pub commands: Option<BTreeMap<String, SharedRawValue>>,
+    pub security: Option<SharedRawValue>,
+    pub tags: Option<SharedRawValue>,
+    pub external_docs: Option<SharedRawValue>,
+    pub extra: BTreeMap<String, SharedRawValue>,
+}
+
+impl Serialize for FastOpenApiDoc {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        if let Some(v) = &self.openapi {
+            map.serialize_entry("openapi", v)?;
+        }
+        if let Some(v) = &self.info {
+            map.serialize_entry("info", v)?;
+        }
+        if let Some(v) = &self.servers {
+            map.serialize_entry("servers", v)?;
+        }
+        map.serialize_entry("paths", &self.paths)?;
+        if let Some(v) = &self.webhooks {
+            map.serialize_entry("webhooks", v)?;
+        }
+        if let Some(v) = &self.components {
+            map.serialize_entry("components", v)?;
+        }
+        if let Some(v) = &self.commands {
+            map.serialize_entry("x-forge-commands", v)?;
+        }
+        if let Some(v) = &self.security {
+            map.serialize_entry("security", v)?;
+        }
+        if let Some(v) = &self.tags {
+            map.serialize_entry("tags", v)?;
+        }
+        if let Some(v) = &self.external_docs {
+            map.serialize_entry("externalDocs", v)?;
+        }
+        for (k, v) in &self.extra {
+            map.serialize_entry(k, v)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for FastOpenApiDoc {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct DocVisitor;
+        impl<'de> serde::de::Visitor<'de> for DocVisitor {
+            type Value = FastOpenApiDoc;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an OpenAPI JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut doc = FastOpenApiDoc::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "openapi" => doc.openapi = map.next_value()?,
+                        "info" => doc.info = map.next_value()?,
+                        "servers" => doc.servers = map.next_value()?,
+                        "paths" => doc.paths = map.next_value()?,
+                        "webhooks" => doc.webhooks = map.next_value()?,
+                        "components" => doc.components = map.next_value()?,
+                        "x-forge-commands" => doc.commands = map.next_value()?,
+                        "security" => doc.security = map.next_value()?,
+                        "tags" => doc.tags = map.next_value()?,
+                        "externalDocs" => doc.external_docs = map.next_value()?,
+                        _ => {
+                            doc.extra.insert(key, map.next_value()?);
+                        }
+                    }
+                }
+                Ok(doc)
+            }
+        }
+        deserializer.deserialize_map(DocVisitor)
+    }
 }
 
 pub struct BaselineState {
     pub raw_doc: FastOpenApiDoc,
+    pub normalized_doc: FastOpenApiDoc,
+    pub raw_len: usize,
+    pub has_legacy_ext: bool,
     pub nodes: Vec<BaselineNodeEntry>,
     pub operations: Vec<OperationMeta>,
     pub ops_by_group_method: HashMap<(String, String), Vec<usize>>,
@@ -93,6 +204,7 @@ pub struct PatchOutcome {
     pub detected_kind: u32,
     pub target_summary: String,
     pub patched_json: String,
+    pub pre_normalized: bool,
     pub diagnostics: Vec<ArenaDiagnostic>,
 }
 
@@ -356,9 +468,49 @@ fn unescape_ptr(s: &str) -> String {
 }
 
 impl BaselineState {
-    pub fn from_json_str(raw: &str, parse_ms: u32, forge_opt: Option<&Forge>) -> Result<Self, String> {
+    pub fn from_json_str(raw: &str, parse_ms: u32) -> Result<Self, String> {
         let raw_doc: FastOpenApiDoc = serde_json::from_str(raw).map_err(|e| format!("Invalid baseline JSON: {e}"))?;
-
+        let raw_len = raw.len();
+        let has_legacy_ext = crate::normalize::has_legacy_vendor_ext(raw);
+        let mut normalized_doc = raw_doc.clone();
+        if has_legacy_ext {
+            for rv in normalized_doc.paths.values_mut() {
+                if let Ok(Some(norm_s)) = crate::normalize::normalize_path_item_raw(rv.get())
+                    && let Ok(updated) = SharedRawValue::from_string(norm_s)
+                {
+                    *rv = updated;
+                }
+            }
+            if let Some(wh) = &mut normalized_doc.webhooks
+                && let Ok(Some(norm_s)) = crate::normalize::normalize_section_raw(wh.get(), "webhooks", None)
+                && let Ok(updated) = SharedRawValue::from_string(norm_s)
+            {
+                *wh = updated;
+            }
+            if let Some(comp) = &mut normalized_doc.components {
+                for rv in comp.schemas.values_mut() {
+                    if let Ok(Some(norm_s)) = crate::normalize::normalize_schema_raw(rv.get())
+                        && let Ok(updated) = SharedRawValue::from_string(norm_s)
+                    {
+                        *rv = updated;
+                    }
+                }
+                for (slot, subkey) in [
+                    (&mut comp.parameters, "parameters"),
+                    (&mut comp.responses, "responses"),
+                    (&mut comp.request_bodies, "requestBodies"),
+                    (&mut comp.headers, "headers"),
+                    (&mut comp.path_items, "pathItems"),
+                ] {
+                    if let Some(rv) = slot
+                        && let Ok(Some(norm_s)) = crate::normalize::normalize_section_raw(rv.get(), "components", Some(subkey))
+                        && let Ok(updated) = SharedRawValue::from_string(norm_s)
+                    {
+                        *rv = updated;
+                    }
+                }
+            }
+        }
         let mut nodes = Vec::new();
         let mut operations = Vec::new();
         let mut ops_by_group_method: HashMap<(String, String), Vec<usize>> = HashMap::new();
@@ -519,36 +671,49 @@ impl BaselineState {
                 });
             }
         }
-
-        let mut model_groups = HashMap::new();
-        if let Some(f) = forge_opt {
-            if let Some(root) = f.groups().next() {
-                for m in root.models() {
-                    model_groups.insert(m.schema_name().to_owned(), "models.ts (root shared)".to_owned());
-                }
-            }
-            for g in f.groups() {
-                if g.parent().is_none() {
-                    continue;
-                }
-                let gpath = g.path().map(|n| n.camel()).collect::<Vec<_>>().join("/");
-                for m in g.models() {
-                    model_groups.insert(m.schema_name().to_owned(), format!("{gpath}/models.ts"));
-                }
-            }
-        }
-
         Ok(Self {
             raw_doc,
+            normalized_doc,
+            raw_len,
+            has_legacy_ext,
             nodes,
             operations,
             ops_by_group_method,
             schemas_by_norm,
             paths_by_group,
-            model_groups,
+            model_groups: HashMap::new(),
             schema_props,
             parse_ms,
         })
+    }
+
+    /// Populates model scope mapping once [`Forge`] has been constructed from the baseline.
+    pub fn populate_model_groups(&mut self, forge: &Forge) {
+        self.model_groups.clear();
+        if let Some(root) = forge.groups().next() {
+            for m in root.models() {
+                self.model_groups
+                    .insert(m.schema_name().to_owned(), "models.ts (root shared)".to_owned());
+            }
+        }
+        for g in forge.groups() {
+            if g.parent().is_none() {
+                continue;
+            }
+            let gpath = g.path().map(|n| n.camel()).collect::<Vec<_>>().join("/");
+            for m in g.models() {
+                self.model_groups
+                    .insert(m.schema_name().to_owned(), format!("{gpath}/models.ts"));
+            }
+        }
+    }
+
+    /// Serializes `normalized_doc` into a single pre-sized buffer without geometric reallocations.
+    pub fn serialize_normalized(&self) -> Result<String, String> {
+        let mut buf = Vec::with_capacity(self.raw_len + 1024);
+        serde_json::to_writer(&mut buf, &self.normalized_doc)
+            .map_err(|e| format!("Failed to serialize normalized baseline: {e}"))?;
+        String::from_utf8(buf).map_err(|e| format!("Invalid UTF-8 in serialized baseline: {e}"))
     }
 
     /// Resolves a `"group:<name>"` or `"file:<path>"` selector against `paths_by_group`,
@@ -707,11 +872,9 @@ pub fn apply_replacement_patch(
     let Some(patch_obj) = patch_val.as_object_mut() else {
         return Err("Replacement JSON must be a JSON object.".to_owned());
     };
-
-    let mut diagnostics = Vec::new();
-    let mut doc = baseline.raw_doc.clone();
+    let mut doc = baseline.normalized_doc.clone();
+    let mut diagnostics: Vec<ArenaDiagnostic> = Vec::new();
     let hint = target_key_hint.trim();
-
     let has_openapi = patch_obj.contains_key("openapi");
     let has_paths = patch_obj.contains_key("paths");
     let has_components = patch_obj.contains_key("components");
@@ -869,7 +1032,7 @@ pub fn apply_replacement_patch(
         if let Some(Value::Object(cmds)) = patch_obj.remove("x-forge-commands") {
             let doc_cmds = doc.commands.get_or_insert_with(BTreeMap::new);
             for (k, v) in cmds {
-                if let Ok(rv) = serde_json::value::to_raw_value(&v) {
+                if let Ok(rv) = SharedRawValue::from_value(&v) {
                     doc_cmds.insert(k, rv);
                 }
             }
@@ -883,6 +1046,7 @@ pub fn apply_replacement_patch(
             detected_kind,
             target_summary,
             patched_json,
+            pre_normalized: false,
             diagnostics,
         });
     } else if has_paths || has_components || has_commands || !removed_paths.is_empty() || !removed_schemas.is_empty() {
@@ -906,7 +1070,7 @@ pub fn apply_replacement_patch(
             parts.push(format!("{} command group(s)", cmds.len()));
             for (k, v) in cmds {
                 let doc_cmds = doc.commands.get_or_insert_with(BTreeMap::new);
-                if let Ok(rv) = serde_json::value::to_raw_value(&v) {
+                if let Ok(rv) = SharedRawValue::from_value(&v) {
                     doc_cmds.insert(k, rv);
                 }
             }
@@ -1118,15 +1282,25 @@ pub fn apply_replacement_patch(
         &mut diagnostics,
     );
 
-    // Apply patched paths and schemas into `doc` using `RawValue`
+    // Apply patched paths and schemas into `doc` (normalizing only the newly patched fragments)
     for (k, v) in &patched_paths {
-        let rv = serde_json::value::to_raw_value(v).map_err(|e| format!("Failed to serialize path {k}: {e}"))?;
+        let raw_s = serde_json::to_string(v).map_err(|e| format!("Failed to serialize path {k}: {e}"))?;
+        let final_s = match crate::normalize::normalize_path_item_raw(&raw_s)? {
+            Some(norm_s) => norm_s,
+            None => raw_s,
+        };
+        let rv = SharedRawValue::from_string(final_s).map_err(|e| format!("Failed to wrap path {k}: {e}"))?;
         doc.paths.insert(k.clone(), rv);
     }
     if !patched_schemas.is_empty() {
         let comp = doc.components.get_or_insert_with(FastComponents::default);
         for (k, v) in &patched_schemas {
-            let rv = serde_json::value::to_raw_value(v).map_err(|e| format!("Failed to serialize schema {k}: {e}"))?;
+            let raw_s = serde_json::to_string(v).map_err(|e| format!("Failed to serialize schema {k}: {e}"))?;
+            let final_s = match crate::normalize::normalize_schema_raw(&raw_s)? {
+                Some(norm_s) => norm_s,
+                None => raw_s,
+            };
+            let rv = SharedRawValue::from_string(final_s).map_err(|e| format!("Failed to wrap schema {k}: {e}"))?;
             comp.schemas.insert(k.clone(), rv);
         }
     }
@@ -1136,20 +1310,17 @@ pub fn apply_replacement_patch(
         check_unresolved_refs(v, &doc, &format!("/paths/{}", escape_ptr(k)), &mut diagnostics);
     }
     for (k, v) in &patched_schemas {
-        check_unresolved_refs(
-            v,
-            &doc,
-            &format!("/components/schemas/{}", escape_ptr(k)),
-            &mut diagnostics,
-        );
+        check_unresolved_refs(v, &doc, &format!("#/components/schemas/{}", escape_ptr(k)), &mut diagnostics);
     }
 
-    let patched_json = serde_json::to_string(&doc).map_err(|e| format!("Failed to assemble patched spec: {e}"))?;
-
+    let mut out_buf = Vec::with_capacity(baseline.raw_len + replacement_str.len() + 1024);
+    serde_json::to_writer(&mut out_buf, &doc).map_err(|e| format!("Failed to assemble patched spec: {e}"))?;
+    let patched_json = String::from_utf8(out_buf).map_err(|e| format!("Invalid UTF-8 in patched spec: {e}"))?;
     Ok(PatchOutcome {
         detected_kind,
         target_summary,
         patched_json,
+        pre_normalized: true,
         diagnostics,
     })
 }
@@ -1439,7 +1610,7 @@ fn rewrite_doc_schema_ref(doc: &mut FastOpenApiDoc, old_key: &str, new_key: &str
     };
     for rv in doc.paths.values_mut() {
         if rv.get().contains(&needle)
-            && let Ok(updated) = RawValue::from_string(rv.get().replace(&needle, &replacement))
+            && let Ok(updated) = SharedRawValue::from_string(rv.get().replace(&needle, &replacement))
         {
             *rv = updated;
         }
@@ -1447,7 +1618,7 @@ fn rewrite_doc_schema_ref(doc: &mut FastOpenApiDoc, old_key: &str, new_key: &str
     if let Some(comp) = &mut doc.components {
         for rv in comp.schemas.values_mut() {
             if rv.get().contains(&needle)
-                && let Ok(updated) = RawValue::from_string(rv.get().replace(&needle, &replacement))
+                && let Ok(updated) = SharedRawValue::from_string(rv.get().replace(&needle, &replacement))
             {
                 *rv = updated;
             }
@@ -1904,6 +2075,9 @@ fn collect_full_spec_diagnostics(spec_val: &Value, spec_json: &str, diagnostics:
         .unwrap_or_default();
     let empty_baseline = BaselineState {
         raw_doc: FastOpenApiDoc::default(),
+        normalized_doc: FastOpenApiDoc::default(),
+        raw_len: 0,
+        has_legacy_ext: false,
         nodes: Vec::new(),
         operations: Vec::new(),
         ops_by_group_method: HashMap::new(),

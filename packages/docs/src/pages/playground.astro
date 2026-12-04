@@ -18,12 +18,21 @@ const playgroundMarkup = bodyMatch[1]
 const assetBase = withBase("/playground", import.meta.env.BASE_URL);
 const styleHref = `${assetBase}/style.css`;
 const appScriptSrc = `${assetBase}/app.js`;
+const wasmHref = `${assetBase}/forge_web_wasm.wasm`;
 ---
 
 <BaseLayout
   title="Playground"
   description="Interactive OpenAPI 3.x compiler, SDK and CLI diff explorer, and TypeScript/CLI sandbox for Forge."
-  head={[{ tag: "link", attrs: { rel: "stylesheet", href: styleHref } }]}
+  head={[
+    { tag: "link", attrs: { rel: "preconnect", href: "https://raw.githubusercontent.com", crossorigin: "anonymous" } },
+    {
+      tag: "link",
+      attrs: { rel: "preload", href: wasmHref, as: "fetch", type: "application/wasm", crossorigin: "anonymous" },
+    },
+    { tag: "link", attrs: { rel: "preload", href: appScriptSrc, as: "script" } },
+    { tag: "link", attrs: { rel: "stylesheet", href: styleHref } },
+  ]}
 >
   <div class="forge-playground-page-shell flex flex-col min-h-screen">
     <Header showSidebar={false} />
