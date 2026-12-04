@@ -818,7 +818,15 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
   }
 }
 
+const allowedWorkerOrigins = ['', self.location.origin];
+
 workerScope.onmessage = (ev: MessageEvent<WorkerRequest>) => {
+  if (ev.source !== null) {
+    return;
+  }
+  if (!allowedWorkerOrigins.includes(ev.origin)) {
+    return;
+  }
   const msg = ev.data;
   if (msg.type === 'init') {
     void ensureWasmInitialized(msg.wasmUrl, msg.wasmModule).then(
