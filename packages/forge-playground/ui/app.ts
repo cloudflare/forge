@@ -122,11 +122,15 @@ const STANDALONE_STARTER_SPEC = JSON.stringify(
   2,
 );
 
+declare const __PLAYGROUND_LIVE_BASELINE_URL__: string;
+const LIVE_CLOUDFLARE_BASELINE_URL =
+  typeof __PLAYGROUND_LIVE_BASELINE_URL__ === 'string' ? __PLAYGROUND_LIVE_BASELINE_URL__ : '';
+const LIVE_BASELINE_TIMEOUT_MS = 10_000;
+
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
 let compiledWasmModulePromise: Promise<WebAssembly.Module> | null = null;
-let cachedCloudflareBaselineBytes: Uint8Array | null = null;
-
+let cachedCloudflareBaseline: { bytes: Uint8Array; label: string } | null = null;
 function loadPlaygroundWasmModule(): Promise<WebAssembly.Module> {
   if (!compiledWasmModulePromise) {
     compiledWasmModulePromise = fetch(resolvePlaygroundAssetUrl('forge_web_wasm.wasm'))
@@ -329,16 +333,66 @@ class PlaygroundApp {
     );
   }
 
-  private async fetchAndLoadRemoteOrCloudflareBaseline(seq: number): Promise<boolean> {
-    this.setStatus(
-      this.baselineMode === 'cloudflare'
-        ? 'Loading public Cloudflare api-schemas baseline (openapi.baseline.json.gz)...'
-        : `Loading custom baseline (${this.baselineMode})...`,
-      true,
-    );
-    const t0 = performance.now();
+  private async fetchLiveCloudflareBaselineBytes(seq: number): Promise<Uint8Array | null> {
+    const ac = new AbortController();
+    const onLifecycleAbort = () => ac.abort();
+    this.lifecycleAbort.signal.addEventListener('abort', onLifecycleAbort, { once: true });
+    const timer = window.setTimeout(() => ac.abort(), LIVE_BASELINE_TIMEOUT_MS);
+    try {
+      const resp = await fetch(LIVE_CLOUDFLARE_BASELINE_URL, { signal: ac.signal });
+      if (this.lifecycleAbort.signal.aborted || seq !== this.asyncLoadSeq) {
+        return null;
+      }
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
+      }
+      const bytes = new Uint8Array(await resp.arrayBuffer());
+      if (this.lifecycleAbort.signal.aborted || seq !== this.asyncLoadSeq) {
+        return null;
+      }
+      return bytes;
+    } finally {
+      window.clearTimeout(timer);
+      this.lifecycleAbort.signal.removeEventListener('abort', onLifecycleAbort);
+    }
+  }
+
+  private async fetchBundledCloudflareBaselineBytes(seq: number): Promise<Uint8Array | null> {
+    const gzResp = await fetch(resolvePlaygroundAssetUrl('openapi.baseline.json.gz'), {
+      signal: this.lifecycleAbort.signal,
+    });
+    if (this.lifecycleAbort.signal.aborted || seq !== this.asyncLoadSeq) {
+      return null;
+    }
+    if (!gzResp.ok) {
+      throw new Error(`Failed to fetch openapi.baseline.json.gz: ${gzResp.status}`);
+    }
+    const contentEncoding = (gzResp.headers.get('content-encoding') ?? '').toLowerCase();
     let specBytes: Uint8Array;
+    if (contentEncoding.includes('gzip')) {
+      specBytes = new Uint8Array(await gzResp.arrayBuffer());
+    } else if (typeof DecompressionStream !== 'undefined') {
+      const rawBytes = new Uint8Array(await gzResp.arrayBuffer());
+      if (rawBytes[0] === 0x1f && rawBytes[1] === 0x8b && gzResp.body) {
+        const ds = new DecompressionStream('gzip');
+        const stream = new Blob([rawBytes]).stream().pipeThrough(ds);
+        specBytes = new Uint8Array(await new Response(stream).arrayBuffer());
+      } else {
+        specBytes = rawBytes;
+      }
+    } else {
+      specBytes = new Uint8Array(await gzResp.arrayBuffer());
+    }
+    if (this.lifecycleAbort.signal.aborted || seq !== this.asyncLoadSeq) {
+      return null;
+    }
+    return specBytes;
+  }
+
+  private async fetchAndLoadRemoteOrCloudflareBaseline(seq: number): Promise<boolean> {
     if (this.baselineMode !== 'cloudflare') {
+      this.setStatus(`Loading custom baseline (${this.baselineMode})...`, true);
+      const t0 = performance.now();
       this.baselineLabel = `Custom Baseline (${this.baselineMode})`;
       const resp = await fetch(this.baselineMode);
       if (seq !== this.asyncLoadSeq) {
@@ -356,44 +410,66 @@ class PlaygroundApp {
       this.baselineLabel = fetchedTitle
         ? `Custom Baseline (${fetchedTitle})`
         : `Custom Baseline (${this.baselineMode})`;
-      specBytes = utf8Encoder.encode(JSON.stringify(parsed));
-    } else {
-      this.baselineLabel = 'Cloudflare api-schemas Baseline';
-      if (cachedCloudflareBaselineBytes) {
-        specBytes = cachedCloudflareBaselineBytes;
-      } else {
-        const gzResp = await fetch(resolvePlaygroundAssetUrl('openapi.baseline.json.gz'));
-        if (seq !== this.asyncLoadSeq) {
+      const specBytes = utf8Encoder.encode(JSON.stringify(parsed));
+      const fetchMs = Math.round(performance.now() - t0);
+      await this.loadBaselineBytes(specBytes, fetchMs);
+      return seq === this.asyncLoadSeq;
+    }
+
+    if (cachedCloudflareBaseline) {
+      this.baselineLabel = cachedCloudflareBaseline.label;
+      await this.loadBaselineBytes(cachedCloudflareBaseline.bytes, 0);
+      return seq === this.asyncLoadSeq;
+    }
+
+    if (LIVE_CLOUDFLARE_BASELINE_URL) {
+      this.setStatus('Fetching latest Cloudflare api-schemas baseline (main)...', true);
+      const tLive = performance.now();
+      try {
+        const liveBytes = await this.fetchLiveCloudflareBaselineBytes(seq);
+        if (!liveBytes) {
           return false;
         }
-        if (!gzResp.ok) {
-          throw new Error(`Failed to fetch openapi.baseline.json.gz: ${gzResp.status}`);
-        }
-        const contentEncoding = (gzResp.headers.get('content-encoding') ?? '').toLowerCase();
-        if (contentEncoding.includes('gzip')) {
-          specBytes = new Uint8Array(await gzResp.arrayBuffer());
-        } else if (typeof DecompressionStream !== 'undefined') {
-          const rawBytes = new Uint8Array(await gzResp.arrayBuffer());
-          if (rawBytes[0] === 0x1f && rawBytes[1] === 0x8b && gzResp.body) {
-            const ds = new DecompressionStream('gzip');
-            const stream = new Blob([rawBytes]).stream().pipeThrough(ds);
-            specBytes = new Uint8Array(await new Response(stream).arrayBuffer());
-          } else {
-            specBytes = rawBytes;
-          }
-        } else {
-          specBytes = new Uint8Array(await gzResp.arrayBuffer());
-        }
-        if (seq !== this.asyncLoadSeq) {
+        this.baselineLabel = 'Cloudflare api-schemas (live)';
+        const fetchMs = Math.round(performance.now() - tLive);
+        await this.loadBaselineBytes(liveBytes, fetchMs);
+        if (this.lifecycleAbort.signal.aborted || seq !== this.asyncLoadSeq) {
           return false;
         }
-        cachedCloudflareBaselineBytes = specBytes;
+        if (this.currentResult?.okForge) {
+          cachedCloudflareBaseline = { bytes: liveBytes, label: this.baselineLabel };
+          return true;
+        }
+        console.warn(
+          '[forge-playground] Live Cloudflare api-schemas baseline failed to parse; falling back to bundled snapshot.',
+        );
+      } catch (err) {
+        if (this.lifecycleAbort.signal.aborted || seq !== this.asyncLoadSeq) {
+          return false;
+        }
+        console.warn(
+          '[forge-playground] Could not fetch live Cloudflare api-schemas baseline; falling back to bundled snapshot:',
+          err,
+        );
       }
     }
 
-    const fetchMs = Math.round(performance.now() - t0);
-    await this.loadBaselineBytes(specBytes, fetchMs);
-    return seq === this.asyncLoadSeq;
+    this.setStatus('Loading bundled Cloudflare api-schemas baseline (openapi.baseline.json.gz)...', true);
+    const tBundled = performance.now();
+    const bundledBytes = await this.fetchBundledCloudflareBaselineBytes(seq);
+    if (!bundledBytes) {
+      return false;
+    }
+    this.baselineLabel = LIVE_CLOUDFLARE_BASELINE_URL
+      ? 'Cloudflare api-schemas (bundled)'
+      : 'Cloudflare api-schemas Baseline';
+    const fetchMs = Math.round(performance.now() - tBundled);
+    await this.loadBaselineBytes(bundledBytes, fetchMs);
+    if (this.lifecycleAbort.signal.aborted || seq !== this.asyncLoadSeq) {
+      return false;
+    }
+    cachedCloudflareBaseline = { bytes: bundledBytes, label: this.baselineLabel };
+    return true;
   }
 
   private shouldApplyQueryUrlParams(state: ShareableState | null): boolean {
