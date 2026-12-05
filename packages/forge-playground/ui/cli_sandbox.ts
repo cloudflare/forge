@@ -1230,12 +1230,17 @@ export class CliSandboxService {
     return this.draftBeforeHistory;
   }
 
-  resolveGroupForFile(selectedFilePath: string | null, targetHint: string): CliGroupNode | null {
+  resolveGroupForFile(
+    selectedFilePath: string | null,
+    targetHint: string,
+    patchedApiPaths?: ReadonlySet<string>,
+    changedFiles?: ReadonlySet<string>,
+  ): CliGroupNode | null {
     if (!this.rootNode) {
       return null;
     }
     if (selectedFilePath) {
-      const clean = selectedFilePath.replace(/^(?:\.\/)?src\//, '');
+      const clean = selectedFilePath.replace(/^\/?(?:src\/)?/, '');
       const slashIdx = clean.lastIndexOf('/');
       const dir = slashIdx > 0 ? clean.slice(0, slashIdx) : '';
       const matched = this.groupByDir.get(dir);
@@ -1247,6 +1252,28 @@ export class CliSandboxService {
       const found = this.findGroupByPathHint(this.rootNode, targetHint);
       if (found) {
         return found;
+      }
+    }
+    if (patchedApiPaths && patchedApiPaths.size > 0) {
+      for (const apiPath of patchedApiPaths) {
+        const found = this.findGroupByPathHint(this.rootNode, apiPath);
+        if (found) {
+          return found;
+        }
+      }
+    }
+    if (changedFiles && changedFiles.size > 0) {
+      for (const changedPath of changedFiles) {
+        if (changedPath === 'src/root/cli.ts' || changedPath === 'src/index.ts') {
+          continue;
+        }
+        const clean = changedPath.replace(/^\/?(?:src\/)?/, '');
+        const slashIdx = clean.lastIndexOf('/');
+        const dir = slashIdx > 0 ? clean.slice(0, slashIdx) : '';
+        const matched = this.groupByDir.get(dir);
+        if (matched && (dir !== '' || matched.getCommands().length > 0)) {
+          return matched;
+        }
       }
     }
     for (const child of this.rootNode.children) {
@@ -1305,8 +1332,9 @@ export class CliSandboxService {
     selectedFilePath: string | null,
     targetHint: string,
     patchedApiPaths?: ReadonlySet<string>,
+    changedFiles?: ReadonlySet<string>,
   ): ReadonlyArray<CliCommandSpec> {
-    const group = this.resolveGroupForFile(selectedFilePath, targetHint);
+    const group = this.resolveGroupForFile(selectedFilePath, targetHint, patchedApiPaths, changedFiles);
     if (!group) {
       return [];
     }
@@ -1355,7 +1383,7 @@ export class CliSandboxService {
     if (!this.rootNode) {
       return 'cf --help';
     }
-    const group = this.resolveGroupForFile(selectedFilePath, targetHint);
+    const group = this.resolveGroupForFile(selectedFilePath, targetHint, patchedApiPaths, changedFilePaths);
     if (!group) {
       return 'cf --help';
     }
@@ -1403,7 +1431,7 @@ export class CliSandboxService {
     patchedApiPaths?: ReadonlySet<string>,
     forceReset = false,
   ): string {
-    const group = this.resolveGroupForFile(selectedFilePath, targetHint);
+    const group = this.resolveGroupForFile(selectedFilePath, targetHint, patchedApiPaths, changedFilePaths);
     const patchSig = patchedApiPaths && patchedApiPaths.size > 0 ? [...patchedApiPaths].sort().join(',') : '';
     const groupKey = `${group ? group.groupDir : ''}|${targetHint}|${patchSig}`;
     if (!forceReset && this.commandText.trim() !== '') {

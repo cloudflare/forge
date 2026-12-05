@@ -782,11 +782,7 @@ fn mirror_command_patch(base_entry: &Value, patch_entry: &Value) -> Option<Value
             out.insert(k.clone(), bv.clone());
         }
     }
-    if out.is_empty() {
-        None
-    } else {
-        Some(Value::Object(out))
-    }
+    if out.is_empty() { None } else { Some(Value::Object(out)) }
 }
 
 fn resolve_command_value(raw_cmds: &BTreeMap<String, SharedRawValue>, path: &str) -> Option<Value> {
@@ -808,11 +804,7 @@ fn resolve_command_value(raw_cmds: &BTreeMap<String, SharedRawValue>, path: &str
     None
 }
 
-fn mirror_deleted_command_path(
-    raw_cmds: &BTreeMap<String, SharedRawValue>,
-    out: &mut Map<String, Value>,
-    path: &str,
-) {
+fn mirror_deleted_command_path(raw_cmds: &BTreeMap<String, SharedRawValue>, out: &mut Map<String, Value>, path: &str) {
     let Some(leaf) = resolve_command_value(raw_cmds, path) else {
         return;
     };
@@ -2385,18 +2377,48 @@ fn resolve_bundle_schema_target(
         .and_then(|c| find_existing_prefixed_schema_key(&c.schemas, schema_prefix, s_name))
 }
 
+fn is_openapi_map_container_key(key: &str) -> bool {
+    matches!(
+        key,
+        "properties"
+            | "patternProperties"
+            | "dependentSchemas"
+            | "$defs"
+            | "definitions"
+            | "schemas"
+            | "parameters"
+            | "responses"
+            | "requestBodies"
+            | "headers"
+            | "pathItems"
+            | "paths"
+            | "content"
+            | "encoding"
+            | "examples"
+    )
+}
+
 fn is_literal_openapi_value_key(key: &str, parent_key: Option<&str>) -> bool {
-    matches!(key, "const" | "enum" | "example")
-        || (key == "default" && parent_key != Some("responses"))
-        || (key == "value" && parent_key == Some("examples_item"))
+    if parent_key.is_some_and(is_openapi_map_container_key) {
+        return false;
+    }
+    if parent_key == Some("examples_item") {
+        return key == "value";
+    }
+    matches!(key, "const" | "enum" | "example" | "default")
 }
 
 fn next_parent_key<'a>(key: &'a str, parent_key: Option<&str>) -> Option<&'a str> {
     if parent_key == Some("examples") {
-        Some("examples_item")
-    } else {
-        Some(key)
+        return Some("examples_item");
     }
+    if parent_key.is_some_and(is_openapi_map_container_key) || parent_key == Some("examples_item") {
+        return None;
+    }
+    if is_openapi_map_container_key(key) {
+        return Some(key);
+    }
+    None
 }
 
 fn rewrite_bundle_schema_refs(
@@ -2426,7 +2448,8 @@ fn rewrite_bundle_schema_refs_inner(
                 }
             }
             let mut handled_discriminator = false;
-            if let Some(Value::Object(disc)) = map.get_mut("discriminator")
+            if !parent_key.is_some_and(is_openapi_map_container_key)
+                && let Some(Value::Object(disc)) = map.get_mut("discriminator")
                 && disc.get("propertyName").and_then(|v| v.as_str()).is_some()
             {
                 handled_discriminator = true;
@@ -2434,7 +2457,8 @@ fn rewrite_bundle_schema_refs_inner(
                     for target_val in mapping.values_mut() {
                         if let Some(target) = target_val.as_str()
                             && let Some((s_name, is_ptr)) = parse_discriminator_schema_target(target)
-                            && let Some(resolved) = resolve_bundle_schema_target(&s_name, schema_prefix, rename_map, doc)
+                            && let Some(resolved) =
+                                resolve_bundle_schema_target(&s_name, schema_prefix, rename_map, doc)
                         {
                             *target_val = Value::String(format_discriminator_schema_target(&resolved, is_ptr));
                         }
@@ -2456,6 +2480,9 @@ fn rewrite_bundle_schema_refs_inner(
             }
         }
         Value::Array(arr) => {
+            if parent_key == Some("examples") {
+                return;
+            }
             for v in arr {
                 rewrite_bundle_schema_refs_inner(v, schema_prefix, rename_map, doc, None);
             }
@@ -2554,6 +2581,9 @@ fn inline_non_schema_component_refs(
             }
         }
         Value::Array(arr) => {
+            if parent_key == Some("examples") {
+                return;
+            }
             for v in arr {
                 inline_non_schema_component_refs(
                     v,
@@ -2626,7 +2656,8 @@ fn check_unresolved_refs_inner(
                 }
             }
             let mut handled_discriminator = false;
-            if let Some(Value::Object(disc)) = map.get("discriminator")
+            if !parent_key.is_some_and(is_openapi_map_container_key)
+                && let Some(Value::Object(disc)) = map.get("discriminator")
                 && disc.get("propertyName").and_then(|v| v.as_str()).is_some()
             {
                 handled_discriminator = true;
@@ -2684,6 +2715,9 @@ fn check_unresolved_refs_inner(
             }
         }
         Value::Array(arr) => {
+            if parent_key == Some("examples") {
+                return;
+            }
             for (i, v) in arr.iter().enumerate() {
                 check_unresolved_refs_inner(v, doc, &format!("{ptr}/{i}"), diagnostics, None);
             }
@@ -2840,13 +2874,10 @@ fn synthesize_combined_path_item(
                 let base_is_precombined_stub = combined_item.get(m).is_some()
                     && (bop.get("x-fern-ignore").and_then(Value::as_bool) == Some(true)
                         || bop.get("x-forge-skip").and_then(Value::as_bool) == Some(true));
-                let orig_is_skip_stub = account_item
-                    .get(m)
-                    .and_then(Value::as_object)
-                    .is_some_and(|op| {
-                        op.get("x-forge-skip").and_then(Value::as_bool) == Some(true)
-                            || op.get("x-fern-ignore").and_then(Value::as_bool) == Some(true)
-                    });
+                let orig_is_skip_stub = account_item.get(m).and_then(Value::as_object).is_some_and(|op| {
+                    op.get("x-forge-skip").and_then(Value::as_bool) == Some(true)
+                        || op.get("x-fern-ignore").and_then(Value::as_bool) == Some(true)
+                });
                 if !base_is_precombined_stub || !orig_is_skip_stub {
                     combined_item.remove(m);
                 }
@@ -2860,18 +2891,12 @@ fn synthesize_combined_path_item(
         combined_item.insert(k.clone(), v.clone());
     }
     if let Some(Value::String(desc)) = combined_item.get("description").cloned() {
-        combined_item.insert(
-            "description".to_owned(),
-            Value::String(rewrite_account_zone_doc(&desc)),
-        );
+        combined_item.insert("description".to_owned(), Value::String(rewrite_account_zone_doc(&desc)));
     }
     if let Some(params) = combined_item.get_mut("parameters") {
         rename_account_params_for_combined(doc, params, account_id);
     }
-    let op_id_path = combined_path
-        .replace('{', "")
-        .replace('}', "")
-        .replace('/', "_");
+    let op_id_path = combined_path.replace('{', "").replace('}', "").replace('/', "_");
     let mut synthesized_methods = Vec::new();
     for &m in COMBINED_ROUTE_METHODS {
         let Some(Value::Object(orig_op)) = account_item.get(m) else {
@@ -4051,6 +4076,10 @@ pub fn extract_baseline_counterpart_json(baseline: &BaselineState, patch_str: &s
 }
 
 fn unprefix_schema_refs(val: &mut Value, prefix_underscore: &str) {
+    unprefix_schema_refs_inner(val, prefix_underscore, None);
+}
+
+fn unprefix_schema_refs_inner(val: &mut Value, prefix_underscore: &str, parent_key: Option<&str>) {
     match val {
         Value::Object(map) => {
             if let Some(Value::String(r)) = map.get_mut("$ref")
@@ -4060,36 +4089,42 @@ fn unprefix_schema_refs(val: &mut Value, prefix_underscore: &str) {
                 *r = format!("#/components/schemas/{stripped}");
             }
             let mut handled_discriminator = false;
-            if let Some(Value::Object(disc)) = map.get_mut("discriminator")
+            if !parent_key.is_some_and(is_openapi_map_container_key)
+                && let Some(Value::Object(disc)) = map.get_mut("discriminator")
                 && disc.get("propertyName").and_then(|v| v.as_str()).is_some()
             {
                 handled_discriminator = true;
                 if let Some(Value::Object(mapping)) = disc.get_mut("mapping") {
                     for target_val in mapping.values_mut() {
-                        if let Value::String(target) = target_val
+                        if let Some(target) = target_val.as_str()
                             && let Some((s_name, is_ptr)) = parse_discriminator_schema_target(target)
                             && let Some(stripped) = s_name.strip_prefix(prefix_underscore)
                         {
-                            *target = format_discriminator_schema_target(stripped, is_ptr);
+                            *target_val = Value::String(format_discriminator_schema_target(stripped, is_ptr));
                         }
                     }
                 }
-                if let Some(Value::String(target)) = disc.get_mut("defaultMapping")
+                if let Some(target_val) = disc.get_mut("defaultMapping")
+                    && let Some(target) = target_val.as_str()
                     && let Some((s_name, is_ptr)) = parse_discriminator_schema_target(target)
                     && let Some(stripped) = s_name.strip_prefix(prefix_underscore)
                 {
-                    *target = format_discriminator_schema_target(stripped, is_ptr);
+                    *target_val = Value::String(format_discriminator_schema_target(stripped, is_ptr));
                 }
             }
             for (k, v) in map.iter_mut() {
-                if !(handled_discriminator && k == "discriminator") {
-                    unprefix_schema_refs(v, prefix_underscore);
+                if (handled_discriminator && k == "discriminator") || is_literal_openapi_value_key(k, parent_key) {
+                    continue;
                 }
+                unprefix_schema_refs_inner(v, prefix_underscore, next_parent_key(k, parent_key));
             }
         }
         Value::Array(arr) => {
+            if parent_key == Some("examples") {
+                return;
+            }
             for v in arr {
-                unprefix_schema_refs(v, prefix_underscore);
+                unprefix_schema_refs_inner(v, prefix_underscore, None);
             }
         }
         _ => {}
