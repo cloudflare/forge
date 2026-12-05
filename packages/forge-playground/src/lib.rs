@@ -330,7 +330,9 @@ pub unsafe extern "C" fn forge_load_baseline(
             (Ok(forge), false) => Some(run_builtin_plugin(forge, plugin_id)),
             _ => None,
         };
-        let needs_collision_isolation = forge_res.is_err() || matches!(initial_plugin_res, Some(Err(_)));
+        let has_schema_collisions = state.schemas_by_norm.values().any(|ks| ks.len() > 1);
+        let needs_collision_isolation =
+            has_schema_collisions || forge_res.is_err() || matches!(initial_plugin_res, Some(Err(_)));
         if needs_collision_isolation {
             let isolated = state.sanitize_upstream_schema_collisions();
             if !isolated.is_empty()

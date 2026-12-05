@@ -1065,3 +1065,438 @@ fn test_round14_discriminator_mapping_and_default_mapping_rewriting() {
         "Expected UNRESOLVED_SCHEMA_REF for broken discriminator mapping, got: {broken_str}"
     );
 }
+
+#[test]
+fn test_round15_account_or_zone_counterpart_superseding_and_separator_prefixed_schemas() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let baseline = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Cloudflare API", "version": "4.0.0"},
+      "paths": {
+        "/{account_or_zone}/{account_or_zone_id}/widgets": {
+          "get": {
+            "operationId": "generated:get:/account_or_zone/account_or_zone_id/widgets",
+            "x-forge-group-name": "widgets",
+            "x-forge-method-name": "list",
+            "parameters": [
+              {"name": "account_or_zone", "in": "path", "required": true, "schema": {"type": "string", "enum": ["accounts", "zones"]}},
+              {"name": "account_or_zone_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"$ref": "#/components/schemas/resource-sharing_share_object"}
+                  }
+                }
+              }
+            }
+          },
+          "delete": {
+            "operationId": "generated:delete:/account_or_zone/account_or_zone_id/widgets",
+            "x-forge-group-name": "widgets",
+            "x-forge-method-name": "purge",
+            "parameters": [
+              {"name": "account_or_zone", "in": "path", "required": true, "schema": {"type": "string", "enum": ["accounts", "zones"]}},
+              {"name": "account_or_zone_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "responses": {
+              "200": {"description": "deleted"}
+            }
+          }
+        },
+        "/accounts/{account_id}/widgets": {
+          "get": {
+            "operationId": "widgets-for-an-account-list",
+            "x-forge-skip": true,
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        },
+        "/zones/{zone_id}/widgets": {
+          "get": {
+            "operationId": "widgets-for-a-zone-list",
+            "x-forge-skip": true,
+            "parameters": [{"name": "zone_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "resource-sharing_share_object": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "string"}
+            }
+          },
+          "resource-sharing_obsolete_item": {
+            "type": "object",
+            "properties": {
+              "legacy": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    }"##;
+
+    let ok_base = unsafe { forge_load_baseline(baseline.as_ptr(), baseline.len(), PLUGIN_TS, 0) };
+    assert_eq!(
+        ok_base, 1,
+        "Baseline with combined account_or_zone route should load cleanly"
+    );
+
+    // 1. Concrete /accounts/{account_id}/widgets in a bundle supersedes matching GET on /(account_or_zone)
+    // while preserving untouched DELETE (purge), and resolves hyphen-prefixed resource-sharing_* schemas.
+    let bundle_patch = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Resource Sharing", "version": "1.0.0", "x-public-prefix": "resource-sharing"},
+      "x-forge-delete-schemas": ["obsolete_item"],
+      "paths": {
+        "/accounts/{account_id}/widgets": {
+          "get": {
+            "operationId": "widgets-for-an-account-list",
+            "x-forge-group-name": "widgets",
+            "x-forge-method-name": "list",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"$ref": "#/components/schemas/share_object"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "share_object": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "string"},
+              "name": {"type": "string"}
+            }
+          }
+        }
+      }
+    }"##;
+
+    let extracted_ok =
+        unsafe { forge_extract_baseline_for_patch(bundle_patch.as_ptr(), bundle_patch.len(), std::ptr::null(), 0) };
+    assert_eq!(
+        extracted_ok, 1,
+        "Baseline counterpart extraction should resolve hyphen-prefixed schema"
+    );
+    let extracted_str =
+        unsafe { std::str::from_utf8(std::slice::from_raw_parts(forge_text_ptr(), forge_text_len())).unwrap() };
+    assert!(
+        extracted_str.contains("\"share_object\""),
+        "Expected unprefixed share_object in extracted baseline counterpart, got: {extracted_str}"
+    );
+
+    let ok_patch = unsafe {
+        forge_run_with_patch(
+            bundle_patch.as_ptr(),
+            bundle_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let arena_bytes = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let arena_str = String::from_utf8_lossy(arena_bytes);
+    assert_eq!(
+        ok_patch, 1,
+        "Bundle patching concrete /accounts route and hyphen-prefixed schema should compile cleanly: {arena_str}"
+    );
+    assert!(
+        !arena_str.contains("SDK_METHOD_CONFLICT") && !arena_str.contains("SCHEMA_NAME_CONFLICT"),
+        "Expected zero method or schema name conflicts, got: {arena_str}"
+    );
+    assert!(
+        arena_str.contains("purge("),
+        "Untouched purge operation on /(account_or_zone) route must remain in compiled SDK"
+    );
+
+    // 2. Genuine method collision on an unrelated path must still fail with SDK_METHOD_CONFLICT.
+    let real_collision = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Conflicting Widgets", "version": "1.0.0", "x-public-prefix": "widgets"},
+      "paths": {
+        "/accounts/{account_id}/other_widgets": {
+          "get": {
+            "operationId": "other-widgets-list",
+            "x-forge-group-name": "widgets",
+            "x-forge-method-name": "list",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      }
+    }"##;
+    let ok_collision = unsafe {
+        forge_run_with_patch(
+            real_collision.as_ptr(),
+            real_collision.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let col_bytes = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let col_str = String::from_utf8_lossy(col_bytes);
+    assert_eq!(
+        ok_collision, 0,
+        "Genuine method collision on non-counterpart path must fail"
+    );
+    assert!(
+        col_str.contains("SDK_METHOD_CONFLICT"),
+        "Expected SDK_METHOD_CONFLICT diagnostic, got: {col_str}"
+    );
+}
+
+#[test]
+fn test_round16_collision_isolation_across_initial_plugins_and_partial_openapi_inlining() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let colliding_base = r##"{
+      "openapi": "3.1.0",
+      "info": {"title": "Baseline With Schema Collision", "version": "1.0.0"},
+      "paths": {
+        "/zones": {
+          "get": {
+            "operationId": "listZones",
+            "x-forge-group-name": "zones",
+            "x-forge-method-name": "list",
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"$ref": "#/components/schemas/intel-sinkholes_common"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "intel-sinkholes_common": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}}
+          },
+          "intel-sinkholes_COMMON": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}}
+          }
+        }
+      }
+    }"##;
+
+    // Load baseline with PLUGIN_CF_CLI (4) first, matching browser startup, then switch to PLUGIN_TS (0).
+    let loaded_cli = unsafe { forge_load_baseline(colliding_base.as_ptr(), colliding_base.len(), PLUGIN_CF_CLI, 0) };
+    assert_eq!(
+        loaded_cli, 1,
+        "Baseline load under PLUGIN_CF_CLI must isolate schema collisions"
+    );
+
+    let ts_ok = unsafe { forge_run_with_patch(std::ptr::null(), 0, std::ptr::null(), 0, PLUGIN_TS, 0) };
+    let ts_bytes = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let ts_str = String::from_utf8_lossy(ts_bytes);
+    assert_eq!(
+        ts_ok, 1,
+        "Switching from PLUGIN_CF_CLI to PLUGIN_TS on baseline with isolated collision must succeed: {ts_str}"
+    );
+    assert!(
+        ts_str.contains("zones/models.ts")
+            && ts_str.contains("IntelSinkholesCommonUpstreamDup1")
+            && !ts_str.contains("SCHEMA_NAME_CONFLICT"),
+        "Expected generated TypeScript SDK files without SCHEMA_NAME_CONFLICT, got: {ts_str}"
+    );
+
+    // Partial OpenAPI delta (no top-level openapi version) with info, components.pathItems, and $ref sibling override.
+    let partial_patch = r##"{
+      "info": {"summary": "Updated summary", "description": "Updated description"},
+      "paths": {
+        "/zones/shared": {
+          "$ref": "#/components/pathItems/SharedZoneRoute",
+          "summary": "Overridden route summary"
+        }
+      },
+      "components": {
+        "parameters": {
+          "FilterParam": {"name": "filter", "in": "query", "schema": {"type": "string"}}
+        },
+        "pathItems": {
+          "SharedZoneRoute": {
+            "get": {
+              "operationId": "getSharedZone",
+              "x-forge-group-name": "zones",
+              "x-forge-method-name": "shared",
+              "parameters": [
+                {"$ref": "#/components/parameters/FilterParam", "description": "Sibling override description"}
+              ],
+              "responses": {"200": {"description": "ok"}}
+            }
+          }
+        }
+      }
+    }"##;
+    let partial_ok = unsafe {
+        forge_run_with_patch(
+            partial_patch.as_ptr(),
+            partial_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let partial_bytes = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let partial_str = String::from_utf8_lossy(partial_bytes);
+    assert_eq!(
+        partial_ok, 1,
+        "Partial OpenAPI patch with components.pathItems and $ref siblings should compile cleanly: {partial_str}"
+    );
+    assert!(
+        partial_str.contains("Sibling override description") && partial_str.contains("shared("),
+        "Expected inlined pathItems operation and preserved $ref sibling description, got: {partial_str}"
+    );
+}
+
+#[test]
+fn test_round17_cf_cli_intersection_enums_union_body_variants_and_non_json_bodies() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let spec = r##"{
+      "openapi": "3.1.0",
+      "info": {"title": "CLI Edge Cases", "version": "1.0.0"},
+      "paths": {
+        "/accounts/{account_id}/reports": {
+          "post": {
+            "operationId": "createReport",
+            "x-forge-group-name": "reports",
+            "x-forge-method-name": "create",
+            "parameters": [
+              {"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "required": ["act", "trademark_symbol"],
+                        "properties": {
+                          "act": {
+                            "allOf": [{"type": "string", "enum": ["dmca"]}, {"description": "DMCA act"}]
+                          },
+                          "trademark_symbol": {"type": "string"}
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": ["act", "urls"],
+                        "properties": {
+                          "act": {
+                            "allOf": [{"type": "string", "enum": ["phishing"]}, {"description": "Phishing act"}]
+                          },
+                          "urls": {"type": "array", "items": {"type": "string"}}
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            "responses": {"200": {"description": "ok"}}
+          }
+        },
+        "/accounts/{account_id}/loa_documents": {
+          "post": {
+            "operationId": "uploadLoa",
+            "x-forge-group-name": "loa",
+            "x-forge-method-name": "upload",
+            "parameters": [
+              {"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "multipart/form-data": {
+                  "schema": {
+                    "type": "object",
+                    "required": ["loa_document"],
+                    "properties": {
+                      "loa_document": {"type": "string", "format": "binary"}
+                    }
+                  }
+                }
+              }
+            },
+            "responses": {"200": {"description": "ok"}}
+          }
+        },
+        "/accounts/{account_id}/sql": {
+          "post": {
+            "operationId": "querySql",
+            "x-forge-group-name": "sql",
+            "x-forge-method-name": "query",
+            "parameters": [
+              {"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "requestBody": {
+              "required": true,
+              "content": {
+                "text/plain": {
+                  "schema": {"type": "string"}
+                }
+              }
+            },
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      }
+    }"##;
+
+    let cleared = unsafe { forge_load_baseline(std::ptr::null(), 0, PLUGIN_CF_CLI, 0) };
+    assert_eq!(cleared, 1);
+    let ok = unsafe { forge_run_with_patch(spec.as_ptr(), spec.len(), std::ptr::null(), 0, PLUGIN_CF_CLI, 0) };
+    let arena_bytes = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let arena_str = String::from_utf8_lossy(arena_bytes);
+    assert_eq!(ok, 1, "CLI edge-case spec should compile cleanly: {arena_str}");
+
+    // Shared union field `act` keeps demandOption: true and merges intersection enum choices.
+    assert!(
+        arena_str
+            .contains(".option('act', { type: 'string', choices: ['dmca', 'phishing'] as const, demandOption: true"),
+        "Expected merged intersection enum choices and demandOption: true on shared union field 'act', got: {arena_str}"
+    );
+    // Variant-specific required fields become optional in flat CLI flags.
+    assert!(
+        arena_str.contains(".option('trademark-symbol', { type: 'string', describe:")
+            && !arena_str.contains(".option('trademark-symbol', { type: 'string', demandOption: true"),
+        "Variant-only field 'trademark-symbol' must not set demandOption: true, got: {arena_str}"
+    );
+    // Multipart upload exposes --loa-document without a duplicate synthetic .option('body', ...) on yargs,
+    // while documenting --body [string] as raw payload override in help output.
+    assert!(
+        arena_str.contains(".option('loa-document', { type: 'string', demandOption: true")
+            && arena_str.contains("--body  [string] -- Raw request body payload"),
+        "Expected --loa-document required flag and --body  [string] help entry on multipart route, got: {arena_str}"
+    );
+    // Plain-text SQL body exposes required --body [string].
+    assert!(
+        arena_str.contains(".option('body', { type: 'string', demandOption: true"),
+        "Expected required string --body option for text/plain requestBody, got: {arena_str}"
+    );
+}
