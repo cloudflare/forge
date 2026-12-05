@@ -438,7 +438,7 @@ export class TsScratchpadService {
         const cached = this.snapshotCache.get(key);
         if (!nextGetter) {
           this.snapshotCache.delete(key);
-          this.fileVersions.set(key, (this.fileVersions.get(key) ?? 1) + 1);
+          this.fileVersions.delete(key);
           anyChanged = true;
         } else if (cached) {
           if (nextGetter() !== cached.text) {
@@ -451,7 +451,18 @@ export class TsScratchpadService {
           anyChanged = true;
         }
       }
+      for (const key of this.snapshotCache.keys()) {
+        if (key !== '/playground.ts' && key !== '/lib.d.ts' && !nextEntries.has(key)) {
+          this.snapshotCache.delete(key);
+        }
+      }
+      for (const key of this.fileVersions.keys()) {
+        if (key !== '/playground.ts' && key !== '/lib.d.ts' && !nextEntries.has(key)) {
+          this.fileVersions.delete(key);
+        }
+      }
       if (anyChanged) {
+        this.sdkEpoch++;
         this.playgroundVersion++;
       }
     }
@@ -459,6 +470,15 @@ export class TsScratchpadService {
     this.sdkEntries = nextEntries;
     this.prevNonUnchanged = currNonUnchanged;
     this.lastBaselineIdentity = baselineIdentity;
+  }
+
+  dispose(): void {
+    this.snapshotCache.clear();
+    this.fileVersions.clear();
+    this.sdkEntries.clear();
+    this.prevNonUnchanged.clear();
+    this.lastBaselineIdentity = undefined;
+    (this.ls as unknown as { dispose?: () => void }).dispose?.();
   }
 
   updateSdkFiles(files: Map<string, string>): void {

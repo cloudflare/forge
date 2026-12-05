@@ -27,7 +27,7 @@ import {
   renderGroupHelpText,
   tokenizeCommandLine,
 } from './cli_sandbox.ts';
-import { decodeShareHash, encodeShareHash, formatGitHubMarkdown, type ShareableState } from './share.ts';
+import { decodeShareHash, encodeShareHash, formatGitHubMarkdown, hasShareHash, type ShareableState } from './share.ts';
 import {
   buildDefaultScratchpadCode,
   highlightCodeLine,
@@ -137,6 +137,7 @@ class PlaygroundApp {
     findLineIndex: (needle: string, changedOnly: boolean) => number;
   } | null = null;
   private asyncLoadSeq = 0;
+  private nodeExtractSeq = 0;
   private activePluginId = PLUGIN_CF_CLI;
   private baselineMode: 'cloudflare' | 'none' | 'inline' | string = 'cloudflare';
   private customBaselineJson = '';
@@ -174,6 +175,7 @@ class PlaygroundApp {
   destroy(): void {
     this.asyncLoadSeq++;
     this.patchRunSeq++;
+    this.nodeExtractSeq++;
     if (this.patchDebounceTimer !== undefined) {
       clearTimeout(this.patchDebounceTimer);
     }
@@ -185,8 +187,11 @@ class PlaygroundApp {
     }
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
+    this.tsScratchpad?.dispose();
+    this.tsScratchpad = null;
     this.wasmWorker.setEventHandler(null);
     this.wasmWorker.cancelQueuedPatch();
+    this.wasmWorker.terminate();
     this.lifecycleAbort.abort();
   }
 
@@ -256,9 +261,12 @@ class PlaygroundApp {
       const urlParams = new URLSearchParams(window.location.search);
       const urlBaselineParam = urlParams.get('baseline');
       const hasUrlOverride = Boolean(urlParams.get('url') || urlParams.get('before') || urlParams.get('after'));
-      const initialHashState = await decodeShareHash(window.location.hash).then(
-        (hashState) => hashState ?? (!hasUrlOverride ? this.resolveEmbeddedInitialState() : null),
-      );
+      const hadShareHash = hasShareHash(window.location.hash);
+      const decodedHashState = await decodeShareHash(window.location.hash);
+      if (hadShareHash && !decodedHashState) {
+        this.showToast('Could not load shared state from URL hash (link may be truncated or corrupted)', true);
+      }
+      const initialHashState = decodedHashState ?? (!hasUrlOverride ? await this.resolveEmbeddedInitialState() : null);
       if (this.lifecycleAbort.signal.aborted) {
         return;
       }
@@ -380,6 +388,8 @@ class PlaygroundApp {
   }
 
   private async fetchAndLoadRemoteOrCloudflareBaseline(seq: number): Promise<boolean> {
+    this.patchRunSeq++;
+    this.nodeExtractSeq++;
     if (this.baselineMode !== 'cloudflare') {
       this.setStatus(`Loading custom baseline (${this.baselineMode})...`, true);
       const t0 = performance.now();
@@ -389,23 +399,19 @@ class PlaygroundApp {
         return false;
       }
       if (!resp.ok) {
-        throw new Error(`Could not fetch baseline from ${this.baselineMode}: ${resp.status}`);
+        throw new Error(`Could not fetch baseline from ${this.baselineMode} (${resp.status})`);
       }
       const text = await resp.text();
       if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
         return false;
       }
       const parsed = this.parseJsonOrYamlObject(text);
-      const fetchedTitle = this.extractSpecTitle(parsed);
-      this.baselineLabel = fetchedTitle
-        ? `Custom Baseline (${fetchedTitle})`
-        : `Custom Baseline (${this.baselineMode})`;
       const specBytes = utf8Encoder.encode(JSON.stringify(parsed));
+      const title = this.extractSpecTitle(parsed);
+      this.baselineLabel = title ? `Custom Baseline (${title})` : `Custom Baseline (${this.baselineMode})`;
       const fetchMs = Math.round(performance.now() - t0);
-      await this.loadBaselineBytes(specBytes, fetchMs, true);
-      return seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted;
+      return this.loadBaselineBytes(specBytes, fetchMs, true, seq);
     }
-
     const runPluginId = this.activePluginId === PLUGIN_CUSTOM_JS ? PLUGIN_CUSTOM_JS : this.activePluginId;
     const customPlugin = runPluginId === PLUGIN_CUSTOM_JS ? this.getPreparedCustomPlugin() : undefined;
     const bundledGzUrl = new URL(resolvePlaygroundAssetUrl('openapi.baseline.json.gz'), window.location.href).href;
@@ -436,13 +442,19 @@ class PlaygroundApp {
     }
     const urlParams = new URLSearchParams(window.location.search);
     const hasBeforeAfter = Boolean(urlParams.get('before') && (urlParams.get('after') ?? urlParams.get('url')));
+    if (state.j) {
+      // Only reload ?before=&after= when a shared URL explicitly had to omit a huge inline baseline
+      return Boolean(hasBeforeAfter && state.b === 'inline' && !state.bj);
+    }
     if (hasBeforeAfter && !state.b && !state.bj) {
       return true;
     }
-    return !state.j && !state.bj && Boolean(urlParams.get('url'));
+    return !state.bj && Boolean(urlParams.get('url'));
   }
   private async loadConfiguredBaseline(applyQueryUrlParams = false, preserveStatePatch = false): Promise<void> {
     const seq = ++this.asyncLoadSeq;
+    this.patchRunSeq++;
+    this.nodeExtractSeq++;
     const urlParams = new URLSearchParams(window.location.search);
     const beforeParam = applyQueryUrlParams ? urlParams.get('before') : null;
     const afterParam = applyQueryUrlParams ? (urlParams.get('after') ?? urlParams.get('url')) : null;
@@ -470,7 +482,10 @@ class PlaygroundApp {
     this.syncBaselineSelectUi();
     if (this.baselineMode === 'none') {
       this.baselineLabel = 'No Baseline (Standalone Spec)';
-      await this.clearBaselineInWasm();
+      const cleared = await this.clearBaselineInWasm(seq);
+      if (!cleared || seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+        return;
+      }
       if (applyQueryUrlParams && beforeParam && afterParam) {
         const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
         if (urlInput) {
@@ -503,7 +518,10 @@ class PlaygroundApp {
         // Keep generic label when customBaselineJson is non-standard
       }
       this.baselineLabel = inlineTitle ? `Custom Baseline (${inlineTitle})` : 'Custom In-Memory Baseline';
-      await this.loadBaselineBytes(utf8Encoder.encode(this.customBaselineJson), 0, true);
+      const loaded = await this.loadBaselineBytes(utf8Encoder.encode(this.customBaselineJson), 0, true, seq);
+      if (!loaded || seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+        return;
+      }
       if (this.patchJson.trim()) {
         await this.runCurrentPatchAsync();
       }
@@ -511,7 +529,7 @@ class PlaygroundApp {
     }
 
     const ok = await this.fetchAndLoadRemoteOrCloudflareBaseline(seq);
-    if (!ok) {
+    if (!ok || seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
       return;
     }
 
@@ -532,16 +550,20 @@ class PlaygroundApp {
     }
   }
 
-  private async clearBaselineInWasm(): Promise<void> {
+  private async clearBaselineInWasm(expectedAsyncSeq?: number): Promise<boolean> {
+    const seq = expectedAsyncSeq ?? ++this.asyncLoadSeq;
+    this.patchRunSeq++;
+    this.nodeExtractSeq++;
     const res = await this.wasmWorker.clearBaseline(0);
-    if (this.lifecycleAbort.signal.aborted) {
-      return;
+    if (this.lifecycleAbort.signal.aborted || seq !== this.asyncLoadSeq) {
+      return false;
     }
     this.catalog = readBaselineCatalog(res.nodesBuffer, 0, res.nodesBuffer.byteLength, true);
     this.lastCounterpartJson = null;
     this.cliSandbox.clearModel();
     this.updateBaselineHeaderBadge(0);
     this.setStatus('', false);
+    return true;
   }
 
   private syncBaselineSelectUi(): void {
@@ -596,22 +618,21 @@ class PlaygroundApp {
       const beforeObj = this.parseJsonOrYamlObject(bText);
       const afterObj = this.parseJsonOrYamlObject(aText);
       const deltaRes = this.computeDeltaPatch(beforeObj, afterObj);
-      const { patch: delta, budgetExceeded, infoFieldRemoved, unsupportedSectionChanged } = deltaRes;
+      const { patch: delta, budgetExceeded, unsupportedSectionChanged } = deltaRes;
       const explicitBaseline = new URLSearchParams(window.location.search).get('baseline');
       const useInlineBeforeBaseline =
-        !explicitBaseline &&
-        ((this.isStandaloneOpenApiSpec(beforeObj) && this.isStandaloneOpenApiSpec(afterObj)) ||
-          budgetExceeded ||
-          infoFieldRemoved ||
-          unsupportedSectionChanged);
+        (!explicitBaseline &&
+          ((this.isStandaloneOpenApiSpec(beforeObj) && this.isStandaloneOpenApiSpec(afterObj)) ||
+            budgetExceeded ||
+            unsupportedSectionChanged)) ||
+        (preserveExistingPatch && this.baselineMode === 'inline' && !this.customBaselineJson);
+      const hasDelta = !budgetExceeded && this.hasPatchDelta(delta);
+      const isIdentical =
+        !budgetExceeded &&
+        !hasDelta &&
+        !unsupportedSectionChanged &&
+        JSON.stringify(this.canonicalizeJson(beforeObj)) === JSON.stringify(this.canonicalizeJson(afterObj));
       if (!preserveExistingPatch) {
-        const hasDelta = !budgetExceeded && this.hasPatchDelta(delta);
-        const isIdentical =
-          !budgetExceeded &&
-          !hasDelta &&
-          !infoFieldRemoved &&
-          !unsupportedSectionChanged &&
-          JSON.stringify(this.canonicalizeJson(beforeObj)) === JSON.stringify(this.canonicalizeJson(afterObj));
         const repSchemas = delta['x-forge-replace-schemas'] as Record<string, string> | undefined;
         const repPaths = delta['x-forge-replace-paths'] as Record<string, string> | undefined;
         const pfx = (delta.info as Record<string, unknown> | undefined)?.['x-public-prefix'];
@@ -624,15 +645,16 @@ class PlaygroundApp {
         for (const [o, n] of Object.entries(repPaths ?? {})) {
           hintParts.push(`${o}->${n}`);
         }
-        if (budgetExceeded || unsupportedSectionChanged) {
-          const fullFallback = this.attachServiceBundleDeleteDirectives(beforeObj, afterObj);
+        const needsFullFallback = budgetExceeded || unsupportedSectionChanged;
+        const fullFallback = this.attachServiceBundleDeleteDirectives(beforeObj, afterObj);
+        if (needsFullFallback) {
           this.patchJson = JSON.stringify(fullFallback, null, 2);
         } else if (hasDelta) {
           this.patchJson = JSON.stringify(delta, null, 2);
-        } else if (isIdentical) {
-          this.patchJson = JSON.stringify(afterObj, null, 2);
-        } else {
+        } else if (isIdentical || !useInlineBeforeBaseline) {
           this.patchJson = '{}';
+        } else {
+          this.patchJson = JSON.stringify(afterObj, null, 2);
         }
         this.targetHint = hintParts.join('|');
       }
@@ -647,8 +669,8 @@ class PlaygroundApp {
         }
         this.syncBaselineSelectUi();
         this.syncInputsFromState();
-        await this.loadBaselineBytes(utf8Encoder.encode(this.customBaselineJson), 0, true);
-        if (seq !== this.asyncLoadSeq) {
+        const loaded = await this.loadBaselineBytes(utf8Encoder.encode(this.customBaselineJson), 0, true, seq);
+        if (!loaded || seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
           return;
         }
         if (this.patchJson) {
@@ -859,40 +881,61 @@ class PlaygroundApp {
     }
   }
 
-  private collectSchemaRefs(node: unknown, outSet = new Set<string>()): Set<string> {
+  private isLiteralOpenApiValueKey(key: string, parentKey?: string): boolean {
+    return (
+      key === 'const' ||
+      key === 'enum' ||
+      key === 'example' ||
+      (key === 'default' && parentKey !== 'responses') ||
+      (key === 'value' && parentKey === 'examples_item')
+    );
+  }
+
+  private nextParentKey(key: string, parentKey?: string): string {
+    if (parentKey === 'examples') {
+      return 'examples_item';
+    }
+    return key;
+  }
+
+  private collectSchemaRefs(node: unknown, outset = new Set<string>(), parentKey?: string): Set<string> {
     if (!node || typeof node !== 'object') {
-      return outSet;
+      return outset;
     }
     if (Array.isArray(node)) {
       for (const item of node) {
-        this.collectSchemaRefs(item, outSet);
+        this.collectSchemaRefs(item, outset);
       }
-      return outSet;
+      return outset;
     }
     const rec = node as Record<string, unknown>;
     if (typeof rec.$ref === 'string' && rec.$ref.startsWith('#/components/schemas/')) {
       const rawName = rec.$ref.slice('#/components/schemas/'.length);
-      outSet.add(rawName.replace(/~1/g, '/').replace(/~0/g, '~'));
+      outset.add(rawName.replace(/~1/g, '/').replace(/~0/g, '~'));
     }
     const disc = rec.discriminator;
-    const isDiscriminatorObj =
-      Boolean(disc) &&
+    const isDiscriminatorObj = Boolean(
+      disc &&
       typeof disc === 'object' &&
       !Array.isArray(disc) &&
-      typeof (disc as Record<string, unknown>).propertyName === 'string';
+      typeof (disc as Record<string, unknown>).propertyName === 'string',
+    );
     if (isDiscriminatorObj) {
-      const discRec = disc as Record<string, unknown>;
-      if (discRec.mapping && typeof discRec.mapping === 'object' && !Array.isArray(discRec.mapping)) {
-        for (const target of Object.values(discRec.mapping as Record<string, unknown>)) {
-          this.collectDiscriminatorTarget(target, outSet);
+      const discObj = disc as Record<string, unknown>;
+      if (discObj.mapping && typeof discObj.mapping === 'object' && !Array.isArray(discObj.mapping)) {
+        for (const target of Object.values(discObj.mapping as Record<string, unknown>)) {
+          this.collectDiscriminatorTarget(target, outset);
         }
       }
-      this.collectDiscriminatorTarget(discRec.defaultMapping, outSet);
+      this.collectDiscriminatorTarget(discObj.defaultMapping, outset);
     }
-    for (const val of Object.values(rec)) {
-      this.collectSchemaRefs(val, outSet);
+    for (const [key, val] of Object.entries(rec)) {
+      if ((isDiscriminatorObj && key === 'discriminator') || this.isLiteralOpenApiValueKey(key, parentKey)) {
+        continue;
+      }
+      this.collectSchemaRefs(val, outset, this.nextParentKey(key, parentKey));
     }
-    return outSet;
+    return outset;
   }
 
   private supportsRefSiblingMetadata(openapiVer: unknown): boolean {
@@ -901,9 +944,10 @@ class PlaygroundApp {
 
   private inlineNonSchemaComponentRefs(
     val: unknown,
-    components: Record<string, unknown> | undefined,
+    components: Record<string, unknown>,
     budget: { nodes: number; maxNodes: number; exceeded: boolean; allowRefSiblingMeta: boolean },
     seen = new Set<string>(),
+    parentKey?: string,
   ): unknown {
     if (!val || typeof val !== 'object') {
       return val;
@@ -933,17 +977,17 @@ class PlaygroundApp {
     if (typeof ref === 'string') {
       const m = /^#\/components\/(parameters|responses|requestBodies|headers|pathItems)\/(.+)$/.exec(ref);
       if (m) {
-        const section = m[1] ?? '';
-        const name = (m[2] ?? '').replace(/~1/g, '/').replace(/~0/g, '~');
+        const [, section, rawName] = m;
+        const name = rawName!.replace(/~1/g, '/').replace(/~0/g, '~');
         const secObj =
-          components && Object.hasOwn(components, section)
+          section && Object.hasOwn(components, section)
             ? (components[section] as Record<string, unknown> | undefined)
             : undefined;
         const target = secObj && Object.hasOwn(secObj, name) ? secObj[name] : undefined;
         if (target !== undefined && !seen.has(ref)) {
           const nextSeen = new Set(seen);
           nextSeen.add(ref);
-          const expanded = this.inlineNonSchemaComponentRefs(structuredClone(target), components, budget, nextSeen);
+          const expanded = this.inlineNonSchemaComponentRefs(target, components, budget, nextSeen);
           if (budget.exceeded) {
             return val;
           }
@@ -971,7 +1015,15 @@ class PlaygroundApp {
       if (budget.exceeded) {
         return val;
       }
-      this.setOwnProp(out, k, this.inlineNonSchemaComponentRefs(v, components, budget, seen));
+      if (this.isLiteralOpenApiValueKey(k, parentKey)) {
+        this.setOwnProp(out, k, v);
+        continue;
+      }
+      this.setOwnProp(
+        out,
+        k,
+        this.inlineNonSchemaComponentRefs(v, components, budget, seen, this.nextParentKey(k, parentKey)),
+      );
     }
     return out;
   }
@@ -981,6 +1033,98 @@ class PlaygroundApp {
     return m?.[1] ?? null;
   }
 
+  private flattenCommandTree(cmds: unknown): Map<string, unknown> {
+    const flat = new Map<string, unknown>();
+    if (!cmds || typeof cmds !== 'object' || Array.isArray(cmds)) {
+      return flat;
+    }
+    const visit = (prefix: string, val: unknown): void => {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) {
+        flat.set(prefix, val);
+        return;
+      }
+      const rec = val as Record<string, unknown>;
+      const own: Record<string, unknown> = {};
+      let hasOwn = false;
+      for (const [k, v] of Object.entries(rec)) {
+        if (k === 'groups') {
+          continue;
+        }
+        this.setOwnProp(own, k, v);
+        hasOwn = true;
+      }
+      const groups = rec.groups;
+      const hasGroups = Boolean(
+        groups &&
+        typeof groups === 'object' &&
+        !Array.isArray(groups) &&
+        Object.keys(groups as Record<string, unknown>).length > 0,
+      );
+      if (hasOwn || !hasGroups) {
+        const prev = flat.get(prefix);
+        if (prev && typeof prev === 'object' && !Array.isArray(prev)) {
+          flat.set(prefix, { ...(prev as Record<string, unknown>), ...own });
+        } else {
+          flat.set(prefix, own);
+        }
+      }
+      if (hasGroups) {
+        for (const [gk, gv] of Object.entries(groups as Record<string, unknown>)) {
+          const sub = gk
+            .split('.')
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .join('.');
+          if (!sub) {
+            continue;
+          }
+          visit(prefix ? `${prefix}.${sub}` : sub, gv);
+        }
+      }
+    };
+    for (const [k, v] of Object.entries(cmds as Record<string, unknown>)) {
+      const root = k
+        .split('.')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join('.');
+      if (!root) {
+        continue;
+      }
+      visit(root, v);
+    }
+    return flat;
+  }
+
+  private diffCommandTrees(
+    beforeCmds: unknown,
+    afterCmds: unknown,
+  ): { changed: Record<string, unknown>; deleted: string[] } {
+    const beforeFlat = this.flattenCommandTree(beforeCmds);
+    const afterFlat = this.flattenCommandTree(afterCmds);
+    const changed: Record<string, unknown> = {};
+    for (const [path, val] of afterFlat.entries()) {
+      if (
+        !beforeFlat.has(path) ||
+        JSON.stringify(this.canonicalizeJson(beforeFlat.get(path))) !== JSON.stringify(this.canonicalizeJson(val))
+      ) {
+        this.setOwnProp(changed, path, val);
+      }
+    }
+    const deleted: string[] = [];
+    for (const path of beforeFlat.keys()) {
+      if (!afterFlat.has(path)) {
+        deleted.push(path);
+      }
+    }
+    deleted.sort((a, b) => {
+      const da = a.split('.').length;
+      const db = b.split('.').length;
+      return db !== da ? db - da : a.localeCompare(b);
+    });
+    return { changed, deleted };
+  }
+
   private attachServiceBundleDeleteDirectives(
     beforeDoc: Record<string, unknown>,
     afterDoc: Record<string, unknown>,
@@ -988,9 +1132,10 @@ class PlaygroundApp {
     const aInfo = (afterDoc.info as Record<string, unknown> | undefined) ?? {};
     const bInfo = (beforeDoc.info as Record<string, unknown> | undefined) ?? {};
     const hasPrefix =
-      (typeof aInfo['x-public-prefix'] === 'string' && aInfo['x-public-prefix'].length > 0) ||
-      (typeof bInfo['x-public-prefix'] === 'string' && bInfo['x-public-prefix'].length > 0) ||
-      (typeof afterDoc['x-public-prefix'] === 'string' && afterDoc['x-public-prefix'].length > 0);
+      (typeof aInfo['x-public-prefix'] === 'string' && aInfo['x-public-prefix'].trim().length > 0) ||
+      (typeof bInfo['x-public-prefix'] === 'string' && bInfo['x-public-prefix'].trim().length > 0) ||
+      (typeof afterDoc['x-public-prefix'] === 'string' && afterDoc['x-public-prefix'].trim().length > 0) ||
+      (typeof beforeDoc['x-public-prefix'] === 'string' && beforeDoc['x-public-prefix'].trim().length > 0);
     if (!hasPrefix) {
       return afterDoc;
     }
@@ -1006,7 +1151,7 @@ class PlaygroundApp {
     const aCmds = (afterDoc['x-forge-commands'] as Record<string, unknown> | undefined) ?? {};
     const delPaths = Object.keys(bPaths).filter((k) => !Object.hasOwn(aPaths, k));
     const delSchemas = Object.keys(bSchemas).filter((k) => !Object.hasOwn(aSchemas, k));
-    const delCmds = Object.keys(bCmds).filter((k) => !Object.hasOwn(aCmds, k));
+    const { deleted: delCmds } = this.diffCommandTrees(bCmds, aCmds);
     if (delPaths.length === 0 && delSchemas.length === 0 && delCmds.length === 0) {
       return afterDoc;
     }
@@ -1025,7 +1170,7 @@ class PlaygroundApp {
 
   private hasUnsupportedPatchSections(beforeDoc: Record<string, unknown>, afterDoc: Record<string, unknown>): boolean {
     const supportedTop = new Set(['openapi', 'info', 'paths', 'components', 'x-public-prefix', 'x-forge-commands']);
-    const ignoredTop = new Set(['security', 'tags', 'externalDocs']);
+    const ignoredTop = new Set(['security', 'tags', 'externalDocs', 'webhooks']);
     for (const k of new Set([...Object.keys(beforeDoc), ...Object.keys(afterDoc)])) {
       if (supportedTop.has(k) || ignoredTop.has(k)) {
         continue;
@@ -1147,22 +1292,7 @@ class PlaygroundApp {
     const replaceSchemas = pairedSchemas.replaceMap;
     deletedSchemas = pairedSchemas.remainingDeleted;
 
-    const changedCmds: Record<string, unknown> = {};
-    const deletedCmds: string[] = [];
-    for (const [k, v] of Object.entries(aCmds)) {
-      if (
-        !Object.hasOwn(bCmds, k) ||
-        JSON.stringify(this.canonicalizeJson(bCmds[k])) !== JSON.stringify(this.canonicalizeJson(v))
-      ) {
-        this.setOwnProp(changedCmds, k, v);
-      }
-    }
-    for (const k of Object.keys(bCmds)) {
-      if (!Object.hasOwn(aCmds, k)) {
-        deletedCmds.push(k);
-      }
-    }
-
+    const { changed: changedCmds, deleted: deletedCmds } = this.diffCommandTrees(bCmds, aCmds);
     const touchedTwinSubpaths = new Set<string>();
     for (const p of [
       ...Object.keys(changedPaths),
@@ -1210,12 +1340,12 @@ class PlaygroundApp {
     const patch: Record<string, unknown> = {};
     const aInfo = (afterDoc.info as Record<string, unknown> | undefined) ?? {};
     const bInfo = (beforeDoc.info as Record<string, unknown> | undefined) ?? {};
-    const prefix =
-      typeof aInfo['x-public-prefix'] === 'string' && aInfo['x-public-prefix']
-        ? aInfo['x-public-prefix']
-        : typeof bInfo['x-public-prefix'] === 'string' && bInfo['x-public-prefix']
-          ? bInfo['x-public-prefix']
-          : '';
+    const rawPrefix =
+      aInfo['x-public-prefix'] ??
+      afterDoc['x-public-prefix'] ??
+      bInfo['x-public-prefix'] ??
+      beforeDoc['x-public-prefix'];
+    const prefix = typeof rawPrefix === 'string' ? rawPrefix.trim() : '';
     const hasBodyChanges =
       Object.keys(changedPaths).length > 0 ||
       Object.keys(changedSchemas).length > 0 ||
@@ -1357,7 +1487,9 @@ class PlaygroundApp {
         this.targetHint = '';
         this.syncBaselineSelectUi();
         this.syncInputsFromState();
-        await this.loadBaselineBytes(utf8Encoder.encode(this.customBaselineJson), 0, true);
+        if (!(await this.loadBaselineBytes(utf8Encoder.encode(this.customBaselineJson), 0, true))) {
+          return;
+        }
         this.showToast(`Loaded "${title}" as Custom Baseline -- edit or paste another snippet to diff`);
         return;
       }
@@ -1369,7 +1501,9 @@ class PlaygroundApp {
       this.targetHint = '';
       this.syncBaselineSelectUi();
       this.syncInputsFromState();
-      await this.clearBaselineInWasm();
+      if (!(await this.clearBaselineInWasm())) {
+        return;
+      }
       await this.runCurrentPatchAsync();
       this.setStatus('', false);
       this.showToast(
@@ -1411,7 +1545,15 @@ class PlaygroundApp {
     return prepared;
   }
 
-  private async loadBaselineBytes(specBytes: Uint8Array, parseMs: number, ownBuffer = false): Promise<void> {
+  private async loadBaselineBytes(
+    specBytes: Uint8Array,
+    parseMs: number,
+    ownBuffer = false,
+    expectedAsyncSeq?: number,
+  ): Promise<boolean> {
+    const seq = expectedAsyncSeq ?? ++this.asyncLoadSeq;
+    this.patchRunSeq++;
+    this.nodeExtractSeq++;
     this.setStatus(
       `Indexing OpenAPI baseline (${(specBytes.byteLength / (1024 * 1024)).toFixed(1)} MB) in Rust/WASM...`,
       true,
@@ -1427,8 +1569,8 @@ class PlaygroundApp {
       label: this.baselineLabel,
       customPlugin,
     });
-    if (this.lifecycleAbort.signal.aborted) {
-      return;
+    if (this.lifecycleAbort.signal.aborted || seq !== this.asyncLoadSeq) {
+      return false;
     }
     await this.applyLoadedBaselineBuffers(
       res.nodesBuffer,
@@ -1437,8 +1579,8 @@ class PlaygroundApp {
       runPluginId,
       res.customPayload,
     );
+    return !this.lifecycleAbort.signal.aborted && seq === this.asyncLoadSeq;
   }
-
   private async applyLoadedBaselineBuffers(
     nodesBuffer: ArrayBuffer,
     resultBuffer: ArrayBuffer,
@@ -1476,8 +1618,9 @@ class PlaygroundApp {
   }
 
   private async extractBaselineNodeAsync(key: string): Promise<void> {
+    const extractSeq = ++this.nodeExtractSeq;
     const extracted = await this.wasmWorker.extractNode(key);
-    if (this.lifecycleAbort.signal.aborted) {
+    if (this.lifecycleAbort.signal.aborted || extractSeq !== this.nodeExtractSeq) {
       return;
     }
     if (extracted !== null) {
@@ -1491,6 +1634,9 @@ class PlaygroundApp {
       this.closeNodeModal();
       document.getElementById('quick-search-dropdown')?.classList.add('hidden');
       await this.runCurrentPatchAsync();
+      if (this.lifecycleAbort.signal.aborted || extractSeq !== this.nodeExtractSeq) {
+        return;
+      }
       this.showToast(`Loaded ${key.replace(/^(?:group|file):/, '')} -- click "Undo Load" to cancel`);
     } else {
       this.showToast(`Could not find node "${key}" in baseline`, true);
@@ -1970,8 +2116,12 @@ class PlaygroundApp {
           if (this.lifecycleAbort.signal.aborted) {
             return;
           }
+          const hadShareHash = hasShareHash(window.location.hash);
           const hashState = await decodeShareHash(window.location.hash);
           if (!hashState) {
+            if (hadShareHash) {
+              this.showToast('Could not load shared state from URL hash (link may be truncated or corrupted)', true);
+            }
             return;
           }
           this.applyShareableState(hashState);
@@ -2209,7 +2359,9 @@ class PlaygroundApp {
         this.baselineLabel = `Custom Baseline (${title})`;
         this.syncBaselineSelectUi();
         this.syncInputsFromState();
-        await this.loadBaselineBytes(utf8Encoder.encode(normalizedJson), 0, true);
+        if (!(await this.loadBaselineBytes(utf8Encoder.encode(normalizedJson), 0, true))) {
+          return;
+        }
         await this.runCurrentPatchAsync();
         this.showToast(`Set "${title}" as the active baseline -- edit the spec to see Before/After diffs`);
       } catch (err) {
@@ -2768,19 +2920,18 @@ class PlaygroundApp {
     omittedLargeBaseline: boolean;
     omittedCustomPluginCode: boolean;
   }> {
-    const hasInlineBaseline = this.baselineMode === 'inline' && this.customBaselineJson.length > 0;
-    const includeInlineBaseline = hasInlineBaseline && this.customBaselineJson.length <= 250_000;
+    const hasInlineBaseline = this.baselineMode === 'inline' && Boolean(this.customBaselineJson);
+    const includeInlineBaseline = hasInlineBaseline && this.customBaselineJson.length < 250_000;
     const shareUrl = new URL(window.location.href);
     const hasQueryBeforeAfter =
       shareUrl.searchParams.has('before') && (shareUrl.searchParams.has('after') || shareUrl.searchParams.has('url'));
     const omittedLargeBaseline = hasInlineBaseline && !includeInlineBaseline && !hasQueryBeforeAfter;
+    const keepQueryBeforeAfterForLargeBaseline = hasInlineBaseline && !includeInlineBaseline && hasQueryBeforeAfter;
     const encodedBaseline =
       this.baselineMode === 'inline'
-        ? includeInlineBaseline
+        ? includeInlineBaseline || keepQueryBeforeAfterForLargeBaseline
           ? 'inline'
-          : hasQueryBeforeAfter
-            ? undefined
-            : 'none'
+          : 'none'
         : this.baselineMode !== 'cloudflare'
           ? this.baselineMode
           : undefined;
@@ -2788,27 +2939,28 @@ class PlaygroundApp {
       p: this.activePluginId,
       b: encodedBaseline,
       bj: includeInlineBaseline ? this.customBaselineJson : undefined,
-      j: this.patchJson || undefined,
+      j: this.patchJson,
       h: this.targetHint || undefined,
       f: this.selectedFilePath || undefined,
       v: this.viewMode,
       d: this.changedFilesOnly || undefined,
       cmd: this.viewMode === 'try-cli' ? this.cliSandbox.getCommandText() || undefined : undefined,
     });
-    shareUrl.hash = '';
-    if (this.baselineMode !== 'inline' || includeInlineBaseline || !hasQueryBeforeAfter) {
+    shareUrl.hash = hash;
+    if (keepQueryBeforeAfterForLargeBaseline) {
+      shareUrl.searchParams.delete('baseline');
+    } else {
       shareUrl.searchParams.delete('url');
       shareUrl.searchParams.delete('before');
       shareUrl.searchParams.delete('after');
       shareUrl.searchParams.delete('baseline');
     }
     return {
-      url: `${shareUrl.toString()}#${hash}`,
+      url: shareUrl.toString() + (hash ? '' : ''),
       omittedLargeBaseline,
       omittedCustomPluginCode: this.activePluginId === PLUGIN_CUSTOM_JS,
     };
   }
-
   private openNodeModal(): void {
     const modal = document.getElementById('node-modal-backdrop');
     if (!modal) {

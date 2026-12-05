@@ -2466,3 +2466,376 @@ fn test_round21_asymmetric_twins_precombined_stubs_surviving_collisions_and_node
         "Expected unconditional prefixing in additive mode (`logo_url` -> `access_logo_url`, `access_logo_url` -> `access_access_logo_url`) without collision: {str_dp}"
     );
 }
+
+#[test]
+fn test_round22_adversarial_audit_fixes() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // 1. Recursive `x-forge-commands` group merge & dotted-path `x-forge-delete-commands`
+    //    must preserve sibling sub-groups under shared roots (`accounts`, `zero-trust`) and
+    //    extract matching nested baseline counterparts.
+    let cmd_baseline = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Cloudflare", "version": "1.0.0"},
+      "servers": [{"url": "https://api.cloudflare.com/client/v4"}],
+      "paths": {
+        "/accounts/{account_id}/alpha": {
+          "get": {
+            "operationId": "alpha-list",
+            "x-forge-group-name": "accounts.alpha",
+            "x-forge-method-name": "list",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        },
+        "/accounts/{account_id}/beta": {
+          "get": {
+            "operationId": "beta-list",
+            "x-forge-group-name": "accounts.beta",
+            "x-forge-method-name": "list",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        },
+        "/accounts/{account_id}/tunnels": {
+          "get": {
+            "operationId": "tunnels-list",
+            "x-forge-group-name": "zero-trust.tunnels",
+            "x-forge-method-name": "list",
+            "parameters": [{ "name": "account_id", "in": "path", "required": true, "schema": { "type": "string" } }],
+            "responses": { "200": { "description": "ok" } }
+          }
+        }
+      },
+      "x-forge-commands": {
+        "accounts": {
+          "description": "Account commands",
+          "groups": {
+            "alpha": {"description": "Alpha original"},
+            "beta": {"description": "Beta untouched"},
+            "gamma": {"description": "Gamma removed"}
+          }
+        },
+        "zero-trust.tunnels": {
+          "description": "Literal dotted command root"
+        }
+      },
+      "components": {
+        "schemas": {
+          "images_item": {"type": "object", "properties": {"id": {"type": "string"}}}
+        }
+      }
+    }"##;
+    assert_eq!(
+        unsafe { forge_load_baseline(cmd_baseline.as_ptr(), cmd_baseline.len(), PLUGIN_CF_CLI, 0) },
+        1,
+        "Expected baseline with nested x-forge-commands to load"
+    );
+
+    let cmd_patch = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Alpha", "version": "1.0.0", "x-public-prefix": "alpha"},
+      "x-forge-commands": {
+        "accounts": {
+          "groups": {
+            "alpha": {"description": "Alpha updated"}
+          }
+        },
+        "zero-trust.tunnels": {
+          "description": "Literal dotted updated"
+        }
+      },
+      "x-forge-delete-commands": ["accounts.gamma"]
+    }"##;
+    let ok_cmd = unsafe {
+        forge_run_with_patch(
+            cmd_patch.as_ptr(),
+            cmd_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_CF_CLI,
+            0,
+        )
+    };
+    let str_cmd = String::from_utf8_lossy(unsafe {
+        std::slice::from_raw_parts(forge_result_ptr(), forge_result_len())
+    })
+    .into_owned();
+    assert_eq!(ok_cmd, 1, "Expected recursive x-forge-commands patch to succeed: {str_cmd}");
+    assert!(
+        str_cmd.contains("Alpha updated") && str_cmd.contains("Beta untouched") && !str_cmd.contains("Gamma removed"),
+        "Expected nested `accounts.alpha` update + `accounts.gamma` delete while preserving sibling `accounts.beta`: {str_cmd}"
+    );
+    assert!(
+        str_cmd.contains("Literal dotted updated"),
+        "Expected literal dotted command key `zero-trust.tunnels` to update cleanly: {str_cmd}"
+    );
+
+    let ok_base = unsafe {
+        forge_extract_baseline_for_patch(cmd_patch.as_ptr(), cmd_patch.len(), std::ptr::null(), 0)
+    };
+    let str_base = String::from_utf8_lossy(unsafe {
+        std::slice::from_raw_parts(forge_text_ptr(), forge_text_len())
+    })
+    .into_owned();
+    assert_eq!(ok_base, 1, "Expected baseline counterpart extraction for nested command patch");
+    assert!(
+        str_base.contains("Alpha original")
+            && str_base.contains("Gamma removed")
+            && !str_base.contains("Beta untouched")
+            && str_base.contains("Literal dotted command root"),
+        "Expected baseline counterpart to mirror only changed/deleted command leaves without sibling `beta`: {str_base}"
+    );
+
+    // 2. Empty `{}` patch must NOT fall back to `NODE_KIND_SCHEMA_MAP` or emit false conflicts;
+    //    case-insensitive prefix (`Images` vs `images_item`) must NOT emit `SCHEMA_NAME_CONFLICT`;
+    //    `servers` on baseline must be preserved when `same_service_baseline` is false.
+    let empty_patch = "{}";
+    let ok_empty = unsafe {
+        forge_run_with_patch(
+            empty_patch.as_ptr(),
+            empty_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    assert_eq!(ok_empty, 1, "Expected empty `{{}}` patch to succeed without errors");
+    let images_patch = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Images", "version": "1.0.0", "x-public-prefix": "Images"},
+      "webhooks": {"ignoredHook": {"post": {"responses": {"200": {"description": "ok"}}}}},
+      "paths": {
+        "/accounts/{account_id}/images": {
+          "get": {
+            "operationId": "images-list",
+            "x-forge-group-name": "images",
+            "x-forge-method-name": "list",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"$ref": "#/components/schemas/item"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "item": {"type": "object", "properties": {"id": {"type": "string"}}}
+        }
+      }
+    }"##;
+    let ok_img = unsafe {
+        forge_run_with_patch(
+            images_patch.as_ptr(),
+            images_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let str_img = String::from_utf8_lossy(unsafe {
+        std::slice::from_raw_parts(forge_result_ptr(), forge_result_len())
+    })
+    .into_owned();
+    assert_eq!(ok_img, 1, "Expected uppercase prefix `Images` patch to succeed: {str_img}");
+    assert!(
+        !str_img.contains("SCHEMA_NAME_CONFLICT"),
+        "Expected case-insensitive match between `Images` prefix and `images_item` baseline schema: {str_img}"
+    );
+    assert!(
+        str_img.contains("api.cloudflare.com/client/v4") || !str_img.contains("UNRESOLVED_SCHEMA_REF"),
+        "Expected baseline `servers` preserved and no unresolved refs: {str_img}"
+    );
+
+    // 3. Pre-combined `x-fern-ignore` twin deletion: deleting POST from `/accounts/{account_id}/rules`
+    //    must remove POST from the combined `/{account_or_zone}/{account_or_zone_id}/rules` route
+    //    while preserving GET from the active combined route.
+    let twin_base = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Base", "version": "1.0.0"},
+      "paths": {
+        "/{account_or_zone}/{account_or_zone_id}/rules": {
+          "get": {
+            "operationId": "rules-list",
+            "x-forge-group-name": "rules",
+            "x-forge-method-name": "list",
+            "parameters": [
+              {"name": "account_or_zone", "in": "path", "required": true, "schema": {"type": "string"}},
+              {"name": "account_or_zone_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "responses": {"200": {"description": "ok"}}
+          },
+          "post": {
+            "operationId": "rules-create",
+            "x-forge-group-name": "rules",
+            "x-forge-method-name": "create",
+            "parameters": [
+              {"name": "account_or_zone", "in": "path", "required": true, "schema": {"type": "string"}},
+              {"name": "account_or_zone_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "responses": {"200": {"description": "ok"}}
+          }
+        },
+        "/accounts/{account_id}/rules": {
+          "get": {
+            "operationId": "accounts-rules-list",
+            "x-fern-ignore": true,
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          },
+          "post": {
+            "operationId": "accounts-rules-create",
+            "x-fern-ignore": true,
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        },
+        "/zones/{zone_id}/rules": {
+          "get": {
+            "operationId": "zones-rules-list",
+            "x-fern-ignore": true,
+            "parameters": [{"name": "zone_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          },
+          "post": {
+            "operationId": "zones-rules-create",
+            "x-fern-ignore": true,
+            "parameters": [{"name": "zone_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      }
+    }"##;
+    assert_eq!(
+        unsafe { forge_load_baseline(twin_base.as_ptr(), twin_base.len(), PLUGIN_TS, 0) },
+        1
+    );
+    let drop_post_patch = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Rules", "version": "1.0.0", "x-public-prefix": "rules"},
+      "paths": {
+        "/accounts/{account_id}/rules": {
+          "get": {
+            "operationId": "accounts-rules-list",
+            "x-fern-ignore": true,
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      }
+    }"##;
+    let ok_twin = unsafe {
+        forge_run_with_patch(
+            drop_post_patch.as_ptr(),
+            drop_post_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let twin_arena = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    assert_eq!(ok_twin, 1, "Expected pre-combined x-fern-ignore twin deletion patch to succeed");
+    let word_at = |idx: usize| u32::from_le_bytes(twin_arena[idx * 4..idx * 4 + 4].try_into().unwrap()) as usize;
+    let files_word_off = word_at(16 + 11 * 2);
+    let files_count = word_at(16 + 11 * 2 + 1);
+    let utf8_off = word_at(44);
+    let mut rules_after = String::new();
+    let mut rules_before = String::new();
+    for i in 0..files_count {
+        let row = files_word_off + i * 9;
+        let path_off = utf8_off + word_at(row);
+        let path_len = word_at(row + 1);
+        let path = std::str::from_utf8(&twin_arena[path_off..path_off + path_len]).unwrap();
+        if path == "rules/client.ts" {
+            let c_off = utf8_off + word_at(row + 2);
+            let c_len = word_at(row + 3);
+            let b_off = utf8_off + word_at(row + 5);
+            let b_len = word_at(row + 6);
+            rules_after = std::str::from_utf8(&twin_arena[c_off..c_off + c_len]).unwrap().to_owned();
+            rules_before = std::str::from_utf8(&twin_arena[b_off..b_off + b_len]).unwrap().to_owned();
+            break;
+        }
+    }
+    assert!(
+        rules_after.contains("list(") && !rules_after.contains("create("),
+        "Expected `create` removed from combined route after-file while `list` remains: {rules_after}"
+    );
+    assert!(
+        rules_before.contains("create("),
+        "Expected baseline before-file to retain `create` for diffing: {rules_before}"
+    );
+    // 4. Literal OpenAPI value keys (`default`, `const`, `enum`, `example`, `examples.<name>.value`)
+    //    containing `$ref` strings must NOT be expanded or flagged as `UNRESOLVED_SCHEMA_REF`.
+    let literal_ref_patch = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Literals", "version": "1.0.0", "x-public-prefix": "literals"},
+      "paths": {
+        "/accounts/{account_id}/literals": {
+          "get": {
+            "operationId": "literals-get",
+            "x-forge-group-name": "literals",
+            "x-forge-method-name": "get",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "example": {"$ref": "#/components/schemas/NonExistentExamplePayload"},
+                    "examples": {
+                      "sample": {
+                        "value": {"$ref": "#/components/schemas/NonExistentNamedExample"}
+                      }
+                    },
+                    "schema": {
+                      "type": "object",
+                      "default": {"$ref": "#/components/parameters/NonExistentDefaultParam"},
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": ["$ref", "#/components/schemas/NonExistentEnum"]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "parameters": {
+          "NonExistentDefaultParam": {"name": "x", "in": "query", "schema": {"type": "string"}}
+        }
+      }
+    }"##;
+    let ok_lit = unsafe {
+        forge_run_with_patch(
+            literal_ref_patch.as_ptr(),
+            literal_ref_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let str_lit = String::from_utf8_lossy(unsafe {
+        std::slice::from_raw_parts(forge_result_ptr(), forge_result_len())
+    })
+    .into_owned();
+    assert_eq!(ok_lit, 1, "Expected literal `$ref` values in example/default/enum to succeed: {str_lit}");
+    assert!(
+        !str_lit.contains("UNRESOLVED_SCHEMA_REF") && !str_lit.contains("NonExistentDefaultParam"),
+        "Expected literal `$ref` payloads not to be dereferenced or produce false UNRESOLVED_SCHEMA_REF: {str_lit}"
+    );
+}

@@ -55,6 +55,15 @@ export async function encodeShareHash(state: ShareableState): Promise<string> {
   return `u=${bytesToBase64Url(jsonBytes)}`;
 }
 
+export function hasShareHash(hash: string): boolean {
+  const clean = hash.replace(/^#/, '').trim();
+  if (!clean) {
+    return false;
+  }
+  const params = new URLSearchParams(clean);
+  return Boolean(params.get('s') || params.get('u'));
+}
+
 export async function decodeShareHash(hash: string): Promise<ShareableState | null> {
   const clean = hash.replace(/^#/, '').trim();
   if (!clean) {
@@ -70,7 +79,8 @@ export async function decodeShareHash(hash: string): Promise<ShareableState | nu
           .stream()
           .pipeThrough(new DecompressionStream('deflate-raw'));
         const decompressed = await new Response(stream).text();
-        return JSON.parse(decompressed) as ShareableState;
+        const parsed: unknown = JSON.parse(decompressed);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as ShareableState) : null;
       }
     } catch {
       return null;
@@ -80,7 +90,8 @@ export async function decodeShareHash(hash: string): Promise<ShareableState | nu
   if (u) {
     try {
       const raw = new TextDecoder().decode(base64UrlToBytes(u));
-      return JSON.parse(raw) as ShareableState;
+      const parsed: unknown = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as ShareableState) : null;
     } catch {
       return null;
     }

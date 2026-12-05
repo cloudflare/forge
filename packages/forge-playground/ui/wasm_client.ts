@@ -327,6 +327,24 @@ export class WasmWorkerClient {
     });
     return res.text;
   }
+
+  terminate(): void {
+    this.cancelQueuedPatch();
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
+    this.initPromise = null;
+    this.inFlight = 0;
+    const err = new Error('Forge WASM Web Worker terminated');
+    for (const [, entry] of this.pending) {
+      entry.reject(err);
+    }
+    this.pending.clear();
+    if (sharedWorkerClient === this) {
+      sharedWorkerClient = null;
+    }
+  }
 }
 
 let sharedWorkerClient: WasmWorkerClient | null = null;
