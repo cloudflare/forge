@@ -913,6 +913,7 @@ fn test_round13_upstream_baseline_collision_isolation_and_no_sdk_hint() {
 
 #[test]
 fn test_round14_discriminator_mapping_and_default_mapping_rewriting() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let baseline = r##"{
         "openapi": "3.0.3",
         "info": { "title": "Baseline API", "version": "1.0.0" },
@@ -958,6 +959,10 @@ fn test_round14_discriminator_mapping_and_default_mapping_rewriting() {
                 "rules_FallbackRule": {
                     "type": "object",
                     "properties": { "action": { "type": "string" } }
+                },
+                "rules_AuxMeta": {
+                    "type": "object",
+                    "properties": { "tag": { "type": "string" } }
                 }
             }
         }
@@ -994,7 +999,8 @@ fn test_round14_discriminator_mapping_and_default_mapping_rewriting() {
                     "type": "object",
                     "properties": {
                         "action": { "type": "string", "const": "skip" },
-                        "reason": { "type": "string" }
+                        "reason": { "type": "string" },
+                        "discriminator": { "$ref": "#/components/schemas/AuxMeta" }
                     }
                 }
             }

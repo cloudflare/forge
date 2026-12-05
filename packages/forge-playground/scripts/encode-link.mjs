@@ -60,7 +60,9 @@ function collectRefs(node, outSet = new Set()) {
     outSet.add(rawName.replace(/~1/g, '/').replace(/~0/g, '~'));
   }
   const disc = node.discriminator;
-  if (disc && typeof disc === 'object' && !Array.isArray(disc)) {
+  const isDiscriminatorObj =
+    Boolean(disc) && typeof disc === 'object' && !Array.isArray(disc) && typeof disc.propertyName === 'string';
+  if (isDiscriminatorObj) {
     if (disc.mapping && typeof disc.mapping === 'object' && !Array.isArray(disc.mapping)) {
       for (const target of Object.values(disc.mapping)) {
         collectDiscriminatorTarget(target, outSet);
@@ -69,7 +71,7 @@ function collectRefs(node, outSet = new Set()) {
     collectDiscriminatorTarget(disc.defaultMapping, outSet);
   }
   for (const [k, val] of Object.entries(node)) {
-    if (k !== 'discriminator') {
+    if (!(isDiscriminatorObj && k === 'discriminator')) {
       collectRefs(val, outSet);
     }
   }

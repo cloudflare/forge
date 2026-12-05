@@ -764,7 +764,12 @@ class PlaygroundApp {
       outSet.add(rawName.replace(/~1/g, '/').replace(/~0/g, '~'));
     }
     const disc = rec.discriminator;
-    if (disc && typeof disc === 'object' && !Array.isArray(disc)) {
+    const isDiscriminatorObj =
+      Boolean(disc) &&
+      typeof disc === 'object' &&
+      !Array.isArray(disc) &&
+      typeof (disc as Record<string, unknown>).propertyName === 'string';
+    if (isDiscriminatorObj) {
       const discRec = disc as Record<string, unknown>;
       if (discRec.mapping && typeof discRec.mapping === 'object' && !Array.isArray(discRec.mapping)) {
         for (const target of Object.values(discRec.mapping as Record<string, unknown>)) {
@@ -774,7 +779,7 @@ class PlaygroundApp {
       this.collectDiscriminatorTarget(discRec.defaultMapping, outSet);
     }
     for (const [k, val] of Object.entries(rec)) {
-      if (k !== 'discriminator') {
+      if (!(isDiscriminatorObj && k === 'discriminator')) {
         this.collectSchemaRefs(val, outSet);
       }
     }
