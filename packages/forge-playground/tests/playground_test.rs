@@ -762,3 +762,151 @@ fn test_round12_rfc6901_schema_ref_rewrites() {
         "Expected rewrite_doc_schema_ref to rewrite #/components/schemas/svc_v1~1Appeal to svc_v2~0Appeal cleanly"
     );
 }
+
+#[test]
+fn test_round13_upstream_baseline_collision_isolation_and_no_sdk_hint() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // Upstream baseline has a pre-existing normalized schema name collision
+    // (`intel-sinkholes_common` vs `intel-sinkholes_Common`), mirroring real `api-schemas`.
+    let colliding_base = r##"{
+        "openapi": "3.1.0",
+        "info": { "title": "Upstream Colliding Baseline", "version": "1.0.0" },
+        "paths": {
+            "/zones": {
+                "get": {
+                    "operationId": "listZones",
+                    "x-forge-group-name": ["zones"],
+                    "x-forge-method-name": "list",
+                    "responses": {
+                        "200": {
+                            "description": "ok",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/zones_Zone" }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "/intel/sinkholes": {
+                "get": {
+                    "operationId": "listSinkholes",
+                    "x-forge-group-name": "intel",
+                    "x-forge-method-name": "list",
+                    "responses": {
+                        "200": {
+                            "description": "ok",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "oneOf": [
+                                            { "$ref": "#/components/schemas/intel-sinkholes_common" },
+                                            { "$ref": "#/components/schemas/intel-sinkholes_Common" }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "components": {
+            "schemas": {
+                "zones_Zone": {
+                    "type": "object",
+                    "properties": { "id": { "type": "string" } }
+                },
+                "intel-sinkholes_common": {
+                    "type": "object",
+                    "properties": { "a": { "type": "string" } }
+                },
+                "intel-sinkholes_Common": {
+                    "type": "object",
+                    "properties": { "b": { "type": "string" } }
+                }
+            }
+        }
+    }"##;
+
+    let loaded = unsafe { forge_load_baseline(colliding_base.as_ptr(), colliding_base.len(), PLUGIN_TS, 0) };
+    assert_eq!(
+        loaded, 1,
+        "Baseline with unrelated upstream schema collision must still compile via isolation"
+    );
+    let base_arena = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let base_str = String::from_utf8_lossy(base_arena);
+    assert!(
+        base_str.contains("UPSTREAM_BASELINE_CONFLICT"),
+        "Expected UPSTREAM_BASELINE_CONFLICT warning when isolating upstream collision"
+    );
+
+    // Patching an unrelated service bundle should still compile and produce SDK diff files.
+    let clean_patch = r##"{
+        "openapi": "3.1.0",
+        "info": { "title": "Zones Bundle", "version": "1.0.0", "x-public-prefix": "zones" },
+        "paths": {
+            "/zones/new": {
+                "post": {
+                    "operationId": "createZone",
+                    "x-forge-group-name": ["zones"],
+                    "x-forge-method-name": "create",
+                    "responses": { "200": { "description": "ok" } }
+                }
+            }
+        }
+    }"##;
+    let ok_patch = unsafe {
+        forge_run_with_patch(
+            clean_patch.as_ptr(),
+            clean_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    assert_eq!(
+        ok_patch, 1,
+        "Unrelated patch must compile cleanly against isolated upstream baseline"
+    );
+    let patch_arena = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let patch_str = String::from_utf8_lossy(patch_arena);
+    assert!(
+        patch_str.contains("create("),
+        "Expected generated SDK method `create(` in patched output"
+    );
+
+    // Standalone spec with paths but no Forge/Stainless/Fern extensions emits NO_SDK_EXTENSIONS info hint.
+    unsafe { forge_load_baseline(std::ptr::null(), 0, PLUGIN_TS, 0) };
+    let no_ext_spec = r##"{
+        "openapi": "3.1.0",
+        "info": { "title": "Plain OpenAPI", "version": "1.0.0" },
+        "paths": {
+            "/ai/search": {
+                "post": {
+                    "summary": "Search",
+                    "responses": { "200": { "description": "ok" } }
+                }
+            }
+        }
+    }"##;
+    let ok_standalone = unsafe {
+        forge_run_with_patch(
+            no_ext_spec.as_ptr(),
+            no_ext_spec.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    assert_eq!(ok_standalone, 1);
+    let standalone_arena = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let standalone_str = String::from_utf8_lossy(standalone_arena);
+    assert!(
+        standalone_str.contains("NO_SDK_EXTENSIONS"),
+        "Expected NO_SDK_EXTENSIONS info diagnostic for spec with paths and no Forge extensions"
+    );
+}
