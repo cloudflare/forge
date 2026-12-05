@@ -943,7 +943,11 @@ fn collect_schema_refs(v: &Value, out: &mut Vec<String>, seen: &mut HashSet<Stri
                     out.push(s_name);
                 }
             }
-            if let Some(Value::Object(disc)) = map.get("discriminator") {
+            let mut handled_discriminator = false;
+            if let Some(Value::Object(disc)) = map.get("discriminator")
+                && disc.get("propertyName").and_then(|v| v.as_str()).is_some()
+            {
+                handled_discriminator = true;
                 if let Some(Value::Object(mapping)) = disc.get("mapping") {
                     for target_val in mapping.values() {
                         if let Some(target) = target_val.as_str()
@@ -962,7 +966,7 @@ fn collect_schema_refs(v: &Value, out: &mut Vec<String>, seen: &mut HashSet<Stri
                 }
             }
             for (k, val) in map {
-                if k != "discriminator" {
+                if !(handled_discriminator && k == "discriminator") {
                     collect_schema_refs(val, out, seen);
                 }
             }
@@ -1687,7 +1691,11 @@ fn rewrite_bundle_schema_refs(
                     *r = format!("#/components/schemas/{}", escape_ptr(&resolved));
                 }
             }
-            if let Some(Value::Object(disc)) = map.get_mut("discriminator") {
+            let mut handled_discriminator = false;
+            if let Some(Value::Object(disc)) = map.get_mut("discriminator")
+                && disc.get("propertyName").and_then(|v| v.as_str()).is_some()
+            {
+                handled_discriminator = true;
                 if let Some(Value::Object(mapping)) = disc.get_mut("mapping") {
                     for target_val in mapping.values_mut() {
                         if let Value::String(target) = target_val
@@ -1707,7 +1715,7 @@ fn rewrite_bundle_schema_refs(
                 }
             }
             for (k, v) in map.iter_mut() {
-                if k != "discriminator" {
+                if !(handled_discriminator && k == "discriminator") {
                     rewrite_bundle_schema_refs(v, schema_prefix, rename_map, doc);
                 }
             }
@@ -1800,7 +1808,11 @@ fn check_unresolved_refs(val: &Value, doc: &FastOpenApiDoc, ptr: &str, diagnosti
                     });
                 }
             }
-            if let Some(Value::Object(disc)) = map.get("discriminator") {
+            let mut handled_discriminator = false;
+            if let Some(Value::Object(disc)) = map.get("discriminator")
+                && disc.get("propertyName").and_then(|v| v.as_str()).is_some()
+            {
+                handled_discriminator = true;
                 if let Some(Value::Object(mapping)) = disc.get("mapping") {
                     for (map_key, target_val) in mapping {
                         if let Some(target) = target_val.as_str()
@@ -1842,7 +1854,7 @@ fn check_unresolved_refs(val: &Value, doc: &FastOpenApiDoc, ptr: &str, diagnosti
                 }
             }
             for (k, v) in map {
-                if k != "discriminator" {
+                if !(handled_discriminator && k == "discriminator") {
                     check_unresolved_refs(v, doc, &format!("{ptr}/{}", escape_ptr(k)), diagnostics);
                 }
             }
@@ -2566,7 +2578,11 @@ fn unprefix_schema_refs(val: &mut Value, prefix_underscore: &str) {
             {
                 *r = format!("#/components/schemas/{stripped}");
             }
-            if let Some(Value::Object(disc)) = map.get_mut("discriminator") {
+            let mut handled_discriminator = false;
+            if let Some(Value::Object(disc)) = map.get_mut("discriminator")
+                && disc.get("propertyName").and_then(|v| v.as_str()).is_some()
+            {
+                handled_discriminator = true;
                 if let Some(Value::Object(mapping)) = disc.get_mut("mapping") {
                     for target_val in mapping.values_mut() {
                         if let Value::String(target) = target_val
@@ -2585,7 +2601,7 @@ fn unprefix_schema_refs(val: &mut Value, prefix_underscore: &str) {
                 }
             }
             for (k, v) in map.iter_mut() {
-                if k != "discriminator" {
+                if !(handled_discriminator && k == "discriminator") {
                     unprefix_schema_refs(v, prefix_underscore);
                 }
             }
