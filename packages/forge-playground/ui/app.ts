@@ -697,6 +697,11 @@ class PlaygroundApp {
       const msg = this.formatRemoteFetchError(err);
       this.setStatus(`Could not load Before/After URLs: ${msg}`, false, true);
       if (!this.catalog) {
+        if (this.baselineMode === 'cloudflare') {
+          this.baselineMode = 'none';
+          this.baselineLabel = 'No Baseline (Standalone Spec)';
+          this.syncBaselineSelectUi();
+        }
         this.updateBaselineHeaderBadge();
       }
       this.showToast(`Could not load Before/After URLs: ${msg}`, true);
@@ -1508,6 +1513,11 @@ class PlaygroundApp {
       const msg = this.formatRemoteFetchError(err);
       this.setStatus(`Could not load URL (${trimmed}): ${msg}`, false, true);
       if (!this.catalog) {
+        if (this.baselineMode === 'cloudflare') {
+          this.baselineMode = 'none';
+          this.baselineLabel = 'No Baseline (Standalone Spec)';
+          this.syncBaselineSelectUi();
+        }
         this.updateBaselineHeaderBadge();
       }
       this.showToast(`Could not load URL: ${msg}`, true);
@@ -1654,7 +1664,9 @@ class PlaygroundApp {
     }
     this.catalog = readBaselineCatalog(nodesBuffer, 0, nodesBuffer.byteLength, true);
     this.lastCounterpartJson = null;
-    let result = readResultArena(resultBuffer, 0, resultBuffer.byteLength, undefined, runPluginId, true);
+    let result = this.normalizeBaselineTargetSummary(
+      readResultArena(resultBuffer, 0, resultBuffer.byteLength, undefined, runPluginId, true),
+    );
     this.updateCliSandboxForResult(result);
     if (this.activePluginId === PLUGIN_CUSTOM_JS && result.okForge && customPayload) {
       result = applyCustomPluginPayload(result, customPayload);
@@ -1672,6 +1684,18 @@ class PlaygroundApp {
       this.renderAll();
     }
     this.setStatus('', false);
+  }
+  private normalizeBaselineTargetSummary(result: PlaygroundResult): PlaygroundResult {
+    if (
+      !result.patchedIntoBaseline &&
+      result.baselineLoaded &&
+      this.baselineMode !== 'cloudflare' &&
+      result.targetSummary === 'Full Baseline Loaded (Cloudflare api-schemas)'
+    ) {
+      const label = this.baselineLabel.replace(/^Custom Baseline \((.+)\)$/, '$1');
+      return { ...result, targetSummary: `Full Baseline Loaded (${label})` };
+    }
+    return result;
   }
 
   private extractBaselineNode(key: string): void {
@@ -1783,13 +1807,15 @@ class PlaygroundApp {
     }
 
     this.lastCounterpartJson = workerRes.counterpartJson;
-    let result = readResultArena(
-      workerRes.resultBuffer,
-      0,
-      workerRes.resultBuffer.byteLength,
-      workerRes.elapsedMs,
-      runPluginId,
-      true,
+    let result = this.normalizeBaselineTargetSummary(
+      readResultArena(
+        workerRes.resultBuffer,
+        0,
+        workerRes.resultBuffer.byteLength,
+        workerRes.elapsedMs,
+        runPluginId,
+        true,
+      ),
     );
     if (yamlParseError && !result.okForge) {
       result = {
