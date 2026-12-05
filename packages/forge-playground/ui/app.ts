@@ -9,6 +9,7 @@ import {
   applyCustomPluginPayload,
   type BaselineCatalog,
   type BaselineNodeItem,
+  type PlaygroundDiagnostic,
   type PlaygroundFileEntry,
   type PlaygroundResult,
   type PretranspiledCustomPlugin,
@@ -1713,6 +1714,7 @@ class PlaygroundApp {
     }
     const seq = ++this.patchRunSeq;
     let effectivePatchJson = this.patchJson;
+    let yamlParseError: string | null = null;
     const trimmedPatch = effectivePatchJson.trim();
     if (trimmedPatch.length > 0) {
       try {
@@ -1725,13 +1727,48 @@ class PlaygroundApp {
         if (!trimmedPatch.startsWith('{')) {
           effectivePatchJson = JSON.stringify(parsedPatch);
         }
-      } catch {
-        // Leave as-is so the Rust parser surfaces the diagnostic
+      } catch (err) {
+        this.editorSchemaNames = [];
+        if (!trimmedPatch.startsWith('{')) {
+          const rawMsg = err instanceof Error ? err.message : String(err);
+          const firstLine = (rawMsg.split('\n')[0] ?? rawMsg).trim().replace(/:$/, '');
+          yamlParseError = firstLine.startsWith('Invalid YAML') ? firstLine : `Invalid YAML: ${firstLine}`;
+          if (this.currentResult) {
+            this.currentResult = {
+              ...this.currentResult,
+              pluginId: this.activePluginId === PLUGIN_CUSTOM_JS ? PLUGIN_CUSTOM_JS : this.activePluginId,
+              okForge: false,
+              okPlugin: false,
+              targetSummary: 'Invalid YAML',
+              files: [],
+              diagnostics: [
+                {
+                  severity: 'error',
+                  code: 'YAML_PARSE_ERROR',
+                  message: yamlParseError,
+                  jsonPointer: '',
+                  relatedPointer: '',
+                },
+              ],
+              diffStats: {
+                addedFiles: 0,
+                modifiedFiles: 0,
+                deletedFiles: 0,
+                unchangedFiles: 0,
+                totalAddedLines: 0,
+                totalRemovedLines: 0,
+              },
+            };
+            this.changedFilesOnly = false;
+            this.renderAll();
+            this.setStatus('', false);
+            return;
+          }
+        }
       }
     } else {
       this.editorSchemaNames = [];
     }
-
     const runPluginId = this.activePluginId === PLUGIN_CUSTOM_JS ? PLUGIN_CUSTOM_JS : this.activePluginId;
     const customPlugin = runPluginId === PLUGIN_CUSTOM_JS ? this.getPreparedCustomPlugin() : undefined;
     const workerRes = await this.wasmWorker.runPatch({
@@ -1754,10 +1791,24 @@ class PlaygroundApp {
       runPluginId,
       true,
     );
+    if (yamlParseError && !result.okForge) {
+      result = {
+        ...result,
+        targetSummary: 'Invalid YAML',
+        diagnostics: [
+          {
+            severity: 'error',
+            code: 'YAML_PARSE_ERROR',
+            message: yamlParseError,
+            jsonPointer: '',
+            relatedPointer: '',
+          },
+        ],
+      };
+    }
 
     // Update CLI sandbox before hydrating custom plugin files
     this.updateCliSandboxForResult(result);
-
     if (this.activePluginId === PLUGIN_CUSTOM_JS && result.okForge && workerRes.customPayload) {
       result = applyCustomPluginPayload(result, workerRes.customPayload);
     }
@@ -2041,7 +2092,7 @@ class PlaygroundApp {
     this.updateEditorFormatLabels();
   }
 
-  private scrollPatchEditorToLine(line1Based: number, pulse = true): void {
+  private scrollPatchEditorToLine(line1Based: number, pulse = true, focusLine = false): void {
     const ta = document.getElementById('patch-editor') as HTMLTextAreaElement | null;
     const gutter = document.getElementById('patch-gutter');
     const backdrop = document.getElementById('patch-backdrop');
@@ -2049,6 +2100,20 @@ class PlaygroundApp {
       return;
     }
     const targetTop = Math.max(0, (line1Based - 1) * 18 - (ta.clientHeight || 260) * 0.35);
+    if (focusLine) {
+      const lines = ta.value.split('\n');
+      const idx = Math.max(0, Math.min(lines.length - 1, line1Based - 1));
+      let lineStart = 0;
+      for (let i = 0; i < idx; i++) {
+        lineStart += (lines[i]?.length ?? 0) + 1;
+      }
+      const lineText = lines[idx] ?? '';
+      const leadingWs = lineText.length - lineText.trimStart().length;
+      const selStart = lineStart + leadingWs;
+      const selEnd = lineStart + lineText.length;
+      ta.focus({ preventScroll: true });
+      ta.setSelectionRange(selStart, selEnd);
+    }
     ta.scrollTop = targetTop;
     if (gutter) {
       gutter.scrollTop = targetTop;
@@ -2334,7 +2399,7 @@ class PlaygroundApp {
       }
       const targetLine = sorted[this.openApiChangeCursor % sorted.length]!;
       this.openApiChangeCursor = (this.openApiChangeCursor + 1) % sorted.length;
-      this.scrollPatchEditorToLine(targetLine, true);
+      this.scrollPatchEditorToLine(targetLine, true, true);
       this.jumpFromOpenApiLineToCode(targetLine);
     });
 
@@ -3211,8 +3276,8 @@ class PlaygroundApp {
 
     // Also mark error diagnostic lines in `this.openApiErrorLines`
     for (const d of this.currentResult?.diagnostics ?? []) {
-      if (d.severity === 'error' && d.jsonPointer) {
-        const errLine = this.resolvePointerToEditorLine(d.jsonPointer);
+      if (d.severity === 'error') {
+        const errLine = this.resolveDiagnosticEditorLine(d);
         if (errLine > 0) {
           this.openApiErrorLines.add(errLine);
         }
@@ -3574,7 +3639,9 @@ class PlaygroundApp {
         const inspectBtn = inspectTarget
           ? `<button class="btn-tiny" data-extract-key="${this.escapeHtml(inspectTarget)}" title="Load this baseline node into the OpenAPI JSON Editor">Load <code>${this.escapeHtml(inspectTarget)}</code></button>`
           : '';
-        return `<div class="diag-item sev-${d.severity} ${d.jsonPointer ? 'clickable-diag' : ''}" data-diag-ptr="${this.escapeHtml(d.jsonPointer)}" title="${d.jsonPointer ? 'Click to jump to this location in the OpenAPI editor' : ''}">
+        const diagLine = this.resolveDiagnosticEditorLine(d);
+        const clickable = Boolean(d.jsonPointer) || diagLine > 0;
+        return `<div class="diag-item sev-${d.severity} ${clickable ? 'clickable-diag' : ''}" data-diag-ptr="${this.escapeHtml(d.jsonPointer)}" data-diag-line="${diagLine > 0 ? String(diagLine) : ''}" title="${clickable ? 'Click to jump to this location in the OpenAPI editor' : ''}">
           <div class="diag-header">
             <span class="sev-pill sev-${d.severity}">${d.severity.toUpperCase()}</span>
             <code class="diag-code">${this.escapeHtml(d.code)}</code>
@@ -3591,19 +3658,21 @@ class PlaygroundApp {
       })
       .join('');
 
-    // Click on a diagnostic item -> jump to the offending line in `#patch-editor`
-    listEl.querySelectorAll<HTMLElement>('.diag-item[data-diag-ptr]').forEach((itemEl) => {
+    // Click on a diagnostic item -> jump to and focus the offending line in `#patch-editor`
+    listEl.querySelectorAll<HTMLElement>('.diag-item.clickable-diag').forEach((itemEl) => {
       itemEl.addEventListener('click', (e) => {
         if ((e.target as HTMLElement | null)?.closest('button')) {
           return;
         }
         const ptr = itemEl.dataset.diagPtr ?? '';
-        const line = this.resolvePointerToEditorLine(ptr);
-        if (line > 0) {
+        const explicitLine = Number(itemEl.dataset.diagLine ?? '0');
+        const line = ptr ? this.resolvePointerToEditorLine(ptr) : explicitLine;
+        const resolvedLine = line > 0 ? line : explicitLine;
+        if (resolvedLine > 0) {
           if (this.fullWidthDiff) {
             this.setFullWidthDiff(false);
           }
-          this.scrollPatchEditorToLine(line, true);
+          this.scrollPatchEditorToLine(resolvedLine, true, true);
         }
       });
     });
@@ -3675,14 +3744,29 @@ class PlaygroundApp {
     return false;
   }
 
+  private resolveDiagnosticEditorLine(d: PlaygroundDiagnostic): number {
+    if (d.jsonPointer) {
+      const ptrLine = this.resolvePointerToEditorLine(d.jsonPointer);
+      if (ptrLine > 0) {
+        return ptrLine;
+      }
+    }
+    const lineMatch = /\bat line (\d+)\b/i.exec(d.message);
+    if (lineMatch) {
+      const parsed = Number(lineMatch[1]);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        const totalLines = this.patchJson.split('\n').length;
+        return Math.min(parsed, Math.max(1, totalLines));
+      }
+    }
+    return 0;
+  }
+
   private resolvePointerToEditorLine(ptr: string): number {
     if (!ptr || !this.patchJson.trim()) {
       return 0;
     }
-    const segments = ptr
-      .split('/')
-      .filter(Boolean)
-      .map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'));
+    const segments = ptr.split('/').map((s) => s.replace(/~1/g, '/').replace(/~0/g, '~'));
     const lines = this.patchJson.split('\n');
     // Walk from the most specific segment backward to find the deepest matching line in `#patch-editor`
     let minLineIdx = 0;
@@ -5112,6 +5196,7 @@ class PlaygroundApp {
 
     let activeAcItems: ReadonlyArray<CliCompletionItem> = [];
     let activeAcIndex = 0;
+    let acUserNavigated = false;
     const stripHelpFlags = (raw: string): { cleaned: string; hadHelp: boolean } => {
       const cur = raw.trim();
       const { tokens } = tokenizeCommandLine(cur);
@@ -5441,6 +5526,7 @@ class PlaygroundApp {
       inputEl.setSelectionRange(nextCursor, nextCursor);
       acPopup?.classList.add('hidden');
       activeAcItems = [];
+      acUserNavigated = false;
       renderEval(this.cliSandbox.evaluate(nextVal));
     };
 
@@ -5454,12 +5540,14 @@ class PlaygroundApp {
         const currentToken = inputEl.value.slice(only.replaceStart, only.replaceEnd).trim();
         if (currentToken === only.insertText.trim()) {
           activeAcItems = [];
+          acUserNavigated = false;
           acPopup?.classList.add('hidden');
           return;
         }
       }
       activeAcItems = items;
       activeAcIndex = 0;
+      acUserNavigated = !autoTriggered;
       renderAcMenu();
     };
 
@@ -5472,6 +5560,8 @@ class PlaygroundApp {
       if (!isDelete && val.trim() !== '') {
         showCompletions(true);
       } else {
+        activeAcItems = [];
+        acUserNavigated = false;
         acPopup?.classList.add('hidden');
       }
     });
@@ -5481,17 +5571,19 @@ class PlaygroundApp {
       if (isPopupOpen) {
         if (e.key === 'ArrowDown') {
           e.preventDefault();
+          acUserNavigated = true;
           activeAcIndex = (activeAcIndex + 1) % activeAcItems.length;
           renderAcMenu();
           return;
         }
         if (e.key === 'ArrowUp') {
           e.preventDefault();
+          acUserNavigated = true;
           activeAcIndex = (activeAcIndex - 1 + activeAcItems.length) % activeAcItems.length;
           renderAcMenu();
           return;
         }
-        if (e.key === 'Tab' || e.key === 'Enter') {
+        if (e.key === 'Tab' || (e.key === 'Enter' && acUserNavigated)) {
           const chosen = activeAcItems[activeAcIndex];
           if (chosen) {
             e.preventDefault();
@@ -5499,14 +5591,19 @@ class PlaygroundApp {
           }
           return;
         }
+        if (e.key === 'Enter') {
+          acPopup?.classList.add('hidden');
+          activeAcItems = [];
+          acUserNavigated = false;
+        }
         if (e.key === 'Escape') {
           e.preventDefault();
           acPopup?.classList.add('hidden');
           activeAcItems = [];
+          acUserNavigated = false;
           return;
         }
       }
-
       if ((e.ctrlKey || e.metaKey) && e.code === 'Space') {
         e.preventDefault();
         showCompletions();
