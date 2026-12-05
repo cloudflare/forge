@@ -881,65 +881,107 @@ class PlaygroundApp {
     }
   }
 
+  private static readonly OPENAPI_MAP_CONTAINER_KEYS = new Set([
+    'properties',
+    'patternProperties',
+    'dependentSchemas',
+    '$defs',
+    'definitions',
+    'schemas',
+    'parameters',
+    'responses',
+    'requestBodies',
+    'headers',
+    'pathItems',
+    'paths',
+    'content',
+    'encoding',
+    'examples',
+  ]);
+
   private isLiteralOpenApiValueKey(key: string, parentKey?: string): boolean {
-    return (
-      key === 'const' ||
-      key === 'enum' ||
-      key === 'example' ||
-      (key === 'default' && parentKey !== 'responses') ||
-      (key === 'value' && parentKey === 'examples_item')
-    );
+    if (parentKey !== undefined && PlaygroundApp.OPENAPI_MAP_CONTAINER_KEYS.has(parentKey)) {
+      return false;
+    }
+    if (parentKey === 'examples_item') {
+      return key === 'value';
+    }
+    return key === 'const' || key === 'enum' || key === 'example' || key === 'default';
   }
 
-  private nextParentKey(key: string, parentKey?: string): string {
+  private nextParentKey(key: string, parentKey?: string): string | undefined {
     if (parentKey === 'examples') {
       return 'examples_item';
     }
-    return key;
+    if (
+      (parentKey !== undefined && PlaygroundApp.OPENAPI_MAP_CONTAINER_KEYS.has(parentKey)) ||
+      parentKey === 'examples_item'
+    ) {
+      return undefined;
+    }
+    if (PlaygroundApp.OPENAPI_MAP_CONTAINER_KEYS.has(key)) {
+      return key;
+    }
+    return undefined;
   }
 
-  private collectSchemaRefs(node: unknown, outset = new Set<string>(), parentKey?: string): Set<string> {
+  private collectSchemaRefs(node: unknown, outSet = new Set<string>(), parentKey?: string): Set<string> {
     if (!node || typeof node !== 'object') {
-      return outset;
+      return outSet;
     }
     if (Array.isArray(node)) {
-      for (const item of node) {
-        this.collectSchemaRefs(item, outset);
+      if (parentKey === 'examples') {
+        return outSet;
       }
-      return outset;
+      for (const item of node) {
+        this.collectSchemaRefs(item, outSet, undefined);
+      }
+      return outSet;
     }
     const rec = node as Record<string, unknown>;
-    if (typeof rec.$ref === 'string' && rec.$ref.startsWith('#/components/schemas/')) {
-      const rawName = rec.$ref.slice('#/components/schemas/'.length);
-      outset.add(rawName.replace(/~1/g, '/').replace(/~0/g, '~'));
+    const ref = Object.hasOwn(rec, '$ref') ? rec.$ref : undefined;
+    if (typeof ref === 'string' && ref.startsWith('#/components/schemas/')) {
+      const rawName = ref.slice('#/components/schemas/'.length);
+      outSet.add(rawName.replace(/~1/g, '/').replace(/~0/g, '~'));
     }
-    const disc = rec.discriminator;
-    const isDiscriminatorObj = Boolean(
-      disc &&
+    const disc =
+      (parentKey === undefined || !PlaygroundApp.OPENAPI_MAP_CONTAINER_KEYS.has(parentKey)) &&
+      Object.hasOwn(rec, 'discriminator')
+        ? rec.discriminator
+        : undefined;
+    const isDiscriminatorObj =
+      Boolean(disc) &&
       typeof disc === 'object' &&
       !Array.isArray(disc) &&
-      typeof (disc as Record<string, unknown>).propertyName === 'string',
-    );
+      typeof (disc as Record<string, unknown>).propertyName === 'string';
     if (isDiscriminatorObj) {
       const discObj = disc as Record<string, unknown>;
       if (discObj.mapping && typeof discObj.mapping === 'object' && !Array.isArray(discObj.mapping)) {
         for (const target of Object.values(discObj.mapping as Record<string, unknown>)) {
-          this.collectDiscriminatorTarget(target, outset);
+          this.collectDiscriminatorTarget(target, outSet);
         }
       }
-      this.collectDiscriminatorTarget(discObj.defaultMapping, outset);
+      this.collectDiscriminatorTarget(discObj.defaultMapping, outSet);
     }
     for (const [key, val] of Object.entries(rec)) {
       if ((isDiscriminatorObj && key === 'discriminator') || this.isLiteralOpenApiValueKey(key, parentKey)) {
         continue;
       }
-      this.collectSchemaRefs(val, outset, this.nextParentKey(key, parentKey));
+      this.collectSchemaRefs(val, outSet, this.nextParentKey(key, parentKey));
     }
-    return outset;
+    return outSet;
   }
 
   private supportsRefSiblingMetadata(openapiVer: unknown): boolean {
-    return typeof openapiVer === 'string' && /^3\.(?:[1-9]\d|[1-9])(?:\.|$)/.test(openapiVer.trim());
+    if (typeof openapiVer !== 'string') {
+      return false;
+    }
+    const trimmed = openapiVer.trim();
+    if (!trimmed.startsWith('3.')) {
+      return false;
+    }
+    const minorStr = trimmed.slice(2).split('.')[0] ?? '';
+    return /^[1-9]\d*$/.test(minorStr);
   }
 
   private inlineNonSchemaComponentRefs(
@@ -963,12 +1005,15 @@ class PlaygroundApp {
       }
     }
     if (Array.isArray(val)) {
+      if (parentKey === 'examples') {
+        return val;
+      }
       const out: unknown[] = [];
       for (const item of val) {
         if (budget.exceeded) {
           return val;
         }
-        out.push(this.inlineNonSchemaComponentRefs(item, components, budget, seen));
+        out.push(this.inlineNonSchemaComponentRefs(item, components, budget, seen, undefined));
       }
       return out;
     }
@@ -1232,16 +1277,28 @@ class PlaygroundApp {
     const bComp = (beforeDoc.components as Record<string, unknown> | undefined) ?? {};
     const aComp = (afterDoc.components as Record<string, unknown> | undefined) ?? {};
     const bPaths =
-      (this.inlineNonSchemaComponentRefs(beforeDoc.paths ?? {}, bComp, budget) as Record<string, unknown>) ?? {};
+      (this.inlineNonSchemaComponentRefs(beforeDoc.paths ?? {}, bComp, budget, new Set(), 'paths') as Record<
+        string,
+        unknown
+      >) ?? {};
     budget.allowRefSiblingMeta = this.supportsRefSiblingMetadata(afterDoc.openapi);
     const aPaths =
-      (this.inlineNonSchemaComponentRefs(afterDoc.paths ?? {}, aComp, budget) as Record<string, unknown>) ?? {};
+      (this.inlineNonSchemaComponentRefs(afterDoc.paths ?? {}, aComp, budget, new Set(), 'paths') as Record<
+        string,
+        unknown
+      >) ?? {};
     budget.allowRefSiblingMeta = this.supportsRefSiblingMetadata(beforeDoc.openapi);
     const bSchemas =
-      (this.inlineNonSchemaComponentRefs(bComp.schemas ?? {}, bComp, budget) as Record<string, unknown>) ?? {};
+      (this.inlineNonSchemaComponentRefs(bComp.schemas ?? {}, bComp, budget, new Set(), 'schemas') as Record<
+        string,
+        unknown
+      >) ?? {};
     budget.allowRefSiblingMeta = this.supportsRefSiblingMetadata(afterDoc.openapi);
     const aSchemas =
-      (this.inlineNonSchemaComponentRefs(aComp.schemas ?? {}, aComp, budget) as Record<string, unknown>) ?? {};
+      (this.inlineNonSchemaComponentRefs(aComp.schemas ?? {}, aComp, budget, new Set(), 'schemas') as Record<
+        string,
+        unknown
+      >) ?? {};
     if (budget.exceeded) {
       return {
         patch: {},
@@ -1319,7 +1376,10 @@ class PlaygroundApp {
       }
     }
 
-    const queue = [...this.collectSchemaRefs(changedPaths), ...this.collectSchemaRefs(changedSchemas)];
+    const queue = [
+      ...this.collectSchemaRefs(changedPaths, new Set(), 'paths'),
+      ...this.collectSchemaRefs(changedSchemas, new Set(), 'schemas'),
+    ];
     const seen = new Set(Object.keys(changedSchemas));
     while (queue.length > 0) {
       const sName = queue.pop()!;
@@ -1775,8 +1835,14 @@ class PlaygroundApp {
         }
       }
     }
-    // Prefer a modified/added non-internal service file over runtime helpers (`_/hooks/...`)
+    const isRootRouterFile = (p: string): boolean =>
+      p === 'src/root/cli.ts' || p === 'src/index.ts' || p === 'client.ts' || p === 'index.ts';
+    // Prefer a modified/added non-internal service file over root router boilerplate and runtime helpers (`_/hooks/...`)
     const preferredChanged =
+      pool.find(
+        (f) =>
+          f.status !== 'unchanged' && !isRuntimeInternal(f.path) && !isRootRouterFile(f.path) && isPrimaryFile(f.path),
+      ) ??
       pool.find((f) => f.status !== 'unchanged' && !isRuntimeInternal(f.path) && isPrimaryFile(f.path)) ??
       pool.find((f) => f.status !== 'unchanged' && !isRuntimeInternal(f.path)) ??
       pool.find((f) => f.status !== 'unchanged');
@@ -4979,6 +5045,7 @@ class PlaygroundApp {
       this.selectedFilePath,
       this.targetHint,
       patchedApiPaths,
+      changedPaths,
     );
     const quickBarHtml =
       quickCommands.length > 0

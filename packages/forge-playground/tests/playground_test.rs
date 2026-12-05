@@ -2556,11 +2556,13 @@ fn test_round22_adversarial_audit_fixes() {
             0,
         )
     };
-    let str_cmd = String::from_utf8_lossy(unsafe {
-        std::slice::from_raw_parts(forge_result_ptr(), forge_result_len())
-    })
-    .into_owned();
-    assert_eq!(ok_cmd, 1, "Expected recursive x-forge-commands patch to succeed: {str_cmd}");
+    let str_cmd =
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) })
+            .into_owned();
+    assert_eq!(
+        ok_cmd, 1,
+        "Expected recursive x-forge-commands patch to succeed: {str_cmd}"
+    );
     assert!(
         str_cmd.contains("Alpha updated") && str_cmd.contains("Beta untouched") && !str_cmd.contains("Gamma removed"),
         "Expected nested `accounts.alpha` update + `accounts.gamma` delete while preserving sibling `accounts.beta`: {str_cmd}"
@@ -2570,14 +2572,13 @@ fn test_round22_adversarial_audit_fixes() {
         "Expected literal dotted command key `zero-trust.tunnels` to update cleanly: {str_cmd}"
     );
 
-    let ok_base = unsafe {
-        forge_extract_baseline_for_patch(cmd_patch.as_ptr(), cmd_patch.len(), std::ptr::null(), 0)
-    };
-    let str_base = String::from_utf8_lossy(unsafe {
-        std::slice::from_raw_parts(forge_text_ptr(), forge_text_len())
-    })
-    .into_owned();
-    assert_eq!(ok_base, 1, "Expected baseline counterpart extraction for nested command patch");
+    let ok_base = unsafe { forge_extract_baseline_for_patch(cmd_patch.as_ptr(), cmd_patch.len(), std::ptr::null(), 0) };
+    let str_base =
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_text_ptr(), forge_text_len()) }).into_owned();
+    assert_eq!(
+        ok_base, 1,
+        "Expected baseline counterpart extraction for nested command patch"
+    );
     assert!(
         str_base.contains("Alpha original")
             && str_base.contains("Gamma removed")
@@ -2641,11 +2642,13 @@ fn test_round22_adversarial_audit_fixes() {
             0,
         )
     };
-    let str_img = String::from_utf8_lossy(unsafe {
-        std::slice::from_raw_parts(forge_result_ptr(), forge_result_len())
-    })
-    .into_owned();
-    assert_eq!(ok_img, 1, "Expected uppercase prefix `Images` patch to succeed: {str_img}");
+    let str_img =
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) })
+            .into_owned();
+    assert_eq!(
+        ok_img, 1,
+        "Expected uppercase prefix `Images` patch to succeed: {str_img}"
+    );
     assert!(
         !str_img.contains("SCHEMA_NAME_CONFLICT"),
         "Expected case-insensitive match between `Images` prefix and `images_item` baseline schema: {str_img}"
@@ -2743,7 +2746,10 @@ fn test_round22_adversarial_audit_fixes() {
         )
     };
     let twin_arena = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
-    assert_eq!(ok_twin, 1, "Expected pre-combined x-fern-ignore twin deletion patch to succeed");
+    assert_eq!(
+        ok_twin, 1,
+        "Expected pre-combined x-fern-ignore twin deletion patch to succeed"
+    );
     let word_at = |idx: usize| u32::from_le_bytes(twin_arena[idx * 4..idx * 4 + 4].try_into().unwrap()) as usize;
     let files_word_off = word_at(16 + 11 * 2);
     let files_count = word_at(16 + 11 * 2 + 1);
@@ -2760,8 +2766,12 @@ fn test_round22_adversarial_audit_fixes() {
             let c_len = word_at(row + 3);
             let b_off = utf8_off + word_at(row + 5);
             let b_len = word_at(row + 6);
-            rules_after = std::str::from_utf8(&twin_arena[c_off..c_off + c_len]).unwrap().to_owned();
-            rules_before = std::str::from_utf8(&twin_arena[b_off..b_off + b_len]).unwrap().to_owned();
+            rules_after = std::str::from_utf8(&twin_arena[c_off..c_off + c_len])
+                .unwrap()
+                .to_owned();
+            rules_before = std::str::from_utf8(&twin_arena[b_off..b_off + b_len])
+                .unwrap()
+                .to_owned();
             break;
         }
     }
@@ -2829,13 +2839,101 @@ fn test_round22_adversarial_audit_fixes() {
             0,
         )
     };
-    let str_lit = String::from_utf8_lossy(unsafe {
-        std::slice::from_raw_parts(forge_result_ptr(), forge_result_len())
-    })
-    .into_owned();
-    assert_eq!(ok_lit, 1, "Expected literal `$ref` values in example/default/enum to succeed: {str_lit}");
+    let str_lit =
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) })
+            .into_owned();
+    assert_eq!(
+        ok_lit, 1,
+        "Expected literal `$ref` values in example/default/enum to succeed: {str_lit}"
+    );
     assert!(
         !str_lit.contains("UNRESOLVED_SCHEMA_REF") && !str_lit.contains("NonExistentDefaultParam"),
         "Expected literal `$ref` payloads not to be dereferenced or produce false UNRESOLVED_SCHEMA_REF: {str_lit}"
+    );
+    // 5. Schema properties literally named `default`, `example`, `enum`, `const`, or `examples`
+    //    inside `properties` MUST still have their `$ref` rewritten and validated (e.g. Cloudflare
+    //    `rulesets.json` `SetCacheSettingsVary.properties.default`), while JSON Schema 2020-12
+    //    `examples` arrays remain literal values.
+    let prop_named_default_base = r##"{
+      "openapi": "3.1.0",
+      "info": {"title": "Base", "version": "1.0.0"},
+      "paths": {},
+      "components": {
+        "schemas": {
+          "rulesets_VaryDefault": {"type": "boolean"},
+          "rulesets_VaryExample": {"type": "string"}
+        }
+      }
+    }"##;
+    assert_eq!(
+        unsafe { forge_load_baseline(prop_named_default_base.as_ptr(), prop_named_default_base.len(), 0, 0) },
+        1
+    );
+    let prop_named_default_patch = r##"{
+      "openapi": "3.1.0",
+      "info": {"title": "Rulesets", "version": "1.0.0", "x-public-prefix": "rulesets"},
+      "paths": {
+        "/accounts/{account_id}/rulesets/vary": {
+          "get": {
+            "operationId": "rulesets-vary-get",
+            "x-forge-group-name": "rulesets",
+            "x-forge-method-name": "get",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"$ref": "#/components/schemas/VaryConfig"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "VaryConfig": {
+            "type": "object",
+            "examples": [{"$ref": "#/components/schemas/LiteralExampleArrayEntry"}],
+            "properties": {
+              "default": {"$ref": "#/components/schemas/VaryDefault"},
+              "example": {"$ref": "#/components/schemas/VaryExample"},
+              "const": {"$ref": "#/components/schemas/VaryDefault"},
+              "enum": {"$ref": "#/components/schemas/VaryExample"}
+            }
+          }
+        }
+      }
+    }"##;
+    let ok_prop_default = unsafe {
+        forge_run_with_patch(
+            prop_named_default_patch.as_ptr(),
+            prop_named_default_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let str_prop_default =
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) })
+            .into_owned();
+    assert_eq!(
+        ok_prop_default, 1,
+        "Expected properties named default/example/const/enum with $ref to rewrite cleanly: {str_prop_default}"
+    );
+    assert!(
+        !str_prop_default.contains("UNRESOLVED_SCHEMA_REF"),
+        "Expected properties.default $ref to resolve to rulesets_VaryDefault and examples array to stay literal: {str_prop_default}"
+    );
+    assert!(
+        str_prop_default.contains("default?: RulesetsVaryDefault")
+            && str_prop_default.contains("example?: RulesetsVaryExample")
+            && str_prop_default.contains("const?: RulesetsVaryDefault")
+            && str_prop_default.contains("enum?: RulesetsVaryExample")
+            && str_prop_default.contains("export type RulesetsVaryDefault = boolean"),
+        "Expected generated TypeScript model to preserve typed `default`/`example`/`const`/`enum` properties: {str_prop_default}"
     );
 }

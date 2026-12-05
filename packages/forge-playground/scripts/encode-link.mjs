@@ -45,21 +45,45 @@ function collectDiscriminatorTarget(target, outSet) {
   }
 }
 
+const OPENAPI_MAP_CONTAINER_KEYS = new Set([
+  'properties',
+  'patternProperties',
+  'dependentSchemas',
+  '$defs',
+  'definitions',
+  'schemas',
+  'parameters',
+  'responses',
+  'requestBodies',
+  'headers',
+  'pathItems',
+  'paths',
+  'content',
+  'encoding',
+  'examples',
+]);
+
 function isLiteralOpenApiValueKey(key, parentKey) {
-  return (
-    key === 'const' ||
-    key === 'enum' ||
-    key === 'example' ||
-    (key === 'default' && parentKey !== 'responses') ||
-    (key === 'value' && parentKey === 'examples_item')
-  );
+  if (parentKey !== undefined && OPENAPI_MAP_CONTAINER_KEYS.has(parentKey)) {
+    return false;
+  }
+  if (parentKey === 'examples_item') {
+    return key === 'value';
+  }
+  return key === 'const' || key === 'enum' || key === 'example' || key === 'default';
 }
 
 function nextParentKey(key, parentKey) {
   if (parentKey === 'examples') {
     return 'examples_item';
   }
-  return key;
+  if ((parentKey !== undefined && OPENAPI_MAP_CONTAINER_KEYS.has(parentKey)) || parentKey === 'examples_item') {
+    return undefined;
+  }
+  if (OPENAPI_MAP_CONTAINER_KEYS.has(key)) {
+    return key;
+  }
+  return undefined;
 }
 
 function collectRefs(node, outSet = new Set(), parentKey = undefined) {
@@ -67,16 +91,23 @@ function collectRefs(node, outSet = new Set(), parentKey = undefined) {
     return outSet;
   }
   if (Array.isArray(node)) {
+    if (parentKey === 'examples') {
+      return outSet;
+    }
     for (const item of node) {
       collectRefs(item, outSet, undefined);
     }
     return outSet;
   }
-  if (typeof node.$ref === 'string' && node.$ref.startsWith('#/components/schemas/')) {
-    const rawName = node.$ref.slice('#/components/schemas/'.length);
+  const ref = Object.hasOwn(node, '$ref') ? node.$ref : undefined;
+  if (typeof ref === 'string' && ref.startsWith('#/components/schemas/')) {
+    const rawName = ref.slice('#/components/schemas/'.length);
     outSet.add(rawName.replace(/~1/g, '/').replace(/~0/g, '~'));
   }
-  const disc = node.discriminator;
+  const disc =
+    (parentKey === undefined || !OPENAPI_MAP_CONTAINER_KEYS.has(parentKey)) && Object.hasOwn(node, 'discriminator')
+      ? node.discriminator
+      : undefined;
   const isDiscriminatorObj =
     Boolean(disc) && typeof disc === 'object' && !Array.isArray(disc) && typeof disc.propertyName === 'string';
   if (isDiscriminatorObj) {
@@ -499,6 +530,9 @@ function inlineNonSchemaComponentRefs(val, components, budget, seen = new Set(),
     }
   }
   if (Array.isArray(val)) {
+    if (parentKey === 'examples') {
+      return val;
+    }
     const out = [];
     for (const item of val) {
       if (budget.exceeded) {
@@ -563,17 +597,37 @@ export function computeMinimalPatchWithBudget(beforeDoc, afterDoc, maxInlineNode
     exceeded: false,
     allowRefSiblingMeta: supportsRefSiblingMetadata(beforeDoc?.openapi),
   };
-  const beforePaths = inlineNonSchemaComponentRefs(beforeDoc?.paths ?? {}, beforeDoc?.components, budget);
+  const beforePaths = inlineNonSchemaComponentRefs(
+    beforeDoc?.paths ?? {},
+    beforeDoc?.components,
+    budget,
+    new Set(),
+    'paths',
+  );
   budget.allowRefSiblingMeta = supportsRefSiblingMetadata(afterDoc?.openapi);
-  const afterPaths = inlineNonSchemaComponentRefs(afterDoc?.paths ?? {}, afterDoc?.components, budget);
+  const afterPaths = inlineNonSchemaComponentRefs(
+    afterDoc?.paths ?? {},
+    afterDoc?.components,
+    budget,
+    new Set(),
+    'paths',
+  );
   budget.allowRefSiblingMeta = supportsRefSiblingMetadata(beforeDoc?.openapi);
   const beforeSchemas = inlineNonSchemaComponentRefs(
     beforeDoc?.components?.schemas ?? {},
     beforeDoc?.components,
     budget,
+    new Set(),
+    'schemas',
   );
   budget.allowRefSiblingMeta = supportsRefSiblingMetadata(afterDoc?.openapi);
-  const afterSchemas = inlineNonSchemaComponentRefs(afterDoc?.components?.schemas ?? {}, afterDoc?.components, budget);
+  const afterSchemas = inlineNonSchemaComponentRefs(
+    afterDoc?.components?.schemas ?? {},
+    afterDoc?.components,
+    budget,
+    new Set(),
+    'schemas',
+  );
   if (budget.exceeded) {
     return { patch: {}, budgetExceeded: true, infoFieldRemoved: false, unsupportedSectionChanged: false };
   }
@@ -618,7 +672,10 @@ export function computeMinimalPatchWithBudget(beforeDoc, afterDoc, maxInlineNode
   }
 
   // Also include any unprefixed schemas in `afterSchemas` transitively referenced by `changedPaths` or `changedSchemas`
-  const queue = [...collectRefs(changedPaths), ...collectRefs(changedSchemas)];
+  const queue = [
+    ...collectRefs(changedPaths, new Set(), 'paths'),
+    ...collectRefs(changedSchemas, new Set(), 'schemas'),
+  ];
   const seen = new Set(Object.keys(changedSchemas));
   while (queue.length > 0) {
     const sName = queue.pop();
