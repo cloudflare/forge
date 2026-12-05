@@ -4,7 +4,7 @@ use forge_web_wasm::{
     arena::{ARENA_MAGIC, DiffStatus},
     forge_extract_baseline_for_patch, forge_extract_node, forge_load_baseline, forge_nodes_len, forge_result_len,
     forge_result_ptr, forge_run_with_patch, forge_text_len, forge_text_ptr,
-    plugins::{PLUGIN_CAPNWEB, PLUGIN_CF_CLI, PLUGIN_INSPECTOR, PLUGIN_TS},
+    plugins::{PLUGIN_CAPNWEB, PLUGIN_CF_CLI, PLUGIN_CUSTOM_JS, PLUGIN_INSPECTOR, PLUGIN_TS},
 };
 
 static ENGINE_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -1498,5 +1498,971 @@ fn test_round17_cf_cli_intersection_enums_union_body_variants_and_non_json_bodie
     assert!(
         arena_str.contains(".option('body', { type: 'string', demandOption: true"),
         "Expected required string --body option for text/plain requestBody, got: {arena_str}"
+    );
+}
+
+#[test]
+fn test_round18_metadata_only_service_bundle_oas31_ref_siblings_and_baseline_info_mirror() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    let baseline = r##"{
+      "openapi": "3.1.0",
+      "info": {
+        "title": "Widgets",
+        "version": "1.0.0",
+        "summary": "Old summary",
+        "description": "Old description",
+        "x-public-prefix": "widgets"
+      },
+      "x-forge-commands": {
+        "widgets_legacy": { "method": "POST", "path": "/accounts/{account_id}/widgets/purge" }
+      },
+      "paths": {
+        "/accounts/{account_id}/widgets": {
+          "get": {
+            "operationId": "widgets_list",
+            "parameters": [
+              { "name": "account_id", "in": "path", "required": true, "schema": { "type": "string" } }
+            ],
+            "responses": { "200": { "description": "Base widget list" } }
+          }
+        }
+      }
+    }"##;
+
+    let loaded = unsafe { forge_load_baseline(baseline.as_ptr(), baseline.len(), PLUGIN_INSPECTOR, 0) };
+    assert_eq!(loaded, 1, "Expected service baseline to load cleanly");
+
+    // Metadata-only service bundle delta (info.summary updated, info.description removed)
+    let meta_patch = r##"{
+      "openapi": "3.1.0",
+      "info": {
+        "title": "Widgets",
+        "version": "1.0.0",
+        "summary": "Updated summary",
+        "x-public-prefix": "widgets"
+      }
+    }"##;
+
+    let extracted_ok =
+        unsafe { forge_extract_baseline_for_patch(meta_patch.as_ptr(), meta_patch.len(), std::ptr::null(), 0) };
+    assert_eq!(
+        extracted_ok, 1,
+        "Expected baseline counterpart extraction for metadata-only service bundle"
+    );
+    let extracted_str =
+        unsafe { std::str::from_utf8(std::slice::from_raw_parts(forge_text_ptr(), forge_text_len())).unwrap() };
+    assert!(
+        extracted_str.contains("Old summary") && extracted_str.contains("Old description"),
+        "Expected baseline info fields in counterpart JSON, got: {extracted_str}"
+    );
+
+    let ok_meta = unsafe {
+        forge_run_with_patch(
+            meta_patch.as_ptr(),
+            meta_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_INSPECTOR,
+            0,
+        )
+    };
+    let meta_str =
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    assert_eq!(
+        ok_meta, 1,
+        "Metadata-only service bundle patch should succeed: {meta_str}"
+    );
+    assert!(
+        meta_str.contains("Updated summary") && !meta_str.contains("Old description"),
+        "Expected updated summary and cleared description in inspector output, got: {meta_str}"
+    );
+
+    // OAS 3.0.3 ignores $ref siblings; OAS 3.1.0 preserves only summary & description
+    let oas30_patch = r##"{
+      "openapi": "3.0.3",
+      "info": { "title": "Widgets", "version": "1.0.0", "x-public-prefix": "widgets" },
+      "components": {
+        "parameters": {
+          "FilterParam": {
+            "name": "filter",
+            "in": "query",
+            "description": "Canonical 3.0 filter doc",
+            "schema": { "type": "string" }
+          }
+        }
+      },
+      "paths": {
+        "/accounts/{account_id}/widgets": {
+          "get": {
+            "operationId": "widgets_list",
+            "x-forge-group-name": "widgets",
+            "x-forge-method-name": "list",
+            "parameters": [
+              { "name": "account_id", "in": "path", "required": true, "schema": { "type": "string" } },
+              {
+                "$ref": "#/components/parameters/FilterParam",
+                "description": "Sibling ignored in 3.0",
+                "x-custom": "ignored"
+              }
+            ],
+            "responses": { "200": { "description": "ok" } }
+          }
+        }
+      }
+    }"##;
+    let ok_30 = unsafe {
+        forge_run_with_patch(
+            oas30_patch.as_ptr(),
+            oas30_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let str_30 = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    assert_eq!(ok_30, 1, "OAS 3.0.3 patch should succeed: {str_30}");
+    assert!(
+        str_30.contains("Canonical 3.0 filter doc") && !str_30.contains("Sibling ignored in 3.0"),
+        "Expected OAS 3.0.3 $ref sibling description to be ignored, got: {str_30}"
+    );
+
+    let oas31_patch = oas30_patch
+        .replace("\"3.0.3\"", "\"3.1.0\"")
+        .replace("Sibling ignored in 3.0", "Sibling preserved in 3.1");
+    let ok_31 = unsafe {
+        forge_run_with_patch(
+            oas31_patch.as_ptr(),
+            oas31_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let str_31 = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    assert_eq!(ok_31, 1, "OAS 3.1.0 patch should succeed: {str_31}");
+    assert!(
+        str_31.contains("Sibling preserved in 3.1")
+            && !str_31.contains("Canonical 3.0 filter doc")
+            && !str_31.contains("x-custom"),
+        "Expected OAS 3.1.0 $ref sibling description preserved without non-standard siblings, got: {str_31}"
+    );
+}
+
+#[test]
+fn test_round19_double_prefixed_schemas_and_account_zone_twin_synthesis_and_unmerging() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    // Baseline contains:
+    // - Both single-prefixed (`access_seat`) and double-prefixed (`access_access_seat`) schemas
+    // - A combined `/{account_or_zone}/{account_or_zone_id}/apps` route alongside skipped `/accounts` & `/zones` twins
+    // - A standalone `/accounts/{account_id}/solo` route (not yet paired with `/zones/{zone_id}/solo`)
+    let baseline = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Cloudflare API", "version": "4.0.0"},
+      "paths": {
+        "/{account_or_zone}/{account_or_zone_id}/apps": {
+          "get": {
+            "operationId": "generated:get:/account_or_zone/account_or_zone_id/apps",
+            "summary": "List Access Applications in an account or zone",
+            "description": "Lists all Access applications in an account or zone.",
+            "x-forge-group-name": "access.apps",
+            "x-forge-method-name": "list",
+            "x-stainless-skip": true,
+            "parameters": [
+              {
+                "name": "account_or_zone",
+                "in": "path",
+                "required": true,
+                "schema": {"type": "string", "enum": ["accounts", "zones"]}
+              },
+              {
+                "name": "account_or_zone_id",
+                "in": "path",
+                "required": true,
+                "schema": {"type": "string"}
+              }
+            ],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"$ref": "#/components/schemas/access_seat"}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "/accounts/{account_id}/apps": {
+          "get": {
+            "operationId": "access-apps-list",
+            "summary": "List Access Applications at the account level",
+            "description": "Lists all Access applications in an account.",
+            "x-fern-ignore": true,
+            "x-forge-skip": true,
+            "parameters": [
+              {"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"$ref": "#/components/schemas/access_seat"}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "/zones/{zone_id}/apps": {
+          "get": {
+            "operationId": "zone-access-apps-list",
+            "summary": "List Access Applications",
+            "x-fern-availability": "deprecated",
+            "x-fern-ignore": true,
+            "x-forge-skip": true,
+            "parameters": [
+              {"name": "zone_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"$ref": "#/components/schemas/access_seat"}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "/accounts/{account_id}/solo": {
+          "get": {
+            "operationId": "solo-account-get",
+            "summary": "Get Solo Config at the account level",
+            "x-forge-group-name": "access.solo",
+            "x-forge-method-name": "get",
+            "parameters": [
+              {"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "access_seat": {
+            "type": "object",
+            "properties": {
+              "seat_uid": {"type": "string"},
+              "detail": {"$ref": "#/components/schemas/access_access_seat"}
+            }
+          },
+          "access_access_seat": {
+            "type": "object",
+            "properties": {
+              "gateway_seat": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    }"##;
+
+    let ok_base = unsafe { forge_load_baseline(baseline.as_ptr(), baseline.len(), PLUGIN_TS, 0) };
+    assert_eq!(ok_base, 1, "Round-19 baseline should load cleanly");
+
+    // 1. Minimal patch editing `/accounts/{account_id}/apps` + both `seat` and `access_seat` schemas:
+    //    - Preserves combined `/{account_or_zone}/{account_or_zone_id}/apps` route (no route narrow to `/accounts`!)
+    //    - Rewrites `at the account level` / `account` -> `account or zone` on the combined operation
+    //    - Maps `seat` -> `access_seat` and `access_seat` -> `access_access_seat` without clobbering!
+    //    - Extracted baseline counterpart un-skips `x-forge-skip` and restores `x-forge-group-name`.
+    let twin_edit_patch = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Access", "version": "1.0.0", "x-public-prefix": "access"},
+      "paths": {
+        "/accounts/{account_id}/apps": {
+          "get": {
+            "operationId": "access-apps-list",
+            "summary": "List Access Applications at the account level",
+            "description": "Lists all Access applications in an account (Updated).",
+            "x-forge-group-name": "access.apps",
+            "x-forge-method-name": "list",
+            "parameters": [
+              {"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"$ref": "#/components/schemas/seat"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "seat": {
+            "type": "object",
+            "properties": {
+              "seat_uid": {"type": "string"},
+              "detail": {"$ref": "#/components/schemas/access_seat"}
+            }
+          },
+          "access_seat": {
+            "type": "object",
+            "properties": {
+              "gateway_seat": {"type": "boolean"},
+              "browser_seat": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    }"##;
+
+    let cp_ok = unsafe {
+        forge_extract_baseline_for_patch(twin_edit_patch.as_ptr(), twin_edit_patch.len(), std::ptr::null(), 0)
+    };
+    assert_eq!(
+        cp_ok, 1,
+        "Counterpart extraction should succeed for twin route + double-prefixed schemas"
+    );
+    let cp_str =
+        unsafe { std::str::from_utf8(std::slice::from_raw_parts(forge_text_ptr(), forge_text_len())).unwrap() };
+    assert!(
+        !cp_str.contains("x-forge-skip") && cp_str.contains("\"x-forge-group-name\": \"access.apps\""),
+        "Counterpart path should restore pre-combination SDK metadata without x-forge-skip, got: {cp_str}"
+    );
+    assert!(
+        cp_str.contains("\"gateway_seat\""),
+        "Counterpart should resolve double-prefixed access_access_seat for patch key access_seat, got: {cp_str}"
+    );
+
+    let ok1 = unsafe {
+        forge_run_with_patch(
+            twin_edit_patch.as_ptr(),
+            twin_edit_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let str1 = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    assert_eq!(
+        ok1, 1,
+        "Twin edit + double-prefixed schema patch should succeed: {str1}"
+    );
+    assert!(
+        !str1.contains("SDK_METHOD_CONFLICT") && !str1.contains("SCHEMA_NAME_CONFLICT"),
+        "Expected zero conflicts on twin edit + double-prefixed schema patch, got: {str1}"
+    );
+    assert!(
+        str1.contains("Lists all Access applications in an account or zone (Updated).")
+            && str1.contains("/{accountOrZone}/{accountOrZoneId}/apps")
+            && str1.contains("browserSeat?: boolean"),
+        "Expected combined route + rewritten doc + updated double-prefixed schema field in TS output, got: {str1}"
+    );
+
+    // 2. Adding `/zones/{zone_id}/solo` to a baseline with standalone `/accounts/{account_id}/solo`
+    //    synthesizes `/{account_or_zone}/{account_or_zone_id}/solo` and supersedes standalone baseline op cleanly.
+    let new_twin_patch = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Access", "version": "1.0.0", "x-public-prefix": "access"},
+      "paths": {
+        "/zones/{zone_id}/solo": {
+          "get": {
+            "operationId": "solo-zone-get",
+            "summary": "Get Solo Config",
+            "x-forge-group-name": "access.solo",
+            "x-forge-method-name": "get",
+            "parameters": [
+              {"name": "zone_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      }
+    }"##;
+    let ok2 = unsafe {
+        forge_run_with_patch(
+            new_twin_patch.as_ptr(),
+            new_twin_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let str2 = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) });
+    assert_eq!(
+        ok2, 1,
+        "Adding zone twin to standalone account route should succeed: {str2}"
+    );
+    assert!(
+        !str2.contains("SDK_METHOD_CONFLICT") && str2.contains("/{accountOrZone}/{accountOrZoneId}/solo"),
+        "Expected synthesized combined solo route with zero SDK_METHOD_CONFLICT, got: {str2}"
+    );
+
+    // 3. Deleting `/zones/{zone_id}/apps` tears down combined `/{account_or_zone}/{account_or_zone_id}/apps`
+    //    and un-skips `/accounts/{account_id}/apps` with its SDK group & method restored.
+    let delete_zone_twin = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Access", "version": "1.0.0", "x-public-prefix": "access"},
+      "x-forge-delete-paths": ["/zones/{zone_id}/apps"]
+    }"##;
+    let ok3 = unsafe {
+        forge_run_with_patch(
+            delete_zone_twin.as_ptr(),
+            delete_zone_twin.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let arena3 = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let str3 = String::from_utf8_lossy(arena3);
+    assert_eq!(
+        ok3, 1,
+        "Deleting zone twin should unmerge cleanly to account route: {str3}"
+    );
+    // In StringPool, each modified file interns `content` (after) before `before_content` (before).
+    let after_pos = str3
+        .find("/accounts/{accountId}/apps")
+        .expect("after client.ts should use concrete /accounts/{accountId}/apps route");
+    let before_pos = str3
+        .find("/{accountOrZone}/{accountOrZoneId}/apps")
+        .expect("before_content diff snapshot should retain prior combined route");
+    assert!(
+        !str3.contains("SDK_METHOD_CONFLICT") && after_pos < before_pos,
+        "Expected unmerged /accounts route in after content and combined route only in before_content: {str3}"
+    );
+}
+
+#[test]
+fn test_round20_additive_cross_bundle_checks_two_pass_prefixing_and_delete_commands() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    // Part A: Additive cross-bundle mode (`hint == "+"`)
+    // Peer baseline has GET `/shared/items` and schema `access-policies_rule` (from prefix `access-policies`).
+    let peer_baseline = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Published Bundles Baseline", "version": "1.0.0"},
+      "paths": {
+        "/shared/items": {
+          "get": {
+            "operationId": "peer_items_list",
+            "x-forge-group-name": "peer.items",
+            "x-forge-method-name": "list",
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "access-policies_rule": {
+            "type": "object",
+            "properties": {"id": {"type": "string"}}
+          }
+        }
+      }
+    }"##;
+    let loaded_peer = unsafe { forge_load_baseline(peer_baseline.as_ptr(), peer_baseline.len(), PLUGIN_CUSTOM_JS, 0) };
+    assert_eq!(loaded_peer, 1, "Expected peer baseline to load");
+
+    // Incoming bundle (`x-public-prefix: "access"`) adds POST on `/shared/items` (disjoint HTTP method + SDK group)
+    // and schema `policies_rule` -> prefixes to `access_policies_rule`, which MUST collide with `access-policies_rule`
+    // (`AccessPoliciesRule`) instead of overwriting `access-policies_rule` via `-`/`_` fuzzy lookup.
+    let incoming_bundle = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Access", "version": "1.0.0", "x-public-prefix": "access"},
+      "paths": {
+        "/shared/items": {
+          "post": {
+            "operationId": "access_items_create",
+            "x-forge-group-name": "access.items",
+            "x-forge-method-name": "create",
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"$ref": "#/components/schemas/policies_rule"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "policies_rule": {
+            "type": "object",
+            "properties": {"action": {"type": "string"}}
+          }
+        }
+      }
+    }"##;
+    let plus_hint = "+";
+    let ok_add = unsafe {
+        forge_run_with_patch(
+            incoming_bundle.as_ptr(),
+            incoming_bundle.len(),
+            plus_hint.as_ptr(),
+            plus_hint.len(),
+            PLUGIN_CUSTOM_JS,
+            0,
+        )
+    };
+    let arena_add = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let str_add = String::from_utf8_lossy(arena_add);
+    assert_eq!(ok_add, 1, "Expected additive cross-bundle check to complete: {str_add}");
+    assert!(
+        !str_add.contains("SDK_METHOD_CONFLICT"),
+        "Peer GET /shared/items must not be clobbered or falsely flagged when incoming adds POST /shared/items: {str_add}"
+    );
+    assert!(
+        str_add.contains("SCHEMA_NAME_CONFLICT") && str_add.contains("access-policies_rule"),
+        "Expected additive cross-bundle check to detect SCHEMA_NAME_CONFLICT against peer access-policies_rule: {str_add}"
+    );
+
+    // Part B: Two-pass schema prefixing (`access_seat` declared before `seat` in bundle) + `x-forge-delete-commands`
+    let prod_baseline = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Cloudflare API", "version": "4.0.0"},
+      "paths": {
+        "/accounts/{account_id}/access/seats": {
+          "get": {
+            "operationId": "access-seats-list",
+            "x-forge-group-name": "zero_trust.access.seats",
+            "x-forge-method-name": "list",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"$ref": "#/components/schemas/access_seat"}
+                  }
+                }
+              }
+            }
+          },
+          "post": {
+            "operationId": "access-seats-update",
+            "x-forge-group-name": "zero_trust.access.seats",
+            "x-forge-method-name": "update",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {"$ref": "#/components/schemas/access_access_seat"}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "access_seat": {
+            "type": "object",
+            "properties": {"seat_uid": {"type": "string"}}
+          },
+          "access_access_seat": {
+            "type": "object",
+            "properties": {"legacy_uid": {"type": "string"}}
+          }
+        }
+      },
+      "x-forge-commands": {
+        "seats": {
+          "list": {"method": "GET", "path": "/accounts/{account_id}/access/seats"}
+        },
+        "legacy_seats": {
+          "list": {"method": "GET", "path": "/accounts/{account_id}/access/seats"}
+        }
+      }
+    }"##;
+    let loaded_prod = unsafe { forge_load_baseline(prod_baseline.as_ptr(), prod_baseline.len(), PLUGIN_CF_CLI, 0) };
+    assert_eq!(
+        loaded_prod, 1,
+        "Expected prod baseline with commands + double-prefixed schemas to load"
+    );
+
+    // `access_seat` appears BEFORE `seat` in `components.schemas`, and `legacy_seats` is deleted via `x-forge-delete-commands`.
+    let bundle_patch = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Access", "version": "1.0.0", "x-public-prefix": "access"},
+      "components": {
+        "schemas": {
+          "access_seat": {
+            "type": "object",
+            "properties": {"legacy_uid": {"type": "string"}, "note": {"type": "string"}}
+          },
+          "seat": {
+            "type": "object",
+            "properties": {"seat_uid": {"type": "string"}, "active": {"type": "boolean"}}
+          }
+        }
+      },
+      "x-forge-delete-commands": ["legacy_seats"]
+    }"##;
+    let ext_ok =
+        unsafe { forge_extract_baseline_for_patch(bundle_patch.as_ptr(), bundle_patch.len(), std::ptr::null(), 0) };
+    assert_eq!(
+        ext_ok, 1,
+        "Expected baseline counterpart extraction for x-forge-delete-commands patch"
+    );
+    let ext_slice = unsafe { std::slice::from_raw_parts(forge_text_ptr(), forge_text_len()) };
+    let ext_str = std::str::from_utf8(ext_slice).unwrap();
+    assert!(
+        ext_str.contains("\"legacy_seats\""),
+        "Expected deleted command group in baseline counterpart JSON: {ext_str}"
+    );
+
+    let ok_cli = unsafe {
+        forge_run_with_patch(
+            bundle_patch.as_ptr(),
+            bundle_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_CF_CLI,
+            0,
+        )
+    };
+    let arena_cli = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let str_cli = String::from_utf8_lossy(arena_cli);
+    assert_eq!(
+        ok_cli, 1,
+        "Expected two-pass schema prefixing + x-forge-delete-commands to succeed: {str_cli}"
+    );
+    assert!(
+        !str_cli.contains("SCHEMA_NAME_CONFLICT") && !str_cli.contains("UNRESOLVED_SCHEMA_REF"),
+        "Two-pass schema prefixing must map bare `seat` -> `access_seat` and `access_seat` -> `access_access_seat` without conflict: {str_cli}"
+    );
+    let ok_ts = unsafe {
+        forge_run_with_patch(
+            bundle_patch.as_ptr(),
+            bundle_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let arena_ts = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let str_ts = String::from_utf8_lossy(arena_ts);
+    assert_eq!(
+        ok_ts, 1,
+        "Expected TS SDK run after two-pass schema prefixing to succeed: {str_ts}"
+    );
+    assert!(
+        str_ts.contains("active?: boolean") && str_ts.contains("note?: string"),
+        "Expected both `seat` (`active`) and `access_seat` (`note`) schema edits in generated TS SDK: {str_ts}"
+    );
+}
+
+#[test]
+fn test_round21_asymmetric_twins_precombined_stubs_surviving_collisions_and_node_restore() {
+    let _guard = ENGINE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    // 1. Asymmetric twin methods (`waiting_rooms` pattern):
+    //    Account route only defines GET; Zone route defines GET + POST.
+    //    Only GET should be combined into `/{account_or_zone}/{account_or_zone_id}/waiting_rooms`,
+    //    while zone-only POST stays active (not stripped/skipped) and is emitted in TS SDK.
+    let asymmetric_baseline = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Cloudflare API", "version": "4.0.0"},
+      "paths": {
+        "/accounts/{account_id}/waiting_rooms": {
+          "get": {
+            "operationId": "wr-acc-list",
+            "x-forge-group-name": "waiting_rooms",
+            "x-forge-method-name": "list",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      },
+      "components": {"schemas": {}}
+    }"##;
+    assert_eq!(
+        unsafe { forge_load_baseline(asymmetric_baseline.as_ptr(), asymmetric_baseline.len(), PLUGIN_TS, 0) },
+        1
+    );
+    let zone_patch = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Waiting Rooms", "version": "1.0.0"},
+      "paths": {
+        "/zones/{zone_id}/waiting_rooms": {
+          "get": {
+            "operationId": "wr-zone-list",
+            "x-forge-group-name": "waiting_rooms",
+            "x-forge-method-name": "list",
+            "parameters": [{"name": "zone_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          },
+          "post": {
+            "operationId": "wr-zone-create",
+            "x-forge-group-name": "waiting_rooms",
+            "x-forge-method-name": "create",
+            "parameters": [{"name": "zone_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      }
+    }"##;
+    let ok_asym =
+        unsafe { forge_run_with_patch(zone_patch.as_ptr(), zone_patch.len(), std::ptr::null(), 0, PLUGIN_TS, 0) };
+    let arena_asym = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let str_asym = String::from_utf8_lossy(arena_asym);
+    assert_eq!(ok_asym, 1, "Expected asymmetric twin run to succeed: {str_asym}");
+    assert!(
+        str_asym.contains("create(") && str_asym.contains("list("),
+        "Expected zone-only POST `create` to stay active alongside combined GET `list`: {str_asym}"
+    );
+
+    // 2. Pre-combined ignored stub (`rulesets` pattern) + `extract_node_json` twin restoration +
+    //    unmerged surviving twin SDK collision detection.
+    let combined_baseline = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Cloudflare API", "version": "4.0.0"},
+      "paths": {
+        "/{account_or_zone}/{account_or_zone_id}/rulesets": {
+          "get": {
+            "operationId": "rulesets-combined-list",
+            "x-forge-group-name": "rulesets",
+            "x-forge-method-name": "list",
+            "parameters": [
+              {"name": "account_or_zone", "in": "path", "required": true, "schema": {"type": "string", "enum": ["accounts", "zones"]}},
+              {"name": "account_or_zone_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "responses": {"200": {"description": "ok"}}
+          }
+        },
+        "/accounts/{account_id}/rulesets": {
+          "get": {
+            "operationId": "rulesets-acc-stub",
+            "x-fern-ignore": true,
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        },
+        "/zones/{zone_id}/rulesets": {
+          "get": {
+            "operationId": "rulesets-zone-stub",
+            "x-fern-ignore": true,
+            "parameters": [{"name": "zone_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        },
+        "/{account_or_zone}/{account_or_zone_id}/widgets": {
+          "get": {
+            "operationId": "widgets-combined-list",
+            "x-forge-group-name": "widgets",
+            "x-forge-method-name": "list",
+            "parameters": [
+              {"name": "account_or_zone", "in": "path", "required": true, "schema": {"type": "string", "enum": ["accounts", "zones"]}},
+              {"name": "account_or_zone_id", "in": "path", "required": true, "schema": {"type": "string"}}
+            ],
+            "responses": {"200": {"description": "ok"}}
+          }
+        },
+        "/accounts/{account_id}/widgets": {
+          "get": {
+            "operationId": "widgets-acc-list",
+            "x-fern-ignore": true,
+            "x-forge-skip": true,
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        },
+        "/zones/{zone_id}/widgets": {
+          "get": {
+            "operationId": "widgets-zone-list",
+            "x-fern-ignore": true,
+            "x-forge-skip": true,
+            "parameters": [{"name": "zone_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      },
+      "components": {"schemas": {}}
+    }"##;
+    assert_eq!(
+        unsafe { forge_load_baseline(combined_baseline.as_ptr(), combined_baseline.len(), PLUGIN_TS, 0) },
+        1
+    );
+
+    // 2a. Extracting `/accounts/{account_id}/widgets` must restore pre-combination metadata from merged twin.
+    let node_key = "/accounts/{account_id}/widgets";
+    assert_eq!(
+        unsafe { forge_extract_node(node_key.as_ptr(), node_key.len()) },
+        1,
+        "Expected extract_node for combined twin path to succeed"
+    );
+    let node_text =
+        unsafe { std::str::from_utf8(std::slice::from_raw_parts(forge_text_ptr(), forge_text_len())).unwrap() };
+    assert!(
+        node_text.contains("\"x-forge-group-name\": \"widgets\"")
+            && node_text.contains("\"x-forge-method-name\": \"list\"")
+            && !node_text.contains("x-forge-skip")
+            && !node_text.contains("x-fern-ignore"),
+        "Expected extract_node on twin path to restore group/method metadata and strip skip/ignore: {node_text}"
+    );
+
+    // 2b. Patching `/accounts/{account_id}/rulesets` with ignored stub preserves active combined operation.
+    let rulesets_stub_patch = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Rulesets", "version": "1.0.0"},
+      "paths": {
+        "/accounts/{account_id}/rulesets": {
+          "get": {
+            "operationId": "rulesets-acc-stub",
+            "x-fern-ignore": true,
+            "description": "updated stub",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      }
+    }"##;
+    let ok_rulesets = unsafe {
+        forge_run_with_patch(
+            rulesets_stub_patch.as_ptr(),
+            rulesets_stub_patch.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let arena_rulesets = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let str_rulesets = String::from_utf8_lossy(arena_rulesets);
+    assert_eq!(
+        ok_rulesets, 1,
+        "Expected rulesets stub patch to succeed: {str_rulesets}"
+    );
+    assert!(
+        str_rulesets.contains("rulesets/client.ts")
+            && str_rulesets.contains("/{accountOrZone}/{accountOrZoneId}/rulesets")
+            && str_rulesets.contains("list("),
+        "Expected active pre-combined `rulesets.list` to remain emitted when ignored account stub is patched: {str_rulesets}"
+    );
+
+    // 2c. Deleting `/zones/{zone_id}/widgets` un-skips `/accounts/{account_id}/widgets`; a newly added route
+    //     claiming `(widgets, list)` must trigger `SDK_METHOD_CONFLICT`.
+    let delete_zone_and_collide = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Widgets", "version": "1.0.0"},
+      "paths": {
+        "/accounts/{account_id}/widgets_v2": {
+          "get": {
+            "operationId": "widgets-v2-list",
+            "x-forge-group-name": "widgets",
+            "x-forge-method-name": "list",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "ok"}}
+          }
+        }
+      },
+      "x-forge-delete-paths": ["/zones/{zone_id}/widgets"]
+    }"##;
+    let ok_collide = unsafe {
+        forge_run_with_patch(
+            delete_zone_and_collide.as_ptr(),
+            delete_zone_and_collide.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    let arena_collide = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let str_collide = String::from_utf8_lossy(arena_collide);
+    assert_eq!(
+        ok_collide, 0,
+        "Expected unmerged collision check to fail with error diagnostic: {str_collide}"
+    );
+    assert!(
+        str_collide.contains("SDK_METHOD_CONFLICT") && str_collide.contains("/accounts/{account_id}/widgets"),
+        "Expected un-skipped surviving twin `/accounts/{{account_id}}/widgets` to detect SDK_METHOD_CONFLICT against new route: {str_collide}"
+    );
+
+    // 3. Additive mode (`+`) unconditionally prefixes `{schema_prefix}{k}` even when `k` already starts with prefix
+    //    (`logo_url` + `access_logo_url` -> `access_logo_url` and `access_access_logo_url`, matching Redocly).
+    let empty_base =
+        r##"{"openapi":"3.0.3","info":{"title":"Base","version":"1.0.0"},"paths":{},"components":{"schemas":{}}}"##;
+    assert_eq!(
+        unsafe { forge_load_baseline(empty_base.as_ptr(), empty_base.len(), PLUGIN_CUSTOM_JS, 0) },
+        1
+    );
+    let double_prefix_bundle = r##"{
+      "openapi": "3.0.3",
+      "info": {"title": "Access", "version": "1.0.0", "x-public-prefix": "access"},
+      "paths": {
+        "/accounts/{account_id}/access/logos": {
+          "get": {
+            "operationId": "access-logos-get",
+            "x-forge-group-name": "access.logos",
+            "x-forge-method-name": "get",
+            "parameters": [{"name": "account_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "responses": {
+              "200": {
+                "description": "ok",
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "type": "object",
+                      "properties": {
+                        "a": {"$ref": "#/components/schemas/logo_url"},
+                        "b": {"$ref": "#/components/schemas/access_logo_url"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components": {
+        "schemas": {
+          "logo_url": {"type": "string"},
+          "access_logo_url": {"type": "string"}
+        }
+      }
+    }"##;
+    let plus = "+";
+    let ok_dp = unsafe {
+        forge_run_with_patch(
+            double_prefix_bundle.as_ptr(),
+            double_prefix_bundle.len(),
+            plus.as_ptr(),
+            plus.len(),
+            PLUGIN_CUSTOM_JS,
+            0,
+        )
+    };
+    let arena_dp = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let str_dp = String::from_utf8_lossy(arena_dp);
+    assert_eq!(ok_dp, 1, "Expected additive double-prefix bundle to succeed: {str_dp}");
+    assert!(
+        !str_dp.contains("SCHEMA_NAME_CONFLICT") && !str_dp.contains("UNRESOLVED_SCHEMA_REF"),
+        "Expected unconditional prefixing in additive mode (`logo_url` -> `access_logo_url`, `access_logo_url` -> `access_access_logo_url`) without collision: {str_dp}"
     );
 }

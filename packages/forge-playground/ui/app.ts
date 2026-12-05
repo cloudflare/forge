@@ -362,18 +362,23 @@ class PlaygroundApp {
   }
 
   private hasPatchDelta(patch: Record<string, unknown>): boolean {
-    const infoObj = patch.info as Record<string, unknown> | undefined;
+    const infoObj =
+      typeof patch.info === 'object' && patch.info !== null && !Array.isArray(patch.info)
+        ? (patch.info as Record<string, unknown>)
+        : undefined;
     return (
       Object.hasOwn(patch, 'paths') ||
       Object.hasOwn(patch, 'components') ||
       Object.hasOwn(patch, 'x-forge-commands') ||
+      Object.hasOwn(patch, 'x-forge-delete-commands') ||
       Object.hasOwn(patch, 'x-forge-replace-paths') ||
       Object.hasOwn(patch, 'x-forge-delete-paths') ||
       Object.hasOwn(patch, 'x-forge-replace-schemas') ||
       Object.hasOwn(patch, 'x-forge-delete-schemas') ||
-      (Object.hasOwn(patch, 'info') && typeof infoObj?.['x-public-prefix'] !== 'string')
+      (infoObj !== undefined && Object.keys(infoObj).some((k) => k !== 'x-public-prefix'))
     );
   }
+
   private async fetchAndLoadRemoteOrCloudflareBaseline(seq: number): Promise<boolean> {
     if (this.baselineMode !== 'cloudflare') {
       this.setStatus(`Loading custom baseline (${this.baselineMode})...`, true);
@@ -430,7 +435,7 @@ class PlaygroundApp {
       return true;
     }
     const urlParams = new URLSearchParams(window.location.search);
-    const hasBeforeAfter = Boolean(urlParams.get('before') && urlParams.get('after'));
+    const hasBeforeAfter = Boolean(urlParams.get('before') && (urlParams.get('after') ?? urlParams.get('url')));
     if (hasBeforeAfter && !state.b && !state.bj) {
       return true;
     }
@@ -590,11 +595,22 @@ class PlaygroundApp {
       }
       const beforeObj = this.parseJsonOrYamlObject(bText);
       const afterObj = this.parseJsonOrYamlObject(aText);
+      const deltaRes = this.computeDeltaPatch(beforeObj, afterObj);
+      const { patch: delta, budgetExceeded, infoFieldRemoved, unsupportedSectionChanged } = deltaRes;
+      const explicitBaseline = new URLSearchParams(window.location.search).get('baseline');
+      const useInlineBeforeBaseline =
+        !explicitBaseline &&
+        ((this.isStandaloneOpenApiSpec(beforeObj) && this.isStandaloneOpenApiSpec(afterObj)) ||
+          budgetExceeded ||
+          infoFieldRemoved ||
+          unsupportedSectionChanged);
       if (!preserveExistingPatch) {
-        const delta = this.computeDeltaPatch(beforeObj, afterObj);
-        const hasDelta = this.hasPatchDelta(delta);
+        const hasDelta = !budgetExceeded && this.hasPatchDelta(delta);
         const isIdentical =
+          !budgetExceeded &&
           !hasDelta &&
+          !infoFieldRemoved &&
+          !unsupportedSectionChanged &&
           JSON.stringify(this.canonicalizeJson(beforeObj)) === JSON.stringify(this.canonicalizeJson(afterObj));
         const repSchemas = delta['x-forge-replace-schemas'] as Record<string, string> | undefined;
         const repPaths = delta['x-forge-replace-paths'] as Record<string, string> | undefined;
@@ -608,19 +624,19 @@ class PlaygroundApp {
         for (const [o, n] of Object.entries(repPaths ?? {})) {
           hintParts.push(`${o}->${n}`);
         }
-
-        this.patchJson = hasDelta
-          ? JSON.stringify(delta, null, 2)
-          : isIdentical
-            ? ''
-            : JSON.stringify(afterObj, null, 2);
+        if (budgetExceeded || unsupportedSectionChanged) {
+          const fullFallback = this.attachServiceBundleDeleteDirectives(beforeObj, afterObj);
+          this.patchJson = JSON.stringify(fullFallback, null, 2);
+        } else if (hasDelta) {
+          this.patchJson = JSON.stringify(delta, null, 2);
+        } else if (isIdentical) {
+          this.patchJson = JSON.stringify(afterObj, null, 2);
+        } else {
+          this.patchJson = '{}';
+        }
         this.targetHint = hintParts.join('|');
       }
-      if (
-        !new URLSearchParams(window.location.search).get('baseline') &&
-        this.isStandaloneOpenApiSpec(beforeObj) &&
-        this.isStandaloneOpenApiSpec(afterObj)
-      ) {
+      if (useInlineBeforeBaseline) {
         this.baselineMode = 'inline';
         this.customBaselineJson = JSON.stringify(beforeObj);
         const title = this.extractSpecTitle(beforeObj);
@@ -873,31 +889,50 @@ class PlaygroundApp {
       }
       this.collectDiscriminatorTarget(discRec.defaultMapping, outSet);
     }
-    for (const [k, val] of Object.entries(rec)) {
-      if (!(isDiscriminatorObj && k === 'discriminator')) {
-        this.collectSchemaRefs(val, outSet);
-      }
+    for (const val of Object.values(rec)) {
+      this.collectSchemaRefs(val, outSet);
     }
     return outSet;
   }
+
+  private supportsRefSiblingMetadata(openapiVer: unknown): boolean {
+    return typeof openapiVer === 'string' && /^3\.(?:[1-9]\d|[1-9])(?:\.|$)/.test(openapiVer.trim());
+  }
+
   private inlineNonSchemaComponentRefs(
     val: unknown,
     components: Record<string, unknown> | undefined,
+    budget: { nodes: number; maxNodes: number; exceeded: boolean; allowRefSiblingMeta: boolean },
     seen = new Set<string>(),
   ): unknown {
     if (!val || typeof val !== 'object') {
       return val;
     }
+    if (budget.exceeded) {
+      return val;
+    }
+    budget.nodes += 1;
+    if (budget.nodes > budget.maxNodes) {
+      budget.exceeded = true;
+      return val;
+    }
     if (Array.isArray(val)) {
-      return val.map((item) => this.inlineNonSchemaComponentRefs(item, components, seen));
+      const out: unknown[] = [];
+      for (const item of val) {
+        if (budget.exceeded) {
+          return val;
+        }
+        out.push(this.inlineNonSchemaComponentRefs(item, components, budget, seen));
+      }
+      return out;
     }
     const rec = val as Record<string, unknown>;
     const ref = Object.hasOwn(rec, '$ref') ? rec.$ref : undefined;
     if (typeof ref === 'string') {
       const m = /^#\/components\/(parameters|responses|requestBodies|headers|pathItems)\/(.+)$/.exec(ref);
       if (m) {
-        const section = m[1]!;
-        const name = m[2]!.replace(/~1/g, '/').replace(/~0/g, '~');
+        const section = m[1] ?? '';
+        const name = (m[2] ?? '').replace(/~1/g, '/').replace(/~0/g, '~');
         const secObj =
           components && Object.hasOwn(components, section)
             ? (components[section] as Record<string, unknown> | undefined)
@@ -906,17 +941,22 @@ class PlaygroundApp {
         if (target !== undefined && !seen.has(ref)) {
           const nextSeen = new Set(seen);
           nextSeen.add(ref);
-          const expanded = this.inlineNonSchemaComponentRefs(structuredClone(target), components, nextSeen);
+          const expanded = this.inlineNonSchemaComponentRefs(structuredClone(target), components, budget, nextSeen);
+          if (budget.exceeded) {
+            return val;
+          }
           if (expanded && typeof expanded === 'object' && !Array.isArray(expanded)) {
             const merged: Record<string, unknown> = {};
             for (const [k, v] of Object.entries(expanded as Record<string, unknown>)) {
               this.setOwnProp(merged, k, v);
             }
-            for (const [k, v] of Object.entries(rec)) {
-              if (k === '$ref') {
-                continue;
+            if (budget.allowRefSiblingMeta) {
+              for (const k of ['summary', 'description'] as const) {
+                const siblingVal = Object.hasOwn(rec, k) ? rec[k] : undefined;
+                if (typeof siblingVal === 'string') {
+                  this.setOwnProp(merged, k, siblingVal);
+                }
               }
-              this.setOwnProp(merged, k, this.inlineNonSchemaComponentRefs(v, components, nextSeen));
             }
             return merged;
           }
@@ -926,24 +966,145 @@ class PlaygroundApp {
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rec)) {
-      this.setOwnProp(out, k, this.inlineNonSchemaComponentRefs(v, components, seen));
+      if (budget.exceeded) {
+        return val;
+      }
+      this.setOwnProp(out, k, this.inlineNonSchemaComponentRefs(v, components, budget, seen));
     }
     return out;
+  }
+
+  private extractTwinSubpath(pathKey: string): string | null {
+    const m = /^\/(?:accounts|zones)\/\{[^/{}]+\}\/(.+)$/.exec(pathKey);
+    return m?.[1] ?? null;
+  }
+
+  private attachServiceBundleDeleteDirectives(
+    beforeDoc: Record<string, unknown>,
+    afterDoc: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const aInfo = (afterDoc.info as Record<string, unknown> | undefined) ?? {};
+    const bInfo = (beforeDoc.info as Record<string, unknown> | undefined) ?? {};
+    const hasPrefix =
+      (typeof aInfo['x-public-prefix'] === 'string' && aInfo['x-public-prefix'].length > 0) ||
+      (typeof bInfo['x-public-prefix'] === 'string' && bInfo['x-public-prefix'].length > 0) ||
+      (typeof afterDoc['x-public-prefix'] === 'string' && afterDoc['x-public-prefix'].length > 0);
+    if (!hasPrefix) {
+      return afterDoc;
+    }
+    const bPaths = (beforeDoc.paths as Record<string, unknown> | undefined) ?? {};
+    const aPaths = (afterDoc.paths as Record<string, unknown> | undefined) ?? {};
+    const bSchemas =
+      ((beforeDoc.components as Record<string, unknown> | undefined)?.schemas as Record<string, unknown> | undefined) ??
+      {};
+    const aSchemas =
+      ((afterDoc.components as Record<string, unknown> | undefined)?.schemas as Record<string, unknown> | undefined) ??
+      {};
+    const bCmds = (beforeDoc['x-forge-commands'] as Record<string, unknown> | undefined) ?? {};
+    const aCmds = (afterDoc['x-forge-commands'] as Record<string, unknown> | undefined) ?? {};
+    const delPaths = Object.keys(bPaths).filter((k) => !Object.hasOwn(aPaths, k));
+    const delSchemas = Object.keys(bSchemas).filter((k) => !Object.hasOwn(aSchemas, k));
+    const delCmds = Object.keys(bCmds).filter((k) => !Object.hasOwn(aCmds, k));
+    if (delPaths.length === 0 && delSchemas.length === 0 && delCmds.length === 0) {
+      return afterDoc;
+    }
+    const merged: Record<string, unknown> = { ...afterDoc };
+    if (delPaths.length > 0) {
+      merged['x-forge-delete-paths'] = delPaths;
+    }
+    if (delSchemas.length > 0) {
+      merged['x-forge-delete-schemas'] = delSchemas;
+    }
+    if (delCmds.length > 0) {
+      merged['x-forge-delete-commands'] = delCmds;
+    }
+    return merged;
+  }
+
+  private hasUnsupportedPatchSections(beforeDoc: Record<string, unknown>, afterDoc: Record<string, unknown>): boolean {
+    const supportedTop = new Set(['openapi', 'info', 'paths', 'components', 'x-public-prefix', 'x-forge-commands']);
+    const ignoredTop = new Set(['security', 'tags', 'externalDocs']);
+    for (const k of new Set([...Object.keys(beforeDoc), ...Object.keys(afterDoc)])) {
+      if (supportedTop.has(k) || ignoredTop.has(k)) {
+        continue;
+      }
+      if (JSON.stringify(this.canonicalizeJson(beforeDoc[k])) !== JSON.stringify(this.canonicalizeJson(afterDoc[k]))) {
+        return true;
+      }
+    }
+    const bInfo = (beforeDoc.info as Record<string, unknown> | undefined) ?? {};
+    const aInfo = (afterDoc.info as Record<string, unknown> | undefined) ?? {};
+    const supportedInfo = new Set(['title', 'version', 'summary', 'description', 'x-public-prefix']);
+    const ignoredInfo = new Set([
+      'contact',
+      'license',
+      'termsOfService',
+      'x-buildDate',
+      'x-ciJobUrl',
+      'x-gitUrl',
+      'x-revision',
+    ]);
+    for (const k of new Set([...Object.keys(bInfo), ...Object.keys(aInfo)])) {
+      if (supportedInfo.has(k) || ignoredInfo.has(k)) {
+        continue;
+      }
+      if (JSON.stringify(this.canonicalizeJson(bInfo[k])) !== JSON.stringify(this.canonicalizeJson(aInfo[k]))) {
+        return true;
+      }
+    }
+    const bComp = (beforeDoc.components as Record<string, unknown> | undefined) ?? {};
+    const aComp = (afterDoc.components as Record<string, unknown> | undefined) ?? {};
+    const supportedComp = new Set(['schemas', 'parameters', 'responses', 'requestBodies', 'headers', 'pathItems']);
+    const ignoredComp = new Set(['securitySchemes', 'examples', 'links', 'callbacks']);
+    for (const k of new Set([...Object.keys(bComp), ...Object.keys(aComp)])) {
+      if (supportedComp.has(k) || ignoredComp.has(k)) {
+        continue;
+      }
+      if (JSON.stringify(this.canonicalizeJson(bComp[k])) !== JSON.stringify(this.canonicalizeJson(aComp[k]))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private computeDeltaPatch(
     beforeDoc: Record<string, unknown>,
     afterDoc: Record<string, unknown>,
-  ): Record<string, unknown> {
+  ): {
+    patch: Record<string, unknown>;
+    budgetExceeded: boolean;
+    infoFieldRemoved: boolean;
+    unsupportedSectionChanged: boolean;
+  } {
+    const budget = {
+      nodes: 0,
+      maxNodes: 50_000,
+      exceeded: false,
+      allowRefSiblingMeta: this.supportsRefSiblingMetadata(beforeDoc.openapi),
+    };
     const bComp = (beforeDoc.components as Record<string, unknown> | undefined) ?? {};
     const aComp = (afterDoc.components as Record<string, unknown> | undefined) ?? {};
-    const bPaths = (this.inlineNonSchemaComponentRefs(beforeDoc.paths ?? {}, bComp) as Record<string, unknown>) ?? {};
-    const aPaths = (this.inlineNonSchemaComponentRefs(afterDoc.paths ?? {}, aComp) as Record<string, unknown>) ?? {};
-    const bSchemas = (this.inlineNonSchemaComponentRefs(bComp.schemas ?? {}, bComp) as Record<string, unknown>) ?? {};
-    const aSchemas = (this.inlineNonSchemaComponentRefs(aComp.schemas ?? {}, aComp) as Record<string, unknown>) ?? {};
+    const bPaths =
+      (this.inlineNonSchemaComponentRefs(beforeDoc.paths ?? {}, bComp, budget) as Record<string, unknown>) ?? {};
+    budget.allowRefSiblingMeta = this.supportsRefSiblingMetadata(afterDoc.openapi);
+    const aPaths =
+      (this.inlineNonSchemaComponentRefs(afterDoc.paths ?? {}, aComp, budget) as Record<string, unknown>) ?? {};
+    budget.allowRefSiblingMeta = this.supportsRefSiblingMetadata(beforeDoc.openapi);
+    const bSchemas =
+      (this.inlineNonSchemaComponentRefs(bComp.schemas ?? {}, bComp, budget) as Record<string, unknown>) ?? {};
+    budget.allowRefSiblingMeta = this.supportsRefSiblingMetadata(afterDoc.openapi);
+    const aSchemas =
+      (this.inlineNonSchemaComponentRefs(aComp.schemas ?? {}, aComp, budget) as Record<string, unknown>) ?? {};
+    if (budget.exceeded) {
+      return {
+        patch: {},
+        budgetExceeded: true,
+        infoFieldRemoved: false,
+        unsupportedSectionChanged: false,
+      };
+    }
     const bCmds = (beforeDoc['x-forge-commands'] as Record<string, unknown> | undefined) ?? {};
     const aCmds = (afterDoc['x-forge-commands'] as Record<string, unknown> | undefined) ?? {};
-
     const changedPaths: Record<string, unknown> = {};
     const addedPaths: string[] = [];
     let deletedPaths: string[] = [];
@@ -985,12 +1146,44 @@ class PlaygroundApp {
     deletedSchemas = pairedSchemas.remainingDeleted;
 
     const changedCmds: Record<string, unknown> = {};
+    const deletedCmds: string[] = [];
     for (const [k, v] of Object.entries(aCmds)) {
       if (
         !Object.hasOwn(bCmds, k) ||
         JSON.stringify(this.canonicalizeJson(bCmds[k])) !== JSON.stringify(this.canonicalizeJson(v))
       ) {
         this.setOwnProp(changedCmds, k, v);
+      }
+    }
+    for (const k of Object.keys(bCmds)) {
+      if (!Object.hasOwn(aCmds, k)) {
+        deletedCmds.push(k);
+      }
+    }
+
+    const touchedTwinSubpaths = new Set<string>();
+    for (const p of [
+      ...Object.keys(changedPaths),
+      ...deletedPaths,
+      ...Object.keys(replacePaths),
+      ...Object.values(replacePaths),
+    ]) {
+      const sub = this.extractTwinSubpath(p);
+      if (sub) {
+        touchedTwinSubpaths.add(sub);
+      }
+    }
+    if (touchedTwinSubpaths.size > 0) {
+      for (const [p, pv] of Object.entries(aPaths)) {
+        const sub = this.extractTwinSubpath(p);
+        if (
+          sub &&
+          touchedTwinSubpaths.has(sub) &&
+          !Object.hasOwn(aPaths, `/{account_or_zone}/{account_or_zone_id}/${sub}`) &&
+          !Object.hasOwn(changedPaths, p)
+        ) {
+          this.setOwnProp(changedPaths, p, pv);
+        }
       }
     }
 
@@ -1016,38 +1209,52 @@ class PlaygroundApp {
     const aInfo = (afterDoc.info as Record<string, unknown> | undefined) ?? {};
     const bInfo = (beforeDoc.info as Record<string, unknown> | undefined) ?? {};
     const prefix =
-      aInfo['x-public-prefix'] ??
-      afterDoc['x-public-prefix'] ??
-      bInfo['x-public-prefix'] ??
-      beforeDoc['x-public-prefix'];
-    if (typeof prefix === 'string' && prefix) {
-      patch.openapi = typeof afterDoc.openapi === 'string' ? afterDoc.openapi : '3.0.3';
-      const patchInfo: Record<string, unknown> = {
-        title: typeof aInfo.title === 'string' ? aInfo.title : 'Service Bundle Patch',
-        version: typeof aInfo.version === 'string' ? aInfo.version : '1.0.0',
-        'x-public-prefix': prefix,
-      };
-      if (typeof aInfo.summary === 'string') {
-        patchInfo.summary = aInfo.summary;
-      }
-      if (typeof aInfo.description === 'string') {
-        patchInfo.description = aInfo.description;
-      }
-      patch.info = patchInfo;
-    } else {
-      const infoChanged = (['title', 'version', 'summary', 'description'] as const).some(
-        (k) => JSON.stringify(this.canonicalizeJson(bInfo[k])) !== JSON.stringify(this.canonicalizeJson(aInfo[k])),
-      );
-      if (infoChanged) {
-        const patchInfo: Record<string, unknown> = {};
-        for (const k of ['title', 'version', 'summary', 'description'] as const) {
-          if (typeof aInfo[k] === 'string') {
-            patchInfo[k] = aInfo[k];
-          }
+      typeof aInfo['x-public-prefix'] === 'string' && aInfo['x-public-prefix']
+        ? aInfo['x-public-prefix']
+        : typeof bInfo['x-public-prefix'] === 'string' && bInfo['x-public-prefix']
+          ? bInfo['x-public-prefix']
+          : '';
+    const hasBodyChanges =
+      Object.keys(changedPaths).length > 0 ||
+      Object.keys(changedSchemas).length > 0 ||
+      Object.keys(changedCmds).length > 0 ||
+      Object.keys(replacePaths).length > 0 ||
+      Object.keys(replaceSchemas).length > 0 ||
+      deletedPaths.length > 0 ||
+      deletedSchemas.length > 0 ||
+      deletedCmds.length > 0;
+    const infoChanged = (['title', 'version', 'summary', 'description'] as const).some(
+      (k) => JSON.stringify(this.canonicalizeJson(bInfo[k])) !== JSON.stringify(this.canonicalizeJson(aInfo[k])),
+    );
+    const infoFieldRemoved = (['summary', 'description'] as const).some(
+      (k) => typeof bInfo[k] === 'string' && typeof aInfo[k] !== 'string',
+    );
+    const unsupportedSectionChanged = this.hasUnsupportedPatchSections(beforeDoc, afterDoc);
+    if (prefix) {
+      if (hasBodyChanges || infoChanged) {
+        patch.openapi = typeof afterDoc.openapi === 'string' ? afterDoc.openapi : '3.0.3';
+        const patchInfo: Record<string, unknown> = {
+          title: typeof aInfo.title === 'string' ? aInfo.title : 'Service Bundle Patch',
+          version: typeof aInfo.version === 'string' ? aInfo.version : '1.0.0',
+          'x-public-prefix': prefix,
+        };
+        if (typeof aInfo.summary === 'string') {
+          patchInfo.summary = aInfo.summary;
         }
-        if (Object.keys(patchInfo).length > 0) {
-          patch.info = patchInfo;
+        if (typeof aInfo.description === 'string') {
+          patchInfo.description = aInfo.description;
         }
+        patch.info = patchInfo;
+      }
+    } else if (infoChanged) {
+      const patchInfo: Record<string, unknown> = {};
+      for (const k of ['title', 'version', 'summary', 'description'] as const) {
+        if (typeof aInfo[k] === 'string') {
+          patchInfo[k] = aInfo[k];
+        }
+      }
+      if (Object.keys(patchInfo).length > 0) {
+        patch.info = patchInfo;
       }
     }
     if (Object.keys(changedPaths).length > 0) {
@@ -1071,7 +1278,10 @@ class PlaygroundApp {
     if (deletedSchemas.length > 0) {
       patch['x-forge-delete-schemas'] = deletedSchemas;
     }
-    return patch;
+    if (deletedCmds.length > 0) {
+      patch['x-forge-delete-commands'] = deletedCmds;
+    }
+    return { patch, budgetExceeded: false, infoFieldRemoved, unsupportedSectionChanged };
   }
 
   private async loadFromUrl(url: string, preserveCliCommand = false): Promise<boolean> {
@@ -2559,7 +2769,8 @@ class PlaygroundApp {
     const hasInlineBaseline = this.baselineMode === 'inline' && this.customBaselineJson.length > 0;
     const includeInlineBaseline = hasInlineBaseline && this.customBaselineJson.length <= 250_000;
     const shareUrl = new URL(window.location.href);
-    const hasQueryBeforeAfter = shareUrl.searchParams.has('before') && shareUrl.searchParams.has('after');
+    const hasQueryBeforeAfter =
+      shareUrl.searchParams.has('before') && (shareUrl.searchParams.has('after') || shareUrl.searchParams.has('url'));
     const omittedLargeBaseline = hasInlineBaseline && !includeInlineBaseline && !hasQueryBeforeAfter;
     const encodedBaseline =
       this.baselineMode === 'inline'
