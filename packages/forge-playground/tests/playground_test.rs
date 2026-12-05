@@ -910,3 +910,152 @@ fn test_round13_upstream_baseline_collision_isolation_and_no_sdk_hint() {
         "Expected NO_SDK_EXTENSIONS info diagnostic for spec with paths and no Forge extensions"
     );
 }
+
+#[test]
+fn test_round14_discriminator_mapping_and_default_mapping_rewriting() {
+    let baseline = r##"{
+        "openapi": "3.0.3",
+        "info": { "title": "Baseline API", "version": "1.0.0" },
+        "paths": {
+            "/rules": {
+                "get": {
+                    "operationId": "rules_list",
+                    "x-forge-group-name": "rules",
+                    "x-forge-method-name": "list",
+                    "responses": {
+                        "200": {
+                            "description": "ok",
+                            "content": {
+                                "application/json": {
+                                    "schema": { "$ref": "#/components/schemas/rules_RequestRule" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "components": {
+            "schemas": {
+                "rules_RequestRule": {
+                    "oneOf": [
+                        { "$ref": "#/components/schemas/rules_BlockRule" },
+                        { "$ref": "#/components/schemas/rules_FallbackRule" }
+                    ],
+                    "discriminator": {
+                        "propertyName": "action",
+                        "mapping": {
+                            "block": "#/components/schemas/rules_BlockRule",
+                            "fallback": "rules_FallbackRule"
+                        },
+                        "defaultMapping": "#/components/schemas/rules_FallbackRule"
+                    }
+                },
+                "rules_BlockRule": {
+                    "type": "object",
+                    "properties": { "action": { "type": "string", "const": "block" } }
+                },
+                "rules_FallbackRule": {
+                    "type": "object",
+                    "properties": { "action": { "type": "string" } }
+                }
+            }
+        }
+    }"##;
+
+    let ok_base = unsafe { forge_load_baseline(baseline.as_ptr(), baseline.len(), PLUGIN_TS, 0) };
+    assert_eq!(ok_base, 1, "Baseline should load cleanly");
+
+    // 1. Service bundle patch referencing both an existing baseline schema (BlockRule) via $ref
+    //    mapping, a bare schema name (FallbackRule) in mapping, a newly added schema (SkipRule),
+    //    and defaultMapping — all unprefixed with x-public-prefix: "rules".
+    let patch_ok = r##"{
+        "openapi": "3.0.3",
+        "info": { "title": "Rules", "version": "1.0.0", "x-public-prefix": "rules" },
+        "components": {
+            "schemas": {
+                "RequestRule": {
+                    "oneOf": [
+                        { "$ref": "#/components/schemas/BlockRule" },
+                        { "$ref": "#/components/schemas/SkipRule" },
+                        { "$ref": "#/components/schemas/FallbackRule" }
+                    ],
+                    "discriminator": {
+                        "propertyName": "action",
+                        "mapping": {
+                            "block": "#/components/schemas/BlockRule",
+                            "skip": "#/components/schemas/SkipRule",
+                            "fallback": "FallbackRule"
+                        },
+                        "defaultMapping": "FallbackRule"
+                    }
+                },
+                "SkipRule": {
+                    "type": "object",
+                    "properties": {
+                        "action": { "type": "string", "const": "skip" },
+                        "reason": { "type": "string" }
+                    }
+                }
+            }
+        }
+    }"##;
+
+    let ok_patch =
+        unsafe { forge_run_with_patch(patch_ok.as_ptr(), patch_ok.len(), std::ptr::null(), 0, PLUGIN_TS, 0) };
+    assert_eq!(
+        ok_patch, 1,
+        "Service bundle with discriminator mapping should compile cleanly"
+    );
+    let arena_bytes = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let arena_str = String::from_utf8_lossy(arena_bytes);
+    assert!(
+        !arena_str.contains("UNRESOLVED_SCHEMA_REF"),
+        "Discriminator mapping refs should be prefixed and resolved without errors, got: {arena_str}"
+    );
+    assert!(
+        arena_str.contains("SkipRule") || arena_str.contains("reason"),
+        "Generated TypeScript SDK should include the new SkipRule schema"
+    );
+
+    // 2. Broken discriminator mapping should produce UNRESOLVED_SCHEMA_REF diagnostic.
+    let patch_broken = r##"{
+        "openapi": "3.0.3",
+        "info": { "title": "Rules", "version": "1.0.0", "x-public-prefix": "rules" },
+        "components": {
+            "schemas": {
+                "RequestRule": {
+                    "oneOf": [
+                        { "$ref": "#/components/schemas/BlockRule" }
+                    ],
+                    "discriminator": {
+                        "propertyName": "action",
+                        "mapping": {
+                            "ghost": "#/components/schemas/DoesNotExist"
+                        }
+                    }
+                }
+            }
+        }
+    }"##;
+    let ok_broken = unsafe {
+        forge_run_with_patch(
+            patch_broken.as_ptr(),
+            patch_broken.len(),
+            std::ptr::null(),
+            0,
+            PLUGIN_TS,
+            0,
+        )
+    };
+    assert_eq!(
+        ok_broken, 0,
+        "Broken discriminator mapping should fail compilation and return arena diagnostics payload"
+    );
+    let broken_bytes = unsafe { std::slice::from_raw_parts(forge_result_ptr(), forge_result_len()) };
+    let broken_str = String::from_utf8_lossy(broken_bytes);
+    assert!(
+        broken_str.contains("UNRESOLVED_SCHEMA_REF") && broken_str.contains("DoesNotExist"),
+        "Expected UNRESOLVED_SCHEMA_REF for broken discriminator mapping, got: {broken_str}"
+    );
+}
