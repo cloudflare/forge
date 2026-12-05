@@ -386,10 +386,12 @@ function inlineNonSchemaComponentRefs(val, components, budget, seen = new Set())
   if (budget.exceeded) {
     return val;
   }
-  budget.nodes += 1;
-  if (budget.nodes > budget.maxNodes) {
-    budget.exceeded = true;
-    return val;
+  if (seen.size > 0) {
+    budget.nodes += 1;
+    if (budget.nodes > budget.maxNodes) {
+      budget.exceeded = true;
+      return val;
+    }
   }
   if (Array.isArray(val)) {
     const out = [];
