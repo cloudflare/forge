@@ -70,16 +70,19 @@ function collectRefs(node, outSet = new Set()) {
     }
     collectDiscriminatorTarget(disc.defaultMapping, outSet);
   }
-  for (const [k, val] of Object.entries(node)) {
-    if (!(isDiscriminatorObj && k === 'discriminator')) {
-      collectRefs(val, outSet);
-    }
+  for (const val of Object.values(node)) {
+    collectRefs(val, outSet);
   }
   return outSet;
 }
 
 const MAX_LCS_LINES = 256;
 const MAX_RENAME_PAIR_COMPARISONS = 256;
+const MAX_INLINE_EXPANSION_NODES = 50_000;
+
+function supportsRefSiblingMetadata(openapiVer) {
+  return typeof openapiVer === 'string' && /^3\.(?:[1-9]\d|[1-9])(?:\.|$)/.test(openapiVer.trim());
+}
 
 function setOwnProp(obj, key, value) {
   Object.defineProperty(obj, key, {
@@ -263,17 +266,140 @@ function diffObjectMap(beforeMap, afterMap, signatureFn = null) {
   return { changed, replaceMap, deleted: remainingDeleted };
 }
 
+function extractTwinSubpath(pathKey) {
+  if (typeof pathKey !== 'string') {
+    return null;
+  }
+  const m = /^\/(?:accounts|zones)\/\{[^/{}]+\}\/(.+)$/.exec(pathKey);
+  return m ? m[1] : null;
+}
+
+function attachServiceBundleDeleteDirectives(beforeDoc, afterDoc) {
+  const aInfo = afterDoc?.info && typeof afterDoc.info === 'object' ? afterDoc.info : {};
+  const bInfo = beforeDoc?.info && typeof beforeDoc.info === 'object' ? beforeDoc.info : {};
+  const hasPrefix =
+    (typeof aInfo['x-public-prefix'] === 'string' && aInfo['x-public-prefix'].length > 0) ||
+    (typeof bInfo['x-public-prefix'] === 'string' && bInfo['x-public-prefix'].length > 0) ||
+    (typeof afterDoc?.['x-public-prefix'] === 'string' && afterDoc['x-public-prefix'].length > 0) ||
+    (typeof beforeDoc?.['x-public-prefix'] === 'string' && beforeDoc['x-public-prefix'].length > 0);
+  if (!hasPrefix) {
+    return afterDoc;
+  }
+  const bPaths = beforeDoc?.paths && typeof beforeDoc.paths === 'object' ? beforeDoc.paths : {};
+  const aPaths = afterDoc?.paths && typeof afterDoc.paths === 'object' ? afterDoc.paths : {};
+  const bSchemas =
+    beforeDoc?.components?.schemas && typeof beforeDoc.components.schemas === 'object'
+      ? beforeDoc.components.schemas
+      : {};
+  const aSchemas =
+    afterDoc?.components?.schemas && typeof afterDoc.components.schemas === 'object' ? afterDoc.components.schemas : {};
+  const bCmds =
+    beforeDoc?.['x-forge-commands'] && typeof beforeDoc['x-forge-commands'] === 'object'
+      ? beforeDoc['x-forge-commands']
+      : {};
+  const aCmds =
+    afterDoc?.['x-forge-commands'] && typeof afterDoc['x-forge-commands'] === 'object'
+      ? afterDoc['x-forge-commands']
+      : {};
+  const delPaths = Object.keys(bPaths).filter((k) => !Object.hasOwn(aPaths, k));
+  const delSchemas = Object.keys(bSchemas).filter((k) => !Object.hasOwn(aSchemas, k));
+  const delCmds = Object.keys(bCmds).filter((k) => !Object.hasOwn(aCmds, k));
+  if (delPaths.length === 0 && delSchemas.length === 0 && delCmds.length === 0) {
+    return afterDoc;
+  }
+  const merged = { ...afterDoc };
+  if (delPaths.length > 0) {
+    merged['x-forge-delete-paths'] = delPaths;
+  }
+  if (delSchemas.length > 0) {
+    merged['x-forge-delete-schemas'] = delSchemas;
+  }
+  if (delCmds.length > 0) {
+    merged['x-forge-delete-commands'] = delCmds;
+  }
+  return merged;
+}
+
+function hasUnsupportedPatchSections(beforeDoc, afterDoc) {
+  const supportedTop = new Set(['openapi', 'info', 'paths', 'components', 'x-public-prefix', 'x-forge-commands']);
+  const ignoredTop = new Set(['security', 'tags', 'externalDocs']);
+  for (const k of new Set([...Object.keys(beforeDoc ?? {}), ...Object.keys(afterDoc ?? {})])) {
+    if (supportedTop.has(k) || ignoredTop.has(k)) {
+      continue;
+    }
+    if (JSON.stringify(canonicalizeJson(beforeDoc?.[k])) !== JSON.stringify(canonicalizeJson(afterDoc?.[k]))) {
+      return true;
+    }
+  }
+  const bInfo =
+    beforeDoc?.info && typeof beforeDoc.info === 'object' && !Array.isArray(beforeDoc.info) ? beforeDoc.info : {};
+  const aInfo =
+    afterDoc?.info && typeof afterDoc.info === 'object' && !Array.isArray(afterDoc.info) ? afterDoc.info : {};
+  const supportedInfo = new Set(['title', 'version', 'summary', 'description', 'x-public-prefix']);
+  const ignoredInfo = new Set([
+    'contact',
+    'license',
+    'termsOfService',
+    'x-buildDate',
+    'x-ciJobUrl',
+    'x-gitUrl',
+    'x-revision',
+  ]);
+  for (const k of new Set([...Object.keys(bInfo), ...Object.keys(aInfo)])) {
+    if (supportedInfo.has(k) || ignoredInfo.has(k)) {
+      continue;
+    }
+    if (JSON.stringify(canonicalizeJson(bInfo[k])) !== JSON.stringify(canonicalizeJson(aInfo[k]))) {
+      return true;
+    }
+  }
+  const bComp =
+    beforeDoc?.components && typeof beforeDoc.components === 'object' && !Array.isArray(beforeDoc.components)
+      ? beforeDoc.components
+      : {};
+  const aComp =
+    afterDoc?.components && typeof afterDoc.components === 'object' && !Array.isArray(afterDoc.components)
+      ? afterDoc.components
+      : {};
+  const supportedComp = new Set(['schemas', 'parameters', 'responses', 'requestBodies', 'headers', 'pathItems']);
+  const ignoredComp = new Set(['securitySchemes', 'examples', 'links', 'callbacks']);
+  for (const k of new Set([...Object.keys(bComp), ...Object.keys(aComp)])) {
+    if (supportedComp.has(k) || ignoredComp.has(k)) {
+      continue;
+    }
+    if (JSON.stringify(canonicalizeJson(bComp[k])) !== JSON.stringify(canonicalizeJson(aComp[k]))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Computes the minimal OpenAPI delta patch between `beforeDoc` and `afterDoc`
  * (including `x-forge-replace-paths`, `x-forge-replace-schemas`, `x-forge-delete-paths`,
  * and `x-forge-delete-schemas`) so even multi-megabyte service bundles produce a compact `#s=...` link.
  */
-function inlineNonSchemaComponentRefs(val, components, seen = new Set()) {
+function inlineNonSchemaComponentRefs(val, components, budget, seen = new Set()) {
   if (!val || typeof val !== 'object') {
     return val;
   }
+  if (budget.exceeded) {
+    return val;
+  }
+  budget.nodes += 1;
+  if (budget.nodes > budget.maxNodes) {
+    budget.exceeded = true;
+    return val;
+  }
   if (Array.isArray(val)) {
-    return val.map((item) => inlineNonSchemaComponentRefs(item, components, seen));
+    const out = [];
+    for (const item of val) {
+      if (budget.exceeded) {
+        return val;
+      }
+      out.push(inlineNonSchemaComponentRefs(item, components, budget, seen));
+    }
+    return out;
   }
   const ref = Object.hasOwn(val, '$ref') ? val.$ref : undefined;
   if (typeof ref === 'string') {
@@ -286,17 +412,22 @@ function inlineNonSchemaComponentRefs(val, components, seen = new Set()) {
       if (target !== undefined && !seen.has(ref)) {
         const nextSeen = new Set(seen);
         nextSeen.add(ref);
-        const expanded = inlineNonSchemaComponentRefs(structuredClone(target), components, nextSeen);
+        const expanded = inlineNonSchemaComponentRefs(structuredClone(target), components, budget, nextSeen);
+        if (budget.exceeded) {
+          return val;
+        }
         if (expanded && typeof expanded === 'object' && !Array.isArray(expanded)) {
           const merged = {};
           for (const [k, v] of Object.entries(expanded)) {
             setOwnProp(merged, k, v);
           }
-          for (const [k, v] of Object.entries(val)) {
-            if (k === '$ref') {
-              continue;
+          if (budget.allowRefSiblingMeta) {
+            for (const k of ['summary', 'description']) {
+              const siblingVal = Object.hasOwn(val, k) ? val[k] : undefined;
+              if (typeof siblingVal === 'string') {
+                setOwnProp(merged, k, siblingVal);
+              }
             }
-            setOwnProp(merged, k, inlineNonSchemaComponentRefs(v, components, nextSeen));
           }
           return merged;
         }
@@ -306,19 +437,35 @@ function inlineNonSchemaComponentRefs(val, components, seen = new Set()) {
   }
   const out = {};
   for (const [k, v] of Object.entries(val)) {
-    setOwnProp(out, k, inlineNonSchemaComponentRefs(v, components, seen));
+    if (budget.exceeded) {
+      return val;
+    }
+    setOwnProp(out, k, inlineNonSchemaComponentRefs(v, components, budget, seen));
   }
   return out;
 }
 
-export function computeMinimalPatch(beforeDoc, afterDoc) {
-  // Inline `components.{parameters,responses,requestBodies,headers,pathItems}` before diffing so
-  // edits to shared parameters/responses mark their referencing paths dirty and transitive
-  // `#/components/schemas/<Name>` refs nested inside responses/requestBodies are collected.
-  const beforePaths = inlineNonSchemaComponentRefs(beforeDoc?.paths ?? {}, beforeDoc?.components);
-  const afterPaths = inlineNonSchemaComponentRefs(afterDoc?.paths ?? {}, afterDoc?.components);
-  const beforeSchemas = inlineNonSchemaComponentRefs(beforeDoc?.components?.schemas ?? {}, beforeDoc?.components);
-  const afterSchemas = inlineNonSchemaComponentRefs(afterDoc?.components?.schemas ?? {}, afterDoc?.components);
+export function computeMinimalPatchWithBudget(beforeDoc, afterDoc, maxInlineNodes = MAX_INLINE_EXPANSION_NODES) {
+  const budget = {
+    nodes: 0,
+    maxNodes: maxInlineNodes,
+    exceeded: false,
+    allowRefSiblingMeta: supportsRefSiblingMetadata(beforeDoc?.openapi),
+  };
+  const beforePaths = inlineNonSchemaComponentRefs(beforeDoc?.paths ?? {}, beforeDoc?.components, budget);
+  budget.allowRefSiblingMeta = supportsRefSiblingMetadata(afterDoc?.openapi);
+  const afterPaths = inlineNonSchemaComponentRefs(afterDoc?.paths ?? {}, afterDoc?.components, budget);
+  budget.allowRefSiblingMeta = supportsRefSiblingMetadata(beforeDoc?.openapi);
+  const beforeSchemas = inlineNonSchemaComponentRefs(
+    beforeDoc?.components?.schemas ?? {},
+    beforeDoc?.components,
+    budget,
+  );
+  budget.allowRefSiblingMeta = supportsRefSiblingMetadata(afterDoc?.openapi);
+  const afterSchemas = inlineNonSchemaComponentRefs(afterDoc?.components?.schemas ?? {}, afterDoc?.components, budget);
+  if (budget.exceeded) {
+    return { patch: {}, budgetExceeded: true, infoFieldRemoved: false, unsupportedSectionChanged: false };
+  }
   const beforeCmds = beforeDoc?.['x-forge-commands'] ?? {};
   const afterCmds = afterDoc?.['x-forge-commands'] ?? {};
   const {
@@ -331,7 +478,34 @@ export function computeMinimalPatch(beforeDoc, afterDoc) {
     replaceMap: replaceSchemas,
     deleted: deletedSchemas,
   } = diffObjectMap(beforeSchemas, afterSchemas);
-  const { changed: changedCmds } = diffObjectMap(beforeCmds, afterCmds);
+  const { changed: changedCmds, deleted: deletedCmds } = diffObjectMap(beforeCmds, afterCmds);
+
+  const touchedTwinSubpaths = new Set();
+  for (const p of [
+    ...Object.keys(changedPaths),
+    ...deletedPaths,
+    ...Object.keys(replacePaths),
+    ...Object.values(replacePaths),
+  ]) {
+    const sub = extractTwinSubpath(p);
+    if (sub) {
+      touchedTwinSubpaths.add(sub);
+    }
+  }
+  if (touchedTwinSubpaths.size > 0) {
+    for (const [p, pv] of Object.entries(afterPaths)) {
+      const sub = extractTwinSubpath(p);
+      if (
+        sub &&
+        touchedTwinSubpaths.has(sub) &&
+        !Object.hasOwn(afterPaths, `/{account_or_zone}/{account_or_zone_id}/${sub}`) &&
+        !Object.hasOwn(changedPaths, p)
+      ) {
+        setOwnProp(changedPaths, p, pv);
+      }
+    }
+  }
+
   // Also include any unprefixed schemas in `afterSchemas` transitively referenced by `changedPaths` or `changedSchemas`
   const queue = [...collectRefs(changedPaths), ...collectRefs(changedSchemas)];
   const seen = new Set(Object.keys(changedSchemas));
@@ -353,39 +527,47 @@ export function computeMinimalPatch(beforeDoc, afterDoc) {
   const patch = {};
   const afterInfo = afterDoc?.info ?? {};
   const beforeInfo = beforeDoc?.info ?? {};
-  const publicPrefix =
-    afterInfo?.['x-public-prefix'] ??
-    afterDoc?.['x-public-prefix'] ??
-    beforeInfo?.['x-public-prefix'] ??
-    beforeDoc?.['x-public-prefix'];
-  if (publicPrefix) {
-    patch.openapi = afterDoc?.openapi ?? '3.0.3';
-    const patchInfo = {
-      title: afterInfo?.title ?? 'Service Bundle Patch',
-      version: afterInfo?.version ?? '1.0.0',
-      'x-public-prefix': publicPrefix,
-    };
-    if (typeof afterInfo?.summary === 'string') {
-      patchInfo.summary = afterInfo.summary;
-    }
-    if (typeof afterInfo?.description === 'string') {
-      patchInfo.description = afterInfo.description;
-    }
-    patch.info = patchInfo;
-  } else {
-    const infoChanged = ['title', 'version', 'summary', 'description'].some(
-      (k) => JSON.stringify(canonicalizeJson(beforeInfo?.[k])) !== JSON.stringify(canonicalizeJson(afterInfo?.[k])),
-    );
-    if (infoChanged) {
-      const patchInfo = {};
-      for (const k of ['title', 'version', 'summary', 'description']) {
-        if (typeof afterInfo?.[k] === 'string') {
-          patchInfo[k] = afterInfo[k];
-        }
+  const publicPrefix = afterInfo?.['x-public-prefix'] ?? beforeInfo?.['x-public-prefix'];
+  const hasBodyChanges =
+    Object.keys(changedPaths).length > 0 ||
+    Object.keys(changedSchemas).length > 0 ||
+    Object.keys(changedCmds).length > 0 ||
+    Object.keys(replacePaths).length > 0 ||
+    Object.keys(replaceSchemas).length > 0 ||
+    deletedPaths.length > 0 ||
+    deletedSchemas.length > 0 ||
+    deletedCmds.length > 0;
+  const infoChanged = ['title', 'version', 'summary', 'description'].some(
+    (k) => JSON.stringify(canonicalizeJson(beforeInfo?.[k])) !== JSON.stringify(canonicalizeJson(afterInfo?.[k])),
+  );
+  const infoFieldRemoved = ['summary', 'description'].some(
+    (k) => typeof beforeInfo?.[k] === 'string' && typeof afterInfo?.[k] !== 'string',
+  );
+  if (typeof publicPrefix === 'string' && publicPrefix !== '') {
+    if (hasBodyChanges || infoChanged) {
+      patch.openapi = typeof afterDoc?.openapi === 'string' ? afterDoc.openapi : '3.0.3';
+      const patchInfo = {
+        title: typeof afterInfo?.title === 'string' ? afterInfo.title : 'Service Bundle Patch',
+        version: typeof afterInfo?.version === 'string' ? afterInfo.version : '1.0.0',
+        'x-public-prefix': publicPrefix,
+      };
+      if (typeof afterInfo?.summary === 'string') {
+        patchInfo.summary = afterInfo.summary;
       }
-      if (Object.keys(patchInfo).length > 0) {
-        patch.info = patchInfo;
+      if (typeof afterInfo?.description === 'string') {
+        patchInfo.description = afterInfo.description;
       }
+      patch.info = patchInfo;
+    }
+  } else if (infoChanged) {
+    const patchInfo = {};
+    for (const k of ['title', 'version', 'summary', 'description']) {
+      if (typeof afterInfo?.[k] === 'string') {
+        patchInfo[k] = afterInfo[k];
+      }
+    }
+    if (Object.keys(patchInfo).length > 0) {
+      patch.info = patchInfo;
     }
   }
   if (Object.keys(changedPaths).length > 0) {
@@ -409,23 +591,35 @@ export function computeMinimalPatch(beforeDoc, afterDoc) {
   if (deletedSchemas.length > 0) {
     patch['x-forge-delete-schemas'] = deletedSchemas;
   }
-  return patch;
+  if (deletedCmds.length > 0) {
+    patch['x-forge-delete-commands'] = deletedCmds;
+  }
+  const unsupportedSectionChanged = hasUnsupportedPatchSections(beforeDoc, afterDoc);
+  return { patch, budgetExceeded: false, infoFieldRemoved, unsupportedSectionChanged };
+}
+
+export function computeMinimalPatch(beforeDoc, afterDoc) {
+  return computeMinimalPatchWithBudget(beforeDoc, afterDoc).patch;
 }
 
 export function hasPatchDelta(patch) {
+  if (!patch || typeof patch !== 'object') {
+    return false;
+  }
+  const infoObj = patch.info && typeof patch.info === 'object' && !Array.isArray(patch.info) ? patch.info : undefined;
   return Boolean(
-    patch &&
-    typeof patch === 'object' &&
-    (Object.hasOwn(patch, 'paths') ||
-      Object.hasOwn(patch, 'components') ||
-      Object.hasOwn(patch, 'x-forge-commands') ||
-      Object.hasOwn(patch, 'x-forge-replace-paths') ||
-      Object.hasOwn(patch, 'x-forge-delete-paths') ||
-      Object.hasOwn(patch, 'x-forge-replace-schemas') ||
-      Object.hasOwn(patch, 'x-forge-delete-schemas') ||
-      (Object.hasOwn(patch, 'info') && typeof patch.info?.['x-public-prefix'] !== 'string')),
+    Object.hasOwn(patch, 'paths') ||
+    Object.hasOwn(patch, 'components') ||
+    Object.hasOwn(patch, 'x-forge-commands') ||
+    Object.hasOwn(patch, 'x-forge-delete-commands') ||
+    Object.hasOwn(patch, 'x-forge-replace-paths') ||
+    Object.hasOwn(patch, 'x-forge-delete-paths') ||
+    Object.hasOwn(patch, 'x-forge-replace-schemas') ||
+    Object.hasOwn(patch, 'x-forge-delete-schemas') ||
+    (infoObj !== undefined && Object.keys(infoObj).some((k) => k !== 'x-public-prefix')),
   );
 }
+
 export function isStandaloneOpenApiSpec(doc) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
     return false;
@@ -472,13 +666,14 @@ export function buildPlaygroundInitialState(
               typeof patchObj === 'object' &&
               !('paths' in patchObj) &&
               !('x-forge-commands' in patchObj) &&
+              !('x-forge-delete-commands' in patchObj) &&
               !('x-forge-replace-paths' in patchObj) &&
               !('x-forge-delete-paths' in patchObj) &&
               ('components' in patchObj ||
                 'x-forge-replace-schemas' in patchObj ||
                 'x-forge-delete-schemas' in patchObj)
-            ? 0
-            : 4;
+            ? 2
+            : 0;
   const patchJson = typeof patchObj === 'string' ? patchObj : JSON.stringify(patchObj, null, 2);
   return {
     patchJson,
@@ -509,6 +704,7 @@ export function encodePlaygroundUrl(
     afterUrl,
     specUrl,
     maxUrlLength = DEFAULT_MAX_URL_LENGTH,
+    forceUrlFallback = false,
   } = {},
 ) {
   const fullState = buildPlaygroundInitialState(patchObj, {
@@ -536,7 +732,7 @@ export function encodePlaygroundUrl(
   const b64url = compressed.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const cleanBase = baseUrl.replace(/[?#].*$/, '');
   const hashUrl = `${cleanBase}#s=${b64url}`;
-  if (maxUrlLength > 0 && hashUrl.length > maxUrlLength) {
+  if (forceUrlFallback || (maxUrlLength > 0 && hashUrl.length > maxUrlLength)) {
     const uiOnlyState = {
       ...(pluginId !== undefined ? { p: fullState.p } : {}),
       ...(fullState.f ? { f: fullState.f } : {}),
@@ -832,23 +1028,39 @@ if (isMainModule()) {
   let targetPatch = null;
   let customBaselineJson;
   let resolvedBaselineMode = baselineMode;
+  let forceUrlFallback = false;
 
   if (beforeFile && targetAfterFile) {
     const beforeDoc = parseSpecText(readFileSync(beforeFile, 'utf8'));
     const afterDoc = parseSpecText(readFileSync(targetAfterFile, 'utf8'));
-    const delta = computeMinimalPatch(beforeDoc, afterDoc);
-    if (
-      resolvedBaselineMode === 'inline' ||
-      (resolvedBaselineMode === undefined && isStandaloneOpenApiSpec(beforeDoc) && isStandaloneOpenApiSpec(afterDoc))
-    ) {
-      resolvedBaselineMode = 'inline';
-      customBaselineJson = JSON.stringify(beforeDoc);
+    const {
+      patch: delta,
+      budgetExceeded,
+      infoFieldRemoved,
+      unsupportedSectionChanged,
+    } = computeMinimalPatchWithBudget(beforeDoc, afterDoc);
+    const needsFullBaseline = budgetExceeded || infoFieldRemoved || unsupportedSectionChanged;
+    if (needsFullBaseline && !embedOutDir && beforeUrl && (afterUrl || specUrl)) {
+      forceUrlFallback = true;
+      targetPatch = attachServiceBundleDeleteDirectives(beforeDoc, afterDoc);
+    } else {
+      if (
+        resolvedBaselineMode === undefined &&
+        ((isStandaloneOpenApiSpec(beforeDoc) && isStandaloneOpenApiSpec(afterDoc)) || needsFullBaseline)
+      ) {
+        resolvedBaselineMode = 'inline';
+        customBaselineJson = JSON.stringify(beforeDoc);
+      }
       const isIdentical =
+        !needsFullBaseline &&
         !hasPatchDelta(delta) &&
         JSON.stringify(canonicalizeJson(beforeDoc)) === JSON.stringify(canonicalizeJson(afterDoc));
-      targetPatch = hasPatchDelta(delta) ? delta : isIdentical ? '' : afterDoc;
-    } else {
-      targetPatch = hasPatchDelta(delta) ? delta : afterDoc;
+      const fullFallback = attachServiceBundleDeleteDirectives(beforeDoc, afterDoc);
+      if (resolvedBaselineMode === 'inline') {
+        targetPatch = needsFullBaseline ? fullFallback : hasPatchDelta(delta) ? delta : isIdentical ? {} : fullFallback;
+      } else {
+        targetPatch = needsFullBaseline ? fullFallback : hasPatchDelta(delta) ? delta : fullFallback;
+      }
     }
   } else if (singleFile) {
     const doc = parseSpecText(readFileSync(singleFile, 'utf8'));
@@ -881,6 +1093,7 @@ if (isMainModule()) {
       afterUrl: afterUrl || specUrl || undefined,
       specUrl: specUrl || undefined,
       maxUrlLength,
+      forceUrlFallback,
     });
     if (maxUrlLength > 0 && url.includes('#s=') && !url.includes('?') && url.length > maxUrlLength) {
       console.warn(
