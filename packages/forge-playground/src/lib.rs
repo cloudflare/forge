@@ -318,7 +318,7 @@ pub unsafe extern "C" fn forge_load_baseline(
             }
         };
 
-        let forge_res = if state.has_legacy_ext {
+        let mut forge_res = if state.has_legacy_ext {
             match state.serialize_normalized() {
                 Ok(norm_json) => normalize::parse_forge_json_pre_normalized(&norm_json),
                 Err(_) => normalize::parse_forge_json(raw_input),
@@ -326,10 +326,50 @@ pub unsafe extern "C" fn forge_load_baseline(
         } else {
             normalize::parse_forge_json_pre_normalized(raw_input)
         };
+        let mut initial_plugin_res = match (&forge_res, plugin_id == PLUGIN_CUSTOM_JS) {
+            (Ok(forge), false) => Some(run_builtin_plugin(forge, plugin_id)),
+            _ => None,
+        };
+        let needs_collision_isolation = forge_res.is_err() || matches!(initial_plugin_res, Some(Err(_)));
+        if needs_collision_isolation {
+            let isolated = state.sanitize_upstream_schema_collisions();
+            if !isolated.is_empty()
+                && let Ok(norm_json) = state.serialize_normalized()
+                && let Ok(sanitized_forge) = normalize::parse_forge_json_pre_normalized(&norm_json)
+            {
+                let pairs: Vec<String> = isolated
+                    .iter()
+                    .take(5)
+                    .map(|(a, b)| format!("`{a}` <-> `{b}`"))
+                    .collect();
+                let more = if isolated.len() > 5 {
+                    format!(" (+{} more)", isolated.len() - 5)
+                } else {
+                    String::new()
+                };
+                diags.push(ArenaDiagnostic {
+                    severity: DiagnosticSeverity::Warning,
+                    code: "UPSTREAM_BASELINE_CONFLICT".to_owned(),
+                    message: format!(
+                        "Isolated {} pre-existing upstream baseline schema collision(s) ({}{}) so patches still compile and diff cleanly. Your patch is still checked for new conflicts.",
+                        isolated.len(),
+                        pairs.join(", "),
+                        more,
+                    ),
+                    json_pointer: format!("/components/schemas/{}", isolated[0].1),
+                    related_pointer: format!("/components/schemas/{}", isolated[0].0),
+                });
+                initial_plugin_res = if plugin_id == PLUGIN_CUSTOM_JS {
+                    None
+                } else {
+                    Some(run_builtin_plugin(&sanitized_forge, plugin_id))
+                };
+                forge_res = Ok(sanitized_forge);
+            }
+        }
         if let Ok(forge) = &forge_res {
             state.populate_model_groups(forge);
         }
-
         let paths_count = state.raw_doc.paths.len() as u32;
         let schemas_count = state
             .raw_doc
@@ -352,7 +392,8 @@ pub unsafe extern "C" fn forge_load_baseline(
                 if plugin_id == PLUGIN_CUSTOM_JS {
                     flags |= FLAG_PLUGIN_OK;
                 } else {
-                    match run_builtin_plugin(&forge, plugin_id) {
+                    let plugin_res = initial_plugin_res.unwrap_or_else(|| run_builtin_plugin(&forge, plugin_id));
+                    match plugin_res {
                         Ok(files_map) => {
                             flags |= FLAG_PLUGIN_OK;
                             arena_files = compute_diff_files(None, &files_map);
@@ -738,6 +779,20 @@ pub unsafe extern "C" fn forge_run_with_patch(
                                     .get(&plugin_id)
                                     .and_then(|r| r.as_ref().ok());
                                 arena_files = compute_diff_files(before_ref, &after_files);
+                                if before_ref.is_some()
+                                    && arena_files
+                                        .iter()
+                                        .all(|f| matches!(f.status, arena::DiffStatus::Unchanged))
+                                    && patch::spec_has_paths_without_sdk_extensions(patch_str)
+                                {
+                                    diags.push(ArenaDiagnostic {
+                                        severity: DiagnosticSeverity::Info,
+                                        code: "NO_SDK_EXTENSIONS".to_owned(),
+                                        message: "No SDK or CLI files changed for this patch because its operations have no Forge/Stainless/Fern routing extensions (`x-forge-group-name`, `x-forge-method-name`, or `x-forge-commands`). Add those extensions to generate SDK/CLI methods.".to_owned(),
+                                        json_pointer: "/paths".to_owned(),
+                                        related_pointer: String::new(),
+                                    });
+                                }
                             }
                             Err(p_err) => {
                                 push_forge_err_diagnostics(&p_err.into(), &mut diags);
@@ -769,6 +824,73 @@ pub unsafe extern "C" fn forge_run_with_patch(
                     1
                 }
                 Err(f_err) => {
+                    // Layer 2 safety net: if the upstream baseline itself could not compile even
+                    // after schema-collision isolation and the patch itself has no patch-level
+                    // conflict errors, fall back to compiling a full OpenAPI document standalone.
+                    let has_patch_errors = diags.iter().any(|d| d.severity == DiagnosticSeverity::Error);
+                    if engine.baseline_forge.is_none()
+                        && !has_patch_errors
+                        && detected_kind == NODE_KIND_FULL_SPEC
+                        && let Ok(standalone_forge) = normalize::parse_forge_json(patch_str)
+                    {
+                        diags.push(ArenaDiagnostic {
+                            severity: DiagnosticSeverity::Warning,
+                            code: "UPSTREAM_BASELINE_FALLBACK".to_owned(),
+                            message: format!(
+                                "Compiled this bundle standalone because the upstream baseline has an unrelated compile error: {f_err}"
+                            ),
+                            json_pointer: String::new(),
+                            related_pointer: String::new(),
+                        });
+                        if standalone_forge.groups().all(|g| g.methods().len() == 0)
+                            && patch::spec_has_paths_without_sdk_extensions(patch_str)
+                        {
+                            diags.push(ArenaDiagnostic {
+                                severity: DiagnosticSeverity::Info,
+                                code: "NO_SDK_EXTENSIONS".to_owned(),
+                                message: "No SDK groups or CLI methods were generated (0 groups, 0 methods). Forge only generates SDK/CLI code for operations annotated with `x-forge-group-name` / `x-forge-method-name` (or `x-forge-commands`, or Stainless/Fern extensions).".to_owned(),
+                                json_pointer: "/paths".to_owned(),
+                                related_pointer: String::new(),
+                            });
+                        }
+                        let base_patch_diags = diags.clone();
+                        let mut flags = FLAG_BASELINE_LOADED | FLAG_PATCHED_INTO_BASELINE | FLAG_OK_FORGE;
+                        let mut arena_files = Vec::new();
+                        if plugin_id == PLUGIN_CUSTOM_JS {
+                            flags |= FLAG_PLUGIN_OK;
+                        } else {
+                            match run_builtin_plugin(&standalone_forge, plugin_id) {
+                                Ok(after_files) => {
+                                    flags |= FLAG_PLUGIN_OK;
+                                    arena_files = compute_diff_files(None, &after_files);
+                                }
+                                Err(p_err) => push_forge_err_diagnostics(&p_err.into(), &mut diags),
+                            }
+                        }
+                        let arena = build_flat_arena(ArenaBuildInput {
+                            forge: Some(&standalone_forge),
+                            include_forge_tables: plugin_needs_forge_tables(plugin_id),
+                            files: &arena_files,
+                            diagnostics: &diags,
+                            flags,
+                            detected_node_kind: detected_kind,
+                            target_summary: "Standalone Fallback (Upstream Baseline Had Conflicts)",
+                            parse_ms,
+                            generate_ms: 0,
+                            source_bytes_len: patch_len as u32,
+                        });
+                        engine.cached_patch_diags = base_patch_diags;
+                        engine.cached_patch_kind = detected_kind;
+                        engine.cached_patch_summary =
+                            "Standalone Fallback (Upstream Baseline Had Conflicts)".to_owned();
+                        engine.cached_patch_source_len = patch_len as u32;
+                        engine.cached_patched_forge = Some(standalone_forge);
+                        if plugin_id != PLUGIN_CUSTOM_JS {
+                            engine.patched_arena_cache.insert(plugin_id, arena.clone());
+                        }
+                        engine.result_arena = arena;
+                        return 1;
+                    }
                     push_forge_err_diagnostics(&f_err, &mut diags);
                     let arena = build_flat_arena(ArenaBuildInput {
                         forge: None,
@@ -800,6 +922,17 @@ pub unsafe extern "C" fn forge_run_with_patch(
                 Ok(forge) => {
                     let mut flags = FLAG_OK_FORGE;
                     let mut arena_files = Vec::new();
+                    if forge.groups().all(|g| g.methods().len() == 0)
+                        && patch::spec_has_paths_without_sdk_extensions(patch_str)
+                    {
+                        diags.push(ArenaDiagnostic {
+                            severity: DiagnosticSeverity::Info,
+                            code: "NO_SDK_EXTENSIONS".to_owned(),
+                            message: "No SDK groups or CLI methods were generated (0 groups, 0 methods). Forge only generates SDK/CLI code for operations annotated with `x-forge-group-name` / `x-forge-method-name` (or `x-forge-commands`, or Stainless/Fern extensions).".to_owned(),
+                            json_pointer: "/paths".to_owned(),
+                            related_pointer: String::new(),
+                        });
+                    }
                     if plugin_id == PLUGIN_CUSTOM_JS {
                         flags |= FLAG_PLUGIN_OK;
                     } else {

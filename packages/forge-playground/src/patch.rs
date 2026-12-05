@@ -1,13 +1,13 @@
 //! Baseline indexing, replacement node auto-detection, live patching into the full
 //! `api-schemas` baseline, and full-picture conflict/diagnostic analysis.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::ops::Deref;
-use std::sync::Arc;
+use crate::arena::{ArenaDiagnostic, BaselineNodeEntry, DiagnosticSeverity};
 use forge::{Forge, Name};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, value::RawValue};
-use crate::arena::{ArenaDiagnostic, BaselineNodeEntry, DiagnosticSeverity};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Deref;
+use std::sync::Arc;
 
 /// Reference-counted `RawValue` so cloning `FastOpenApiDoc` on each patch is O(N) pointer increments
 /// instead of copying 28.7 MB of heap strings on every keystroke.
@@ -503,7 +503,8 @@ impl BaselineState {
                     (&mut comp.path_items, "pathItems"),
                 ] {
                     if let Some(rv) = slot
-                        && let Ok(Some(norm_s)) = crate::normalize::normalize_section_raw(rv.get(), "components", Some(subkey))
+                        && let Ok(Some(norm_s)) =
+                            crate::normalize::normalize_section_raw(rv.get(), "components", Some(subkey))
                         && let Ok(updated) = SharedRawValue::from_string(norm_s)
                     {
                         *rv = updated;
@@ -716,6 +717,54 @@ impl BaselineState {
         String::from_utf8(buf).map_err(|e| format!("Invalid UTF-8 in serialized baseline: {e}"))
     }
 
+    /// Disambiguates pre-existing normalized schema name collisions in `normalized_doc`
+    /// by assigning a unique `x-forge-model-name` to the 2nd+ colliding schema(s) while
+    /// preserving their schema keys (so existing `$ref`s stay valid) and leaving `raw_doc`
+    /// and `schemas_by_norm` intact so user patches are still checked for new conflicts.
+    pub fn sanitize_upstream_schema_collisions(&mut self) -> Vec<(String, String)> {
+        let Some(comp) = &mut self.normalized_doc.components else {
+            return Vec::new();
+        };
+        let mut buckets: Vec<(&String, &Vec<String>)> =
+            self.schemas_by_norm.iter().filter(|(_, keys)| keys.len() > 1).collect();
+        if buckets.is_empty() {
+            return Vec::new();
+        }
+        buckets.sort_by(|a, b| a.0.cmp(b.0));
+
+        let mut used_norms: HashSet<String> = self.schemas_by_norm.keys().cloned().collect();
+        let mut isolated: Vec<(String, String)> = Vec::new();
+
+        for (_, keys) in buckets {
+            let mut sorted_keys = keys.clone();
+            sorted_keys.sort();
+            let canonical_key = &sorted_keys[0];
+            for (idx, dup_key) in sorted_keys.iter().skip(1).enumerate() {
+                let Some(raw_slot) = comp.schemas.get_mut(dup_key) else {
+                    continue;
+                };
+                let Ok(Value::Object(mut obj)) = serde_json::from_str::<Value>(raw_slot.get()) else {
+                    continue;
+                };
+                let mut suffix = idx + 1;
+                let mut candidate = format!("{dup_key}_upstream_dup_{suffix}");
+                while used_norms.contains(&norm_words(&candidate)) {
+                    suffix += 1;
+                    candidate = format!("{dup_key}_upstream_dup_{suffix}");
+                }
+                used_norms.insert(norm_words(&candidate));
+                obj.insert("x-forge-model-name".to_owned(), Value::String(candidate));
+                if let Ok(updated_json) = serde_json::to_string(&Value::Object(obj))
+                    && let Ok(updated_raw) = SharedRawValue::from_string(updated_json)
+                {
+                    *raw_slot = updated_raw;
+                    isolated.push((canonical_key.clone(), dup_key.clone()));
+                }
+            }
+        }
+        isolated
+    }
+
     /// Resolves a `"group:<name>"` or `"file:<path>"` selector against `paths_by_group`,
     /// handling optional leading `src/` prefixes and snake_case / camelCase / dot-joined keys.
     fn resolve_group_paths<'a>(&'a self, key: &str) -> Option<(String, &'a Vec<String>)> {
@@ -834,6 +883,30 @@ impl BaselineState {
 
         None
     }
+}
+
+/// Returns `true` when `json_str` defines at least one OpenAPI path operation
+/// but contains no Forge/Stainless/Fern SDK or CLI routing extensions.
+pub fn spec_has_paths_without_sdk_extensions(json_str: &str) -> bool {
+    if json_str.contains("x-forge-group-name")
+        || json_str.contains("x-forge-method-name")
+        || json_str.contains("x-forge-commands")
+        || json_str.contains("x-fern-sdk-group-name")
+        || json_str.contains("x-fern-sdk-method-name")
+        || json_str.contains("x-stainless-namespace")
+    {
+        return false;
+    }
+    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(json_str) else {
+        return false;
+    };
+    let Some(Value::Object(paths)) = root.get("paths") else {
+        return false;
+    };
+    paths.values().any(|p| {
+        p.as_object()
+            .is_some_and(|obj| HTTP_METHODS.iter().any(|m| obj.contains_key(*m)))
+    })
 }
 
 fn collect_schema_refs(val: &Value, out: &mut Vec<String>, seen: &mut HashSet<String>) {
@@ -1310,7 +1383,12 @@ pub fn apply_replacement_patch(
         check_unresolved_refs(v, &doc, &format!("/paths/{}", escape_ptr(k)), &mut diagnostics);
     }
     for (k, v) in &patched_schemas {
-        check_unresolved_refs(v, &doc, &format!("#/components/schemas/{}", escape_ptr(k)), &mut diagnostics);
+        check_unresolved_refs(
+            v,
+            &doc,
+            &format!("#/components/schemas/{}", escape_ptr(k)),
+            &mut diagnostics,
+        );
     }
 
     let mut out_buf = Vec::with_capacity(baseline.raw_len + replacement_str.len() + 1024);
