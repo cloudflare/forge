@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en" class="forge-playground-standalone">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Forge Playground - Cloudflare OpenAPI SDK Diff &amp; Conflict Explorer</title>
+    <link rel="preconnect" href="https://raw.githubusercontent.com" crossorigin="anonymous" />
+    <link rel="preload" href="forge_web_wasm.wasm" as="fetch" type="application/wasm" crossorigin="anonymous" />
+    <link rel="preload" href="app.js" as="script" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="forge-playground-root standalone-playground">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-logo">forge</span>
+          <span class="brand-sub">playground</span>
+        </div>
+        <span class="embedded-preview-pill" title="Viewing an embedded pull/merge request OpenAPI preview"
+          >PR Preview</span
+        >
+        <select
+          id="baseline-mode-select"
+          class="preset-select standalone-only"
+          title="Choose the active OpenAPI baseline (Cloudflare api-schemas, Standalone / No Baseline, or Custom URL / Spec)"
+        >
+          <option value="cloudflare">Baseline: Cloudflare api-schemas</option>
+          <option value="none">Baseline: None (Standalone Spec)</option>
+          <option value="custom-url">Baseline: Custom URL...</option>
+          <option value="inline" hidden>Baseline: Custom Spec (In-Memory)</option>
+        </select>
+        <button
+          id="baseline-badge"
+          class="baseline-badge"
+          type="button"
+          title="Click to browse all service groups, endpoint paths, and schemas in the active baseline"
+        >
+          <span class="spinner"></span> Initializing WASM baseline...
+        </button>
+        <label
+          id="upload-json-label"
+          class="btn standalone-only"
+          title="Upload or drop any OpenAPI JSON or YAML (auto-detects full OpenAPI spec, service bundle with x-public-prefix, path item, operation, or schema)"
+        >
+          Upload Spec
+          <input
+            id="upload-json-input"
+            type="file"
+            accept=".json,.yaml,.yml,application/json,text/yaml,application/x-yaml"
+            hidden
+          />
+        </label>
+        <form id="load-url-form" class="url-load-form standalone-only">
+          <input
+            id="load-url-input"
+            class="url-load-input"
+            type="url"
+            placeholder="https://example.com/openapi.json"
+            title="Load any OpenAPI spec or service bundle / patch JSON from a URL (?url=...)"
+          />
+          <button class="btn small-btn" type="submit">Load URL</button>
+        </form>
+        <select
+          id="example-select"
+          class="preset-select standalone-only"
+          aria-label="Load an example patch or bundle"
+          title="Load a sample schema patch, service bundle, conflict check, or model-hoisting example"
+        >
+          <option value="">Examples...</option>
+        </select>
+      </div>
+      <div class="topbar-right">
+        <div id="status-banner" class="status-banner hidden"></div>
+        <button
+          id="btn-share-url"
+          class="btn ghost-btn"
+          type="button"
+          title="Compress current patch, plugin, and selected file into a shareable URL (#s=...)"
+        >
+          Share URL
+        </button>
+        <button
+          id="btn-copy-markdown"
+          class="btn accent-btn"
+          type="button"
+          title="Copy formatted GitHub PR/Issue Markdown comment with diff excerpt and deep link"
+        >
+          Copy Markdown
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- Left Column: Replacement Node / Patch Editor + Custom Plugin Editor + Full-Picture Diagnostics -->
+      <section class="pane left-pane">
+        <div class="pane-card editor-card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span id="openapi-card-title" class="card-title">OpenAPI JSON</span>
+              <span id="detected-kind-badge" class="detected-badge baseline-only">Auto-Detect</span>
+              <code id="detected-target-summary" class="target-summary">Baseline (Unmodified)</code>
+              <button
+                id="btn-jump-openapi-change"
+                class="btn small-btn openapi-change-pill hidden"
+                type="button"
+                title="Click to jump between changed lines in the OpenAPI JSON editor"
+              ></button>
+              <button
+                id="editing-origin-chip"
+                class="btn small-btn replace-mode-pill mode-replace hidden"
+                type="button"
+                title="Click to cancel/detach this node mapping"
+              ></button>
+              <button
+                id="btn-undo-load"
+                class="btn small-btn hidden"
+                type="button"
+                title="Restore the previous patch before this baseline node was loaded"
+              >
+                ↩ Undo Load
+              </button>
+            </div>
+            <div class="card-actions">
+              <div id="quick-search-wrap" class="quick-search-wrap">
+                <input
+                  id="quick-node-search"
+                  class="quick-search-input"
+                  type="search"
+                  autocomplete="off"
+                  placeholder="Load service, /path, or schema..."
+                  title="Search any service group, endpoint path, or schema in the baseline to load its OpenAPI JSON into the editor"
+                />
+                <div id="quick-search-dropdown" class="quick-search-dropdown hidden"></div>
+              </div>
+              <button
+                id="btn-set-as-baseline"
+                class="btn small-btn"
+                type="button"
+                title="Set the OpenAPI spec currently in the editor as the active Before baseline so you can diff changes against it"
+              >
+                Set as Baseline
+              </button>
+              <button
+                id="btn-toggle-yaml-json"
+                class="btn small-btn"
+                type="button"
+                title="Convert and toggle the editor between OpenAPI YAML and OpenAPI JSON"
+              >
+                YAML
+              </button>
+              <button id="btn-format-json" class="btn small-btn" type="button">Format</button>
+              <button
+                id="btn-clear-patch"
+                class="btn small-btn"
+                type="button"
+                title="Clear patch and view unmodified baseline"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+          <div class="code-editor-wrap">
+            <pre id="patch-gutter" class="editor-gutter" aria-hidden="true">1</pre>
+            <div class="patch-editor-stage">
+              <div id="patch-backdrop" class="patch-backdrop" aria-hidden="true"></div>
+              <textarea
+                id="patch-editor"
+                class="code-textarea"
+                spellcheck="false"
+                autocomplete="off"
+                autocapitalize="off"
+                placeholder="Paste or drop a replacement Schema, Path Item, Operation, Partial OpenAPI (paths / components.schemas / x-forge-commands), or Service Bundle (with info.x-public-prefix) in JSON or YAML..."
+              ></textarea>
+              <div id="patch-ac-popup" class="ts-autocomplete-popup hidden"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsible Live Custom TypeScript Plugin Editor (shown when Custom TS Plugin tab is active) -->
+        <div id="custom-plugin-section" class="pane-card custom-plugin-card hidden">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="card-title"
+                >Live TypeScript Plugin (<code>@cloudflare/forge/plugin</code> +
+                <code>@cloudflare/forge/ts</code>)</span
+              >
+            </div>
+            <div class="card-actions">
+              <select
+                id="custom-plugin-preset"
+                class="preset-select"
+                title="Choose a custom TypeScript plugin preset"
+              ></select>
+              <label class="btn small-btn" title="Load a .ts or .js plugin file">
+                Upload .ts/.js
+                <input id="upload-plugin-input" type="file" accept=".ts,.js,.mjs" hidden />
+              </label>
+            </div>
+          </div>
+          <div class="code-editor-wrap custom-plugin-editor-wrap">
+            <pre id="custom-plugin-gutter" class="editor-gutter" aria-hidden="true">1</pre>
+            <textarea id="custom-plugin-editor" class="code-textarea" spellcheck="false"></textarea>
+          </div>
+        </div>
+
+        <!-- Full-Picture Conflict & Issue Diagnostics Panel -->
+        <div class="pane-card diagnostics-card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="card-title">Full-Picture Conflict &amp; Lint Diagnostics</span>
+              <span id="diagnostics-count-badge" class="diag-summary-badge clean">✓ 0 Conflicts</span>
+            </div>
+          </div>
+          <div id="diagnostics-list" class="diagnostics-list"></div>
+        </div>
+      </section>
+
+      <div
+        id="pane-resizer"
+        class="pane-resizer"
+        title="Drag to resize panes (drag all the way left to collapse, double-click to reset)"
+      >
+        <button
+          id="btn-resizer-collapse"
+          class="resizer-collapse-btn"
+          type="button"
+          title="Collapse / Expand OpenAPI pane (Full-Width Diff)"
+          aria-label="Collapse or expand OpenAPI pane"
+        >
+          ‹
+        </button>
+      </div>
+
+      <!-- Right Column: Plugin Tabs + Diff Summary + File Tree + Unified/Split Diff Viewer -->
+      <section class="pane right-pane">
+        <div class="plugin-tabs-bar">
+          <div class="plugin-tabs">
+            <button class="plugin-tab active" data-plugin="4" type="button"><code>cf</code> CLI</button>
+            <button class="plugin-tab" data-plugin="0" type="button">TypeScript SDK</button>
+            <select
+              id="more-plugin-select"
+              class="preset-select more-plugin-select"
+              title="Additional Forge targets and custom plugin sandbox"
+            >
+              <option value="">More Targets ▾</option>
+              <option value="1">Cap'n Web RPC (--target capnweb)</option>
+              <option value="2">Forge IR Inspector</option>
+              <option value="3">Custom TS Plugin (@cloudflare/forge)</option>
+            </select>
+          </div>
+          <div class="plugin-bar-right">
+            <div id="diff-summary-stats" class="diff-summary-stats"></div>
+            <button
+              id="btn-expand-all-diff"
+              class="btn small-btn"
+              type="button"
+              title="Toggle between compact diff hunks and showing the full file with all unchanged lines expanded"
+            >
+              Expand All Lines
+            </button>
+            <button id="btn-copy-file" class="btn small-btn" type="button">Copy File</button>
+          </div>
+        </div>
+
+        <div class="output-split">
+          <!-- File Tree Sidebar -->
+          <aside class="file-tree-sidebar">
+            <div class="file-tree-toolbar">
+              <input
+                id="file-filter-input"
+                class="file-filter-input"
+                type="search"
+                placeholder="Filter generated files..."
+              />
+              <button id="btn-all-files" class="btn small-btn changed-toggle" type="button">All Files</button>
+              <button id="btn-changed-only" class="btn small-btn changed-toggle" type="button">Changed (0)</button>
+            </div>
+            <div id="file-tree-list" class="file-tree-list"></div>
+          </aside>
+
+          <!-- Code & Before/After Diff Viewer -->
+          <section class="diff-viewer-pane">
+            <div class="viewer-header">
+              <div class="viewer-file-info">
+                <code id="viewer-file-path" class="viewer-file-path">Select a file</code>
+                <span id="viewer-file-meta"></span>
+              </div>
+              <div class="viewer-controls">
+                <div class="view-mode-group">
+                  <button class="view-mode-btn active" data-mode="unified" type="button">Unified</button>
+                  <button class="view-mode-btn" data-mode="split" type="button">Split</button>
+                  <button class="view-mode-btn" data-mode="after" type="button">Code</button>
+                  <button
+                    id="btn-try-mode"
+                    class="view-mode-btn try-mode-btn"
+                    data-mode="try-cli"
+                    type="button"
+                    title="Interactive dry-run simulator for cf CLI commands (flags, --help, and synthesized HTTP request)"
+                  >
+                    &#9889; Try cf CLI
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div id="viewer-body" class="viewer-body"></div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <!-- Baseline Node / Service Bundle Explorer Modal -->
+    <div id="node-modal-backdrop" class="modal-backdrop hidden">
+      <div class="modal-dialog">
+        <div class="modal-header">
+          <div>
+            <h2 class="modal-title">Extract Node or Service Group from Cloudflare <code>api-schemas</code> Baseline</h2>
+            <p id="node-modal-count" class="modal-subtitle">
+              Search across all service groups, paths, and component schemas
+            </p>
+          </div>
+          <button id="btn-close-node-modal" class="btn small-btn" type="button">Close (Esc)</button>
+        </div>
+        <div class="modal-toolbar">
+          <input
+            id="node-modal-search"
+            class="modal-search-input"
+            type="search"
+            placeholder="Search service group (e.g. zones, abuse-reports), endpoint path (/zones/{zone_id}), or schema (aaa_audit_log_entry)..."
+          />
+          <div class="node-kind-tabs">
+            <button class="node-kind-tab active" data-kind="all" type="button">All Nodes</button>
+            <button class="node-kind-tab" data-kind="group" type="button">Service Groups</button>
+            <button class="node-kind-tab" data-kind="path" type="button">Paths</button>
+            <button class="node-kind-tab" data-kind="schema" type="button">Schemas</button>
+          </div>
+        </div>
+        <div id="node-modal-list" class="modal-node-list"></div>
+      </div>
+    </div>
+
+    <div id="toast-notification" class="toast"></div>
+    <script src="app.js" defer></script>
+  </body>
+</html>

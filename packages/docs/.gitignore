@@ -16,3 +16,5 @@ node_modules/
 .dev.vars
 # pagefind writes its index into dist/, but leaves a cache here
 .pagefind/
+# playground runtime assets synced from packages/forge-playground at build/dev time
+public/playground/
