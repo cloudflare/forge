@@ -376,17 +376,73 @@ fn describe_cli_type(ty: Type<'_>, depth: usize) -> (&'static str, String, Vec<S
         }
         Type::Array(arr) => {
             let (_, inner, choices) = describe_cli_type(arr.elem(), depth + 1);
-            ("array", format!("{inner}[]"), choices)
+            ("array", format!("({inner})[]"), choices)
         }
-        Type::Model(m) => describe_cli_type(m.ty(), depth + 1),
-        Type::Object(_) | Type::Intersection(_) => ("string", "json".to_owned(), Vec::new()),
-        Type::Union(u) => {
-            for member in u.members() {
+        Type::Object(_) => ("string", "json".to_owned(), Vec::new()),
+        Type::Intersection(inter) => {
+            let mut described: Vec<(&'static str, String, Vec<String>)> = Vec::new();
+            for member in inter.members() {
                 if !matches!(member, Type::Scalar(Scalar::Null)) {
-                    return describe_cli_type(member, depth + 1);
+                    described.push(describe_cli_type(member, depth + 1));
                 }
             }
-            ("string", "string".to_owned(), Vec::new())
+            if described.is_empty() || described.iter().any(|(_, disp, _)| disp == "json") {
+                ("string", "json".to_owned(), Vec::new())
+            } else if let Some(with_choices) = described.iter().find(|(_, _, ch)| !ch.is_empty()) {
+                with_choices.clone()
+            } else {
+                described
+                    .into_iter()
+                    .next()
+                    .unwrap_or(("string", "string".to_owned(), Vec::new()))
+            }
+        }
+        Type::Model(m) => describe_cli_type(m.ty(), depth + 1),
+        Type::Union(u) => {
+            let mut described: Vec<(&'static str, String, Vec<String>)> = Vec::new();
+            for member in u.members() {
+                if !matches!(member, Type::Scalar(Scalar::Null)) {
+                    described.push(describe_cli_type(member, depth + 1));
+                }
+            }
+            if described.is_empty() {
+                ("string", "string".to_owned(), Vec::new())
+            } else if described.len() == 1 {
+                described.into_iter().next().unwrap()
+            } else if described.iter().all(|(_, _, ch)| !ch.is_empty()) {
+                let yargs_type = described[0].0;
+                let mut merged_choices: Vec<String> = Vec::new();
+                for (_, _, ch) in described {
+                    for c in ch {
+                        if !merged_choices.contains(&c) {
+                            merged_choices.push(c);
+                        }
+                    }
+                }
+                let inner_disp = merged_choices
+                    .iter()
+                    .take(6)
+                    .map(|c| format!("\"{c}\""))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                let disp = if yargs_type == "array" {
+                    format!("({inner_disp})[]")
+                } else {
+                    inner_disp
+                };
+                (yargs_type, disp, merged_choices)
+            } else if let Some((yt, disp, _)) = described.iter().find(|(_, disp, ch)| disp != "json" && ch.is_empty()) {
+                (*yt, disp.clone(), Vec::new())
+            } else if let Some((yt, _, _)) = described.iter().find(|(_, disp, _)| disp != "json") {
+                let disp = if *yt == "array" {
+                    "string[]".to_owned()
+                } else {
+                    "string".to_owned()
+                };
+                (*yt, disp, Vec::new())
+            } else {
+                described.into_iter().next().unwrap()
+            }
         }
     }
 }
@@ -450,9 +506,78 @@ fn collect_body_cli_flags<'f>(
             }
         }
         Type::Union(u) => {
-            for member in u.members() {
-                if !matches!(member, Type::Scalar(Scalar::Null)) {
-                    collect_body_cli_flags(member, depth + 1, body_required, seen, out);
+            let non_null: Vec<Type<'f>> = u
+                .members()
+                .filter(|m| !matches!(m, Type::Scalar(Scalar::Null)))
+                .collect();
+            if non_null.is_empty() {
+                return;
+            }
+            let pre_seen = seen.clone();
+            let mut variant_specs: Vec<Vec<CliArgSpec>> = Vec::with_capacity(non_null.len());
+            for member in &non_null {
+                let mut member_seen: HashSet<String> = HashSet::new();
+                let mut member_out: Vec<CliArgSpec> = Vec::new();
+                collect_body_cli_flags(*member, depth + 1, true, &mut member_seen, &mut member_out);
+                variant_specs.push(member_out);
+            }
+            let mut common_required: Option<HashSet<String>> = None;
+            for specs in &variant_specs {
+                let req_set: HashSet<String> = specs
+                    .iter()
+                    .filter(|s| s.required)
+                    .map(|s| s.kebab_name.clone())
+                    .collect();
+                common_required = Some(match common_required {
+                    None => req_set,
+                    Some(prev) => prev.intersection(&req_set).cloned().collect(),
+                });
+            }
+            let common_required = common_required.unwrap_or_default();
+            let mut emitted_indices: Vec<(String, usize)> = Vec::new();
+            for specs in variant_specs {
+                for mut spec in specs {
+                    if pre_seen.contains(&spec.kebab_name) {
+                        continue;
+                    }
+                    spec.required = body_required && common_required.contains(&spec.kebab_name);
+                    if let Some((_, idx)) = emitted_indices.iter().find(|(k, _)| k == &spec.kebab_name) {
+                        let existing = &mut out[*idx];
+                        if !existing.choices.is_empty() && !spec.choices.is_empty() {
+                            for c in spec.choices {
+                                if !existing.choices.contains(&c) {
+                                    existing.choices.push(c);
+                                }
+                            }
+                            let inner_disp = existing
+                                .choices
+                                .iter()
+                                .take(6)
+                                .map(|c| format!("\"{c}\""))
+                                .collect::<Vec<_>>()
+                                .join(" | ");
+                            existing.type_display = if existing.yargs_type == "array" {
+                                format!("({inner_disp})[]")
+                            } else {
+                                inner_disp
+                            };
+                        } else if !existing.choices.is_empty() || !spec.choices.is_empty() {
+                            existing.choices.clear();
+                            existing.type_display = if existing.yargs_type == "array" {
+                                "string[]".to_owned()
+                            } else {
+                                "string".to_owned()
+                            };
+                        } else if existing.type_display == "json" && spec.type_display != "json" {
+                            existing.yargs_type = spec.yargs_type;
+                            existing.type_display = spec.type_display;
+                        }
+                    } else {
+                        let idx = out.len();
+                        seen.insert(spec.kebab_name.clone());
+                        emitted_indices.push((spec.kebab_name.clone(), idx));
+                        out.push(spec);
+                    }
                 }
             }
         }
@@ -603,9 +728,33 @@ impl PlaygroundPlugin for CfCliPlugin {
                 }),
                 _ => None,
             };
+            let first_body_content = m.body().and_then(|b| b.contents().next());
+            let is_json_body_media = first_body_content
+                .map(|c| {
+                    let mt = c
+                        .media_type()
+                        .split(';')
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    mt == "application/json" || mt.ends_with("+json")
+                })
+                .unwrap_or(true);
+            let body_has_structured_fields = first_body_content.is_some_and(|c| {
+                let unwrapped = match c.ty() {
+                    Type::Model(model) => model.ty(),
+                    other => other,
+                };
+                matches!(unwrapped, Type::Object(_) | Type::Intersection(_) | Type::Union(_))
+            });
+            let mut deferred_root_body: Option<forge::Field<'_>> = None;
+
             if let Some(req_obj) = param_obj {
+                let has_located_fields = req_obj.fields().any(|rf| m.location(rf).is_some());
                 for f in req_obj.fields() {
-                    let origin = match m.location(f) {
+                    let loc = m.location(f);
+                    let origin = match loc {
                         Some(Location::Path) => "path",
                         Some(Location::Query { .. }) => "query",
                         None => {
@@ -615,6 +764,13 @@ impl PlaygroundPlugin for CfCliPlugin {
                             "body"
                         }
                     };
+                    let is_synthetic_root_body = loc.is_none()
+                        && f.wire_name() == "body"
+                        && (has_located_fields || !is_json_body_media || !body_has_structured_fields);
+                    if is_synthetic_root_body {
+                        deferred_root_body = Some(f);
+                        continue;
+                    }
                     let kebab = f.name().kebab();
                     if kebab.is_empty() || !seen_flags.insert(kebab.clone()) {
                         continue;
@@ -658,12 +814,31 @@ impl PlaygroundPlugin for CfCliPlugin {
                 }
             }
 
+            let body_opts_before = options.len();
             if let Some(body) = m.body()
-                && let Some(content) = body.contents().next()
+                && let Some(content) = first_body_content
             {
                 collect_body_cli_flags(content.ty(), 0, body.is_required(), &mut seen_flags, &mut options);
             }
-
+            let has_named_body_flags = options.len() > body_opts_before;
+            if let Some(f) = deferred_root_body
+                && !has_named_body_flags
+            {
+                let kebab = f.name().kebab();
+                if !kebab.is_empty() && seen_flags.insert(kebab.clone()) {
+                    let is_body_required = m.body().is_none_or(|b| b.is_required());
+                    let (yargs_type, type_display, choices) = describe_cli_type(f.ty(), 0);
+                    options.push(CliArgSpec {
+                        kebab_name: kebab,
+                        yargs_type,
+                        type_display,
+                        choices,
+                        required: f.is_required() && is_body_required,
+                        description: cli_first_line(f.description()),
+                        origin: "body",
+                    });
+                }
+            }
             let mut output_fields: Vec<(String, String, bool, String)> = Vec::new();
             let mut visited_models: HashSet<String> = HashSet::new();
             for resp in m.responses() {
@@ -709,7 +884,8 @@ impl PlaygroundPlugin for CfCliPlugin {
                     ));
                 }
             }
-            if !options.is_empty() || m.confirmation().is_some() {
+            let has_raw_body_flag = m.body().is_some() && !seen_flags.contains("body");
+            if !options.is_empty() || m.confirmation().is_some() || has_raw_body_flag {
                 code.push_str(" *\n * Options:\n");
                 for opt in &options {
                     let req = if opt.required { " [required]" } else { "" };
@@ -725,6 +901,21 @@ impl PlaygroundPlugin for CfCliPlugin {
                 }
                 if m.confirmation().is_some() {
                     code.push_str(" *   --force  [boolean] -- Bypass interactive confirmation prompt\n");
+                }
+                if has_raw_body_flag {
+                    let body_is_json = m
+                        .body()
+                        .and_then(|b| b.contents().next())
+                        .map(|c| {
+                            let mt = c.media_type().to_ascii_lowercase();
+                            mt == "application/json" || mt.ends_with("+json")
+                        })
+                        .unwrap_or(true);
+                    if body_is_json {
+                        code.push_str(" *   --body  [json] -- Raw JSON request body payload\n");
+                    } else {
+                        code.push_str(" *   --body  [string] -- Raw request body payload\n");
+                    }
                 }
             }
             if !output_fields.is_empty() {

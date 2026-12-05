@@ -78,20 +78,32 @@ function collectRefs(node, outSet = new Set()) {
   return outSet;
 }
 
+const MAX_LCS_LINES = 256;
+const MAX_RENAME_PAIR_COMPARISONS = 256;
+
+function setOwnProp(obj, key, value) {
+  Object.defineProperty(obj, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
 function pathSignature(pathItem) {
-  if (!pathItem || typeof pathItem !== 'object') {
+  if (!pathItem || typeof pathItem !== 'object' || Array.isArray(pathItem)) {
     return '';
   }
-  for (const m of ['get', 'post', 'put', 'delete', 'patch', 'options', 'head']) {
-    const op = pathItem[m];
-    if (op && typeof op === 'object') {
+  for (const m of ['get', 'post', 'put', 'delete', 'patch', 'options', 'head', 'trace', 'query', 'connect']) {
+    const op = Object.hasOwn(pathItem, m) ? pathItem[m] : undefined;
+    if (op && typeof op === 'object' && !Array.isArray(op)) {
       if (typeof op.operationId === 'string' && op.operationId) {
         return `id:${op.operationId}`;
       }
       const rawGroup = op['x-forge-group-name'] ?? op['x-fern-sdk-group-name'];
-      const g = Array.isArray(rawGroup) ? rawGroup.join('.') : rawGroup;
+      const g = Array.isArray(rawGroup) ? rawGroup.join('.') : typeof rawGroup === 'string' ? rawGroup : '';
       const mn = op['x-forge-method-name'] ?? op['x-fern-sdk-method-name'];
-      if (g && mn) {
+      if (g && typeof mn === 'string' && mn) {
         return `gm:${m}:${g}.${mn}`;
       }
     }
@@ -106,7 +118,7 @@ function canonicalizeJson(val) {
   if (val && typeof val === 'object') {
     const out = {};
     for (const k of Object.keys(val).sort()) {
-      out[k] = canonicalizeJson(val[k]);
+      setOwnProp(out, k, canonicalizeJson(val[k]));
     }
     return out;
   }
@@ -114,14 +126,15 @@ function canonicalizeJson(val) {
 }
 
 /**
- * Counts changed lines (removed + added) between two JSON values when pretty-printed,
- * so we can compare `Diff(Replace old -> new)` against `Diff(Delete old + Add new)`.
+ * Counts changed lines (removed + added) between two pre-split canonical JSON arrays,
+ * guarded by `MAX_LCS_LINES` so large schemas never stall URL encoding.
  */
-function countReplacedLines(beforeVal, afterVal) {
-  const a = JSON.stringify(canonicalizeJson(beforeVal), null, 2).split('\n');
-  const b = JSON.stringify(canonicalizeJson(afterVal), null, 2).split('\n');
+function countReplacedLinesFromLines(a, b) {
   const n = a.length;
   const m = b.length;
+  if (n > MAX_LCS_LINES || m > MAX_LCS_LINES) {
+    return { replaceDiff: n + m, separateDiff: n + m };
+  }
   let prev = new Uint32Array(m + 1);
   let curr = new Uint32Array(m + 1);
   for (let i = 1; i <= n; i++) {
@@ -140,39 +153,89 @@ function countReplacedLines(beforeVal, afterVal) {
 }
 
 /**
- * Pairs deleted keys and added keys by choosing the replacements that produce the smallest diff
- * compared to keeping them as separate deletions + additions (`replaceDiff * 2 <= separateDiff`).
+ * Pairs deleted keys and added keys by exact signature match in O(D + A), followed by
+ * bounded fuzzy line-LCS pairing (`replaceDiff * 2 <= separateDiff`).
  */
 function pairByMinimumDiff(deletedKeys, addedKeys, beforeMap, afterMap, signatureFn = null) {
   const replaceMap = {};
   if (deletedKeys.length === 0 || addedKeys.length === 0) {
     return { replaceMap, remainingDeleted: deletedKeys };
   }
-  const candidates = [];
-  for (const oldK of deletedKeys) {
-    const oldSig = signatureFn ? signatureFn(beforeMap[oldK]) : '';
+  const usedOld = new Set();
+  const usedNew = new Set();
+  if (signatureFn) {
+    const addedBySig = new Map();
     for (const newK of addedKeys) {
-      const newSig = signatureFn ? signatureFn(afterMap[newK]) : '';
-      const { replaceDiff, separateDiff } = countReplacedLines(beforeMap[oldK], afterMap[newK]);
-      const sigMatch = Boolean(oldSig && oldSig === newSig);
-      if (sigMatch || replaceDiff * 2 <= separateDiff) {
-        candidates.push({
-          oldK,
-          newK,
-          score: sigMatch ? -1 : replaceDiff / Math.max(1, separateDiff),
-          replaceDiff,
-        });
+      const sig = signatureFn(Object.hasOwn(afterMap, newK) ? afterMap[newK] : undefined);
+      if (!sig) {
+        continue;
+      }
+      const bucket = addedBySig.get(sig);
+      if (bucket) {
+        bucket.push(newK);
+      } else {
+        addedBySig.set(sig, [newK]);
+      }
+    }
+    for (const oldK of deletedKeys) {
+      const sig = signatureFn(Object.hasOwn(beforeMap, oldK) ? beforeMap[oldK] : undefined);
+      if (!sig) {
+        continue;
+      }
+      const newK = addedBySig.get(sig)?.shift();
+      if (newK !== undefined) {
+        setOwnProp(replaceMap, oldK, newK);
+        usedOld.add(oldK);
+        usedNew.add(newK);
       }
     }
   }
-  candidates.sort((x, y) => x.score - y.score || x.replaceDiff - y.replaceDiff);
-  const usedOld = new Set();
-  const usedNew = new Set();
-  for (const c of candidates) {
-    if (!usedOld.has(c.oldK) && !usedNew.has(c.newK)) {
-      usedOld.add(c.oldK);
-      usedNew.add(c.newK);
-      replaceMap[c.oldK] = c.newK;
+  const remDeleted = deletedKeys.filter((k) => !usedOld.has(k));
+  const remAdded = addedKeys.filter((k) => !usedNew.has(k));
+  if (
+    remDeleted.length > 0 &&
+    remAdded.length > 0 &&
+    remDeleted.length * remAdded.length <= MAX_RENAME_PAIR_COMPARISONS
+  ) {
+    const beforeLines = new Map();
+    for (const oldK of remDeleted) {
+      const lines = JSON.stringify(canonicalizeJson(beforeMap[oldK]), null, 2).split('\n');
+      if (lines.length <= MAX_LCS_LINES) {
+        beforeLines.set(oldK, lines);
+      }
+    }
+    const afterLines = new Map();
+    for (const newK of remAdded) {
+      const lines = JSON.stringify(canonicalizeJson(afterMap[newK]), null, 2).split('\n');
+      if (lines.length <= MAX_LCS_LINES) {
+        afterLines.set(newK, lines);
+      }
+    }
+    const candidates = [];
+    for (const [oldK, aLines] of beforeLines) {
+      for (const [newK, bLines] of afterLines) {
+        const separateDiff = aLines.length + bLines.length;
+        if (4 * Math.min(aLines.length, bLines.length) < separateDiff) {
+          continue;
+        }
+        const { replaceDiff } = countReplacedLinesFromLines(aLines, bLines);
+        if (replaceDiff * 2 <= separateDiff) {
+          candidates.push({
+            oldK,
+            newK,
+            score: replaceDiff / Math.max(1, separateDiff),
+            replaceDiff,
+          });
+        }
+      }
+    }
+    candidates.sort((x, y) => x.score - y.score || x.replaceDiff - y.replaceDiff);
+    for (const c of candidates) {
+      if (!usedOld.has(c.oldK) && !usedNew.has(c.newK)) {
+        usedOld.add(c.oldK);
+        usedNew.add(c.newK);
+        setOwnProp(replaceMap, c.oldK, c.newK);
+      }
     }
   }
   const remainingDeleted = deletedKeys.filter((k) => !usedOld.has(k));
@@ -185,10 +248,10 @@ function diffObjectMap(beforeMap, afterMap, signatureFn = null) {
   const deletedKeys = [];
   for (const [k, v] of Object.entries(afterMap)) {
     if (!Object.hasOwn(beforeMap, k)) {
-      changed[k] = v;
+      setOwnProp(changed, k, v);
       addedKeys.push(k);
     } else if (JSON.stringify(canonicalizeJson(beforeMap[k])) !== JSON.stringify(canonicalizeJson(v))) {
-      changed[k] = v;
+      setOwnProp(changed, k, v);
     }
   }
   for (const k of Object.keys(beforeMap)) {
@@ -212,28 +275,44 @@ function inlineNonSchemaComponentRefs(val, components, seen = new Set()) {
   if (Array.isArray(val)) {
     return val.map((item) => inlineNonSchemaComponentRefs(item, components, seen));
   }
-  if (typeof val.$ref === 'string') {
-    const m = /^#\/components\/(parameters|responses|requestBodies|headers)\/(.+)$/.exec(val.$ref);
+  const ref = Object.hasOwn(val, '$ref') ? val.$ref : undefined;
+  if (typeof ref === 'string') {
+    const m = /^#\/components\/(parameters|responses|requestBodies|headers|pathItems)\/(.+)$/.exec(ref);
     if (m) {
       const [, section, rawName] = m;
       const name = rawName.replace(/~1/g, '/').replace(/~0/g, '~');
-      const target = components?.[section]?.[name];
-      if (target && !seen.has(val.$ref)) {
+      const secObj = components && Object.hasOwn(components, section) ? components[section] : undefined;
+      const target = secObj && Object.hasOwn(secObj, name) ? secObj[name] : undefined;
+      if (target !== undefined && !seen.has(ref)) {
         const nextSeen = new Set(seen);
-        nextSeen.add(val.$ref);
-        return inlineNonSchemaComponentRefs(structuredClone(target), components, nextSeen);
+        nextSeen.add(ref);
+        const expanded = inlineNonSchemaComponentRefs(structuredClone(target), components, nextSeen);
+        if (expanded && typeof expanded === 'object' && !Array.isArray(expanded)) {
+          const merged = {};
+          for (const [k, v] of Object.entries(expanded)) {
+            setOwnProp(merged, k, v);
+          }
+          for (const [k, v] of Object.entries(val)) {
+            if (k === '$ref') {
+              continue;
+            }
+            setOwnProp(merged, k, inlineNonSchemaComponentRefs(v, components, nextSeen));
+          }
+          return merged;
+        }
+        return expanded;
       }
     }
   }
   const out = {};
   for (const [k, v] of Object.entries(val)) {
-    out[k] = inlineNonSchemaComponentRefs(v, components, seen);
+    setOwnProp(out, k, inlineNonSchemaComponentRefs(v, components, seen));
   }
   return out;
 }
 
 export function computeMinimalPatch(beforeDoc, afterDoc) {
-  // Inline `components.{parameters,responses,requestBodies,headers}` before diffing so
+  // Inline `components.{parameters,responses,requestBodies,headers,pathItems}` before diffing so
   // edits to shared parameters/responses mark their referencing paths dirty and transitive
   // `#/components/schemas/<Name>` refs nested inside responses/requestBodies are collected.
   const beforePaths = inlineNonSchemaComponentRefs(beforeDoc?.paths ?? {}, beforeDoc?.components);
@@ -263,7 +342,7 @@ export function computeMinimalPatch(beforeDoc, afterDoc) {
     }
     seen.add(sName);
     if (Object.hasOwn(afterSchemas, sName)) {
-      changedSchemas[sName] = afterSchemas[sName];
+      setOwnProp(changedSchemas, sName, afterSchemas[sName]);
       for (const nested of collectRefs(afterSchemas[sName])) {
         if (!seen.has(nested)) {
           queue.push(nested);
@@ -272,15 +351,42 @@ export function computeMinimalPatch(beforeDoc, afterDoc) {
     }
   }
   const patch = {};
+  const afterInfo = afterDoc?.info ?? {};
+  const beforeInfo = beforeDoc?.info ?? {};
   const publicPrefix =
-    afterDoc?.info?.['x-public-prefix'] ?? afterDoc?.['x-public-prefix'] ?? beforeDoc?.info?.['x-public-prefix'];
+    afterInfo?.['x-public-prefix'] ??
+    afterDoc?.['x-public-prefix'] ??
+    beforeInfo?.['x-public-prefix'] ??
+    beforeDoc?.['x-public-prefix'];
   if (publicPrefix) {
     patch.openapi = afterDoc?.openapi ?? '3.0.3';
-    patch.info = {
-      title: afterDoc?.info?.title ?? 'Service Bundle Patch',
-      version: afterDoc?.info?.version ?? '1.0.0',
+    const patchInfo = {
+      title: afterInfo?.title ?? 'Service Bundle Patch',
+      version: afterInfo?.version ?? '1.0.0',
       'x-public-prefix': publicPrefix,
     };
+    if (typeof afterInfo?.summary === 'string') {
+      patchInfo.summary = afterInfo.summary;
+    }
+    if (typeof afterInfo?.description === 'string') {
+      patchInfo.description = afterInfo.description;
+    }
+    patch.info = patchInfo;
+  } else {
+    const infoChanged = ['title', 'version', 'summary', 'description'].some(
+      (k) => JSON.stringify(canonicalizeJson(beforeInfo?.[k])) !== JSON.stringify(canonicalizeJson(afterInfo?.[k])),
+    );
+    if (infoChanged) {
+      const patchInfo = {};
+      for (const k of ['title', 'version', 'summary', 'description']) {
+        if (typeof afterInfo?.[k] === 'string') {
+          patchInfo[k] = afterInfo[k];
+        }
+      }
+      if (Object.keys(patchInfo).length > 0) {
+        patch.info = patchInfo;
+      }
+    }
   }
   if (Object.keys(changedPaths).length > 0) {
     patch.paths = changedPaths;
@@ -310,13 +416,14 @@ export function hasPatchDelta(patch) {
   return Boolean(
     patch &&
     typeof patch === 'object' &&
-    ('paths' in patch ||
-      'components' in patch ||
-      'x-forge-commands' in patch ||
-      'x-forge-replace-paths' in patch ||
-      'x-forge-delete-paths' in patch ||
-      'x-forge-replace-schemas' in patch ||
-      'x-forge-delete-schemas' in patch),
+    (Object.hasOwn(patch, 'paths') ||
+      Object.hasOwn(patch, 'components') ||
+      Object.hasOwn(patch, 'x-forge-commands') ||
+      Object.hasOwn(patch, 'x-forge-replace-paths') ||
+      Object.hasOwn(patch, 'x-forge-delete-paths') ||
+      Object.hasOwn(patch, 'x-forge-replace-schemas') ||
+      Object.hasOwn(patch, 'x-forge-delete-schemas') ||
+      (Object.hasOwn(patch, 'info') && typeof patch.info?.['x-public-prefix'] !== 'string')),
   );
 }
 export function isStandaloneOpenApiSpec(doc) {
@@ -357,15 +464,21 @@ export function buildPlaygroundInitialState(
   const resolvedPluginId =
     pluginId !== undefined
       ? pluginId
-      : patchObj &&
-          typeof patchObj === 'object' &&
-          !('paths' in patchObj) &&
-          !('x-forge-commands' in patchObj) &&
-          !('x-forge-replace-paths' in patchObj) &&
-          !('x-forge-delete-paths' in patchObj) &&
-          ('components' in patchObj || 'x-forge-replace-schemas' in patchObj || 'x-forge-delete-schemas' in patchObj)
+      : view === 'try-ts'
         ? 0
-        : 4;
+        : view === 'try-cli'
+          ? 4
+          : patchObj &&
+              typeof patchObj === 'object' &&
+              !('paths' in patchObj) &&
+              !('x-forge-commands' in patchObj) &&
+              !('x-forge-replace-paths' in patchObj) &&
+              !('x-forge-delete-paths' in patchObj) &&
+              ('components' in patchObj ||
+                'x-forge-replace-schemas' in patchObj ||
+                'x-forge-delete-schemas' in patchObj)
+            ? 0
+            : 4;
   const patchJson = typeof patchObj === 'string' ? patchObj : JSON.stringify(patchObj, null, 2);
   return {
     patchJson,

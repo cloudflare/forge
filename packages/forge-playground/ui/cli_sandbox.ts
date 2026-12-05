@@ -40,6 +40,15 @@ export interface CliArgSpec {
   readonly defaultValue: unknown;
   readonly description: string;
   readonly origin: CliArgOrigin;
+  readonly isRootBody?: boolean;
+}
+
+function isJsonLikeMediaType(mediaType: string | undefined): boolean {
+  if (mediaType === undefined) {
+    return true;
+  }
+  const normalized = mediaType.split(';')[0]!.trim().toLowerCase();
+  return normalized === 'application/json' || normalized.endsWith('+json');
 }
 
 export interface CliOutputFieldSpec {
@@ -266,7 +275,6 @@ function describeCliType(ty: Type, depth: number): DescribedCliType {
     case 'model':
       return describeCliType(ty.model.type, depth + 1);
     case 'object':
-    case 'intersection':
       return {
         yargsType: 'string',
         itemYargsType: 'string',
@@ -277,22 +285,83 @@ function describeCliType(ty: Type, depth: number): DescribedCliType {
         choices: [],
         rawEnumValues: [],
       };
-    case 'union': {
-      for (const member of ty.members) {
-        if (!(member.kind === 'scalar' && member.scalar === 'null')) {
-          return describeCliType(member, depth + 1);
-        }
+    case 'intersection': {
+      const memberDescs = ty.members
+        .filter((m) => !(m.kind === 'scalar' && m.scalar === 'null'))
+        .map((m) => describeCliType(m, depth + 1));
+      if (memberDescs.length === 0 || memberDescs.some((d) => d.isJsonValue)) {
+        return {
+          yargsType: 'string',
+          itemYargsType: 'string',
+          numberFormat: undefined,
+          scalarKind: undefined,
+          isJsonValue: true,
+          typeDisplay: 'json',
+          choices: [],
+          rawEnumValues: [],
+        };
       }
-      return {
-        yargsType: 'string',
-        itemYargsType: 'string',
-        numberFormat: undefined,
-        scalarKind: 'string',
-        isJsonValue: false,
-        typeDisplay: 'string',
-        choices: [],
-        rawEnumValues: [],
-      };
+      const withChoices = memberDescs.find((d) => d.choices.length > 0);
+      return withChoices ?? memberDescs[0]!;
+    }
+    case 'union': {
+      const memberDescs = ty.members
+        .filter((m) => !(m.kind === 'scalar' && m.scalar === 'null'))
+        .map((m) => describeCliType(m, depth + 1));
+      if (memberDescs.length === 0) {
+        return {
+          yargsType: 'string',
+          itemYargsType: 'string',
+          numberFormat: undefined,
+          scalarKind: undefined,
+          isJsonValue: false,
+          typeDisplay: 'string',
+          choices: [],
+          rawEnumValues: [],
+        };
+      }
+      if (memberDescs.length === 1) {
+        return memberDescs[0]!;
+      }
+      if (memberDescs.every((d) => d.choices.length > 0)) {
+        const mergedChoices: string[] = [];
+        const mergedRaw: Array<string | number | boolean> = [];
+        for (const d of memberDescs) {
+          for (let idx = 0; idx < d.choices.length; idx++) {
+            const ch = d.choices[idx]!;
+            if (!mergedChoices.includes(ch)) {
+              mergedChoices.push(ch);
+              if (idx < d.rawEnumValues.length) {
+                mergedRaw.push(d.rawEnumValues[idx]!);
+              } else {
+                mergedRaw.push(ch);
+              }
+            }
+          }
+        }
+        const base = memberDescs[0]!;
+        const baseDisp = mergedChoices.slice(0, 6).join(' | ');
+        return {
+          ...base,
+          typeDisplay: base.yargsType === 'array' ? `${baseDisp}[]` : baseDisp,
+          choices: mergedChoices,
+          rawEnumValues: mergedRaw,
+        };
+      }
+      const freeNonJson = memberDescs.find((d) => !d.isJsonValue && d.choices.length === 0);
+      if (freeNonJson) {
+        return freeNonJson;
+      }
+      const anyNonJson = memberDescs.find((d) => !d.isJsonValue);
+      if (anyNonJson) {
+        return {
+          ...anyNonJson,
+          typeDisplay: anyNonJson.yargsType === 'array' ? `${anyNonJson.itemYargsType}[]` : anyNonJson.itemYargsType,
+          choices: [],
+          rawEnumValues: [],
+        };
+      }
+      return memberDescs[0]!;
     }
   }
 }
@@ -303,6 +372,7 @@ function makeArgSpec(
   origin: CliArgOrigin,
   required: boolean,
   queryExploded: boolean,
+  isRootBody = false,
 ): CliArgSpec {
   const desc = describeCliType(field.type, 0);
   const defaultVal = field.default;
@@ -325,6 +395,7 @@ function makeArgSpec(
     defaultValue: defaultVal,
     description: cliFirstLine(field.description),
     origin,
+    isRootBody,
   };
 }
 
@@ -363,15 +434,87 @@ function collectBodyCliFlags(
       break;
     }
     case 'union': {
-      for (const member of ty.members) {
-        if (!(member.kind === 'scalar' && member.scalar === 'null')) {
-          collectBodyCliFlags(member, depth + 1, bodyRequired, seen, out);
+      const nonNullMembers = ty.members.filter((m) => !(m.kind === 'scalar' && m.scalar === 'null'));
+      if (nonNullMembers.length === 0) {
+        break;
+      }
+      const preExistingSeen = new Set(seen);
+      const variantSpecs: CliArgSpec[][] = [];
+      for (const member of nonNullMembers) {
+        const memberSeen = new Set<string>();
+        const memberOut: CliArgSpec[] = [];
+        collectBodyCliFlags(member, depth + 1, true, memberSeen, memberOut);
+        variantSpecs.push(memberOut);
+      }
+      let commonRequired: Set<string> | null = null;
+      for (const specs of variantSpecs) {
+        const reqSet = new Set<string>(specs.filter((s) => s.required).map((s) => s.kebabName));
+        if (commonRequired === null) {
+          commonRequired = reqSet;
+        } else {
+          const nextCommon = new Set<string>();
+          for (const k of commonRequired) {
+            if (reqSet.has(k)) {
+              nextCommon.add(k);
+            }
+          }
+          commonRequired = nextCommon;
+        }
+      }
+      const requiredAcrossAll = commonRequired ?? new Set<string>();
+      const emittedIndexByName = new Map<string, number>();
+      for (const specs of variantSpecs) {
+        for (const spec of specs) {
+          if (preExistingSeen.has(spec.kebabName)) {
+            continue;
+          }
+          const mergedRequired = bodyRequired && requiredAcrossAll.has(spec.kebabName);
+          const existingIdx = emittedIndexByName.get(spec.kebabName);
+          if (existingIdx === undefined) {
+            seen.add(spec.kebabName);
+            emittedIndexByName.set(spec.kebabName, out.length);
+            out.push({ ...spec, required: mergedRequired });
+          } else {
+            const existing = out[existingIdx]!;
+            if (existing.choices.length > 0 && spec.choices.length > 0) {
+              const mergedChoices = [...existing.choices];
+              const mergedRaw = [...existing.rawEnumValues];
+              for (let idx = 0; idx < spec.choices.length; idx++) {
+                const ch = spec.choices[idx]!;
+                if (!mergedChoices.includes(ch)) {
+                  mergedChoices.push(ch);
+                  mergedRaw.push(idx < spec.rawEnumValues.length ? spec.rawEnumValues[idx]! : ch);
+                }
+              }
+              const baseDisp = mergedChoices.slice(0, 6).join(' | ');
+              out[existingIdx] = {
+                ...existing,
+                required: mergedRequired,
+                choices: mergedChoices,
+                rawEnumValues: mergedRaw,
+                typeDisplay: existing.yargsType === 'array' ? `${baseDisp}[]` : baseDisp,
+              };
+            } else if (existing.choices.length > 0 || spec.choices.length > 0) {
+              const widenedTypeDisplay =
+                existing.yargsType === 'array' ? `${existing.itemYargsType}[]` : existing.itemYargsType;
+              out[existingIdx] = {
+                ...existing,
+                required: mergedRequired,
+                choices: [],
+                rawEnumValues: [],
+                typeDisplay: widenedTypeDisplay,
+              };
+            } else if (existing.isJsonValue && !spec.isJsonValue) {
+              out[existingIdx] = {
+                ...spec,
+                required: mergedRequired,
+              };
+            }
+          }
         }
       }
       break;
     }
-    default:
-      break;
   }
 }
 
@@ -473,11 +616,28 @@ function buildCommandSpec(method: Method, groupTokens: ReadonlyArray<string>, gr
   const options: CliArgSpec[] = [];
   const seenFlags = new Set<string>();
 
+  const firstBodyContent = method.body?.contents[0];
+  const isJsonBodyMedia = isJsonLikeMediaType(firstBodyContent?.mediaType);
+  const unwrappedBodyType =
+    firstBodyContent?.type.kind === 'model' ? firstBodyContent.type.model.type : firstBodyContent?.type;
+  const bodyHasStructuredFields =
+    unwrappedBodyType?.kind === 'object' ||
+    unwrappedBodyType?.kind === 'intersection' ||
+    unwrappedBodyType?.kind === 'union';
+  let deferredRootBody: Field | undefined;
+
   const reqObj = extractRequestObject(method.request);
   if (reqObj) {
+    const hasLocatedRequestFields = reqObj.fields.some((rf) => Boolean(method.location(rf)));
     for (const f of reqObj.fields) {
       const loc = method.location(f);
       if (!loc && f.readOnly) {
+        continue;
+      }
+      const isSyntheticRootBody =
+        !loc && f.wireName === 'body' && (hasLocatedRequestFields || !isJsonBodyMedia || !bodyHasStructuredFields);
+      if (isSyntheticRootBody) {
+        deferredRootBody = f;
         continue;
       }
       const kebab = f.name.kebab();
@@ -490,7 +650,7 @@ function buildCommandSpec(method: Method, groupTokens: ReadonlyArray<string>, gr
       const queryExploded = loc?.in === 'query' ? loc.exploded : true;
       const isBodyRequired = method.body ? method.body.required : true;
       const required = isPath || (f.required && (origin !== 'body' || isBodyRequired));
-      const spec = makeArgSpec(f, kebab, origin, required, queryExploded);
+      const spec = makeArgSpec(f, kebab, origin, required, queryExploded, false);
       if (isPath) {
         positionals.push(spec);
       } else {
@@ -510,11 +670,20 @@ function buildCommandSpec(method: Method, groupTokens: ReadonlyArray<string>, gr
     }
   }
 
-  const firstBodyContent = method.body?.contents[0];
+  const bodyOptsBefore = options.length;
   if (firstBodyContent) {
     collectBodyCliFlags(firstBodyContent.type, 0, method.body?.required === true, seenFlags, options);
   }
-
+  const hasNamedBodyFlags = options.length > bodyOptsBefore;
+  if (deferredRootBody && !hasNamedBodyFlags) {
+    const kebab = deferredRootBody.name.kebab();
+    if (kebab && !seenFlags.has(kebab)) {
+      seenFlags.add(kebab);
+      const isBodyRequired = method.body ? method.body.required : true;
+      const required = deferredRootBody.required && isBodyRequired;
+      options.push(makeArgSpec(deferredRootBody, kebab, 'body', required, true, true));
+    }
+  }
   const outputFields: CliOutputFieldSpec[] = [];
   const visitedModels = new Set<string>();
   for (const resp of method.responses) {
@@ -628,8 +797,12 @@ export function renderCommandHelpText(cmd: CliCommandSpec): string {
   if (cmd.confirmation !== undefined) {
     lines.push('  --force  [boolean] -- Bypass interactive confirmation prompt');
   }
-  if (cmd.hasBody) {
-    lines.push('  --body  [json] -- Raw JSON request body payload');
+  if (cmd.hasBody && !cmd.optionsByName.has('body')) {
+    if (isJsonLikeMediaType(cmd.bodyMediaType)) {
+      lines.push('  --body  [json] -- Raw JSON request body payload');
+    } else {
+      lines.push(`  --body  [string] -- Raw request body payload (${cmd.bodyMediaType})`);
+    }
   }
   lines.push('  --json  [boolean] -- Format response as raw JSON');
   lines.push('  --jq  [string] -- Filter JSON response with a jq expression');
@@ -1365,7 +1538,7 @@ export class CliSandboxService {
       'json',
       'jq',
       'help',
-      ...(command.hasBody ? ['body'] : []),
+      ...(command.hasBody && !command.optionsByName.has('body') ? ['body'] : []),
     ];
 
     let i = 0;
@@ -1394,16 +1567,25 @@ export class CliSandboxService {
           !next ||
           (!next.quotedStart && next.value.startsWith('-') && !looksLikeNegativeNumberToken(next.value, true))
         ) {
-          errors.push('Missing JSON value for -d / --body.');
+          errors.push(
+            isJsonLikeMediaType(command.bodyMediaType)
+              ? 'Missing JSON value for -d / --body.'
+              : 'Missing value for -d / --body.',
+          );
           i++;
           continue;
         }
-        try {
-          rawBodyOverride = JSON.parse(next.value) as unknown;
+        if (isJsonLikeMediaType(command.bodyMediaType)) {
+          try {
+            rawBodyOverride = JSON.parse(next.value) as unknown;
+            hasRawBodyOverride = true;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            errors.push(`Invalid JSON for -d / --body: ${msg}`);
+          }
+        } else {
+          rawBodyOverride = next.value;
           hasRawBodyOverride = true;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          errors.push(`Invalid JSON for -d / --body: ${msg}`);
         }
         i += 2;
         continue;
@@ -1483,7 +1665,7 @@ export class CliSandboxService {
           }
           continue;
         }
-        if (rawFlagName === 'body' && command.hasBody) {
+        if (rawFlagName === 'body' && command.hasBody && !command.optionsByName.has('body')) {
           const nextTok = inlineValue === undefined ? argTokens[i + 1] : undefined;
           const val =
             inlineValue !== undefined
@@ -1495,15 +1677,24 @@ export class CliSandboxService {
                 ? nextTok.value
                 : undefined;
           if (val === undefined) {
-            errors.push('Missing JSON value for --body.');
+            errors.push(
+              isJsonLikeMediaType(command.bodyMediaType)
+                ? 'Missing JSON value for --body.'
+                : 'Missing value for --body.',
+            );
             i++;
           } else {
-            try {
-              rawBodyOverride = JSON.parse(val) as unknown;
+            if (isJsonLikeMediaType(command.bodyMediaType)) {
+              try {
+                rawBodyOverride = JSON.parse(val) as unknown;
+                hasRawBodyOverride = true;
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                errors.push(`Invalid JSON for --body: ${msg}`);
+              }
+            } else {
+              rawBodyOverride = val;
               hasRawBodyOverride = true;
-            } catch (err) {
-              const msg = err instanceof Error ? err.message : String(err);
-              errors.push(`Invalid JSON for --body: ${msg}`);
             }
             i += inlineValue !== undefined ? 1 : 2;
           }
@@ -1554,8 +1745,16 @@ export class CliSandboxService {
 
         if (spec.yargsType === 'array') {
           const existing = (optionValues.get(spec.kebabName) as unknown[] | undefined) ?? [];
+          const pushArrayToken = (rawVal: string): void => {
+            const coerced = coerceSingleValue(rawVal, spec, label, errors);
+            if (spec.isJsonValue && Array.isArray(coerced) && !spec.typeDisplay.endsWith('[][]')) {
+              existing.push(...(coerced as unknown[]));
+            } else {
+              existing.push(coerced);
+            }
+          };
           if (inlineValue !== undefined) {
-            existing.push(coerceSingleValue(inlineValue, spec, label, errors));
+            pushArrayToken(inlineValue);
             optionValues.set(spec.kebabName, existing);
             i++;
             continue;
@@ -1572,7 +1771,7 @@ export class CliSandboxService {
             ) {
               break;
             }
-            existing.push(coerceSingleValue(nextVal, spec, label, errors));
+            pushArrayToken(nextVal);
             consumed++;
             j++;
           }
@@ -1701,13 +1900,39 @@ export class CliSandboxService {
           sensitive: spec.sensitive,
         });
       } else if (spec.origin === 'body') {
-        bodyObj[spec.wireName] = spec.sensitive ? '<redacted>' : value;
-        hasBodyFields = true;
+        if (spec.isRootBody) {
+          let resolvedRootVal: unknown = spec.sensitive ? '<redacted>' : value;
+          if (
+            !spec.sensitive &&
+            spec.yargsType === 'array' &&
+            !spec.isJsonValue &&
+            Array.isArray(value) &&
+            value.length === 1 &&
+            typeof value[0] === 'string' &&
+            value[0].trim().startsWith('[')
+          ) {
+            try {
+              const parsedArr = JSON.parse(value[0]) as unknown;
+              if (Array.isArray(parsedArr)) {
+                resolvedRootVal = parsedArr;
+              }
+            } catch {
+              // Keep literal single-element array when not valid JSON array syntax.
+            }
+          }
+          rawBodyOverride = resolvedRootVal;
+          hasRawBodyOverride = true;
+        } else {
+          bodyObj[spec.wireName] = spec.sensitive ? '<redacted>' : value;
+          hasBodyFields = true;
+        }
       }
     }
 
     const sensitiveBodyWireNames = new Set(
-      command.options.filter((opt) => opt.origin === 'body' && opt.sensitive).map((opt) => opt.wireName),
+      command.options
+        .filter((opt) => opt.origin === 'body' && !opt.isRootBody && opt.sensitive)
+        .map((opt) => opt.wireName),
     );
     let sanitizedRawBody: unknown = rawBodyOverride;
     if (
@@ -1726,6 +1951,7 @@ export class CliSandboxService {
       sanitizedRawBody = copy;
     }
 
+    const jsonMedia = isJsonLikeMediaType(command.bodyMediaType);
     let bodyJson: string | null = null;
     if (hasRawBodyOverride) {
       if (
@@ -1735,6 +1961,8 @@ export class CliSandboxService {
         !Array.isArray(sanitizedRawBody)
       ) {
         bodyJson = JSON.stringify({ ...(sanitizedRawBody as Record<string, unknown>), ...bodyObj }, null, 2);
+      } else if (!jsonMedia && typeof sanitizedRawBody === 'string') {
+        bodyJson = sanitizedRawBody;
       } else {
         bodyJson = JSON.stringify(sanitizedRawBody, null, 2);
       }
@@ -1742,6 +1970,7 @@ export class CliSandboxService {
       bodyJson = JSON.stringify(bodyObj, null, 2);
     } else if (
       command.hasBody &&
+      jsonMedia &&
       (command.hasBodyRequired ||
         command.httpMethod === 'POST' ||
         command.httpMethod === 'PUT' ||

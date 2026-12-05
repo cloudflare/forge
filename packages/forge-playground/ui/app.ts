@@ -281,7 +281,7 @@ class PlaygroundApp {
   }
 
   private applyShareableState(state: ShareableState): void {
-    this.activePluginId = state.p ?? PLUGIN_CF_CLI;
+    this.activePluginId = state.p !== undefined ? state.p : state.v === 'try-ts' ? 0 : PLUGIN_CF_CLI;
     this.baselineMode = state.b ?? 'cloudflare';
     this.customBaselineJson = state.bj ?? '';
     this.patchJson = state.j ?? '';
@@ -362,14 +362,16 @@ class PlaygroundApp {
   }
 
   private hasPatchDelta(patch: Record<string, unknown>): boolean {
+    const infoObj = patch.info as Record<string, unknown> | undefined;
     return (
-      'paths' in patch ||
-      'components' in patch ||
-      'x-forge-commands' in patch ||
-      'x-forge-replace-paths' in patch ||
-      'x-forge-delete-paths' in patch ||
-      'x-forge-replace-schemas' in patch ||
-      'x-forge-delete-schemas' in patch
+      Object.hasOwn(patch, 'paths') ||
+      Object.hasOwn(patch, 'components') ||
+      Object.hasOwn(patch, 'x-forge-commands') ||
+      Object.hasOwn(patch, 'x-forge-replace-paths') ||
+      Object.hasOwn(patch, 'x-forge-delete-paths') ||
+      Object.hasOwn(patch, 'x-forge-replace-schemas') ||
+      Object.hasOwn(patch, 'x-forge-delete-schemas') ||
+      (Object.hasOwn(patch, 'info') && typeof infoObj?.['x-public-prefix'] !== 'string')
     );
   }
   private async fetchAndLoadRemoteOrCloudflareBaseline(seq: number): Promise<boolean> {
@@ -661,6 +663,15 @@ class PlaygroundApp {
       this.showToast(`Could not load Before/After URLs: ${msg}`, true);
     }
   }
+  private setOwnProp<T>(obj: Record<string, T>, key: string, value: T): void {
+    Object.defineProperty(obj, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+
   private canonicalizeJson(val: unknown): unknown {
     if (Array.isArray(val)) {
       return val.map((item) => this.canonicalizeJson(item));
@@ -669,18 +680,46 @@ class PlaygroundApp {
       const rec = val as Record<string, unknown>;
       const out: Record<string, unknown> = {};
       for (const k of Object.keys(rec).sort()) {
-        out[k] = this.canonicalizeJson(rec[k]);
+        this.setOwnProp(out, k, this.canonicalizeJson(rec[k]));
       }
       return out;
     }
     return val;
   }
 
-  private countReplacedLines(beforeVal: unknown, afterVal: unknown): { replaceDiff: number; separateDiff: number } {
-    const a = JSON.stringify(this.canonicalizeJson(beforeVal), null, 2).split('\n');
-    const b = JSON.stringify(this.canonicalizeJson(afterVal), null, 2).split('\n');
+  private pathSignature(pathItem: unknown): string {
+    if (!pathItem || typeof pathItem !== 'object' || Array.isArray(pathItem)) {
+      return '';
+    }
+    const rec = pathItem as Record<string, unknown>;
+    for (const m of ['get', 'post', 'put', 'delete', 'patch', 'options', 'head', 'trace', 'query', 'connect']) {
+      const op = Object.hasOwn(rec, m) ? rec[m] : undefined;
+      if (op && typeof op === 'object' && !Array.isArray(op)) {
+        const opRec = op as Record<string, unknown>;
+        if (typeof opRec.operationId === 'string' && opRec.operationId !== '') {
+          return `id:${opRec.operationId}`;
+        }
+        const gRaw = opRec['x-forge-group-name'] ?? opRec['x-fern-sdk-group-name'];
+        const g = Array.isArray(gRaw) ? gRaw.join('.') : typeof gRaw === 'string' ? gRaw : '';
+        const mn = opRec['x-forge-method-name'] ?? opRec['x-fern-sdk-method-name'];
+        if (g !== '' && typeof mn === 'string' && mn !== '') {
+          return `gm:${m}:${g}.${mn}`;
+        }
+      }
+    }
+    return '';
+  }
+
+  private countReplacedLinesFromLines(
+    a: readonly string[],
+    b: readonly string[],
+  ): { replaceDiff: number; separateDiff: number } {
+    const MAX_LCS_LINES = 256;
     const n = a.length;
     const m = b.length;
+    if (n > MAX_LCS_LINES || m > MAX_LCS_LINES) {
+      return { replaceDiff: n + m, separateDiff: n + m };
+    }
     let prev = new Uint32Array(m + 1);
     let curr = new Uint32Array(m + 1);
     for (let i = 1; i <= n; i++) {
@@ -703,33 +742,89 @@ class PlaygroundApp {
     addedKeys: string[],
     beforeMap: Record<string, unknown>,
     afterMap: Record<string, unknown>,
+    signatureFn?: (val: unknown) => string,
   ): { replaceMap: Record<string, string>; remainingDeleted: string[] } {
+    const MAX_LCS_LINES = 256;
+    const MAX_RENAME_PAIR_COMPARISONS = 256;
     const replaceMap: Record<string, string> = {};
     if (deletedKeys.length === 0 || addedKeys.length === 0) {
       return { replaceMap, remainingDeleted: deletedKeys };
     }
-    const candidates: Array<{ oldK: string; newK: string; score: number; replaceDiff: number }> = [];
-    for (const oldK of deletedKeys) {
+    const usedOld = new Set<string>();
+    const usedNew = new Set<string>();
+    if (signatureFn) {
+      const addedBySig = new Map<string, string[]>();
       for (const newK of addedKeys) {
-        const { replaceDiff, separateDiff } = this.countReplacedLines(beforeMap[oldK], afterMap[newK]);
-        if (replaceDiff * 2 <= separateDiff) {
-          candidates.push({
-            oldK,
-            newK,
-            score: replaceDiff / Math.max(1, separateDiff),
-            replaceDiff,
-          });
+        const sig = signatureFn(Object.hasOwn(afterMap, newK) ? afterMap[newK] : undefined);
+        if (sig === '') {
+          continue;
+        }
+        const bucket = addedBySig.get(sig);
+        if (bucket) {
+          bucket.push(newK);
+        } else {
+          addedBySig.set(sig, [newK]);
+        }
+      }
+      for (const oldK of deletedKeys) {
+        const sig = signatureFn(Object.hasOwn(beforeMap, oldK) ? beforeMap[oldK] : undefined);
+        if (sig === '') {
+          continue;
+        }
+        const newK = addedBySig.get(sig)?.shift();
+        if (newK !== undefined) {
+          this.setOwnProp(replaceMap, oldK, newK);
+          usedOld.add(oldK);
+          usedNew.add(newK);
         }
       }
     }
-    candidates.sort((x, y) => x.score - y.score || x.replaceDiff - y.replaceDiff);
-    const usedOld = new Set<string>();
-    const usedNew = new Set<string>();
-    for (const c of candidates) {
-      if (!usedOld.has(c.oldK) && !usedNew.has(c.newK)) {
-        usedOld.add(c.oldK);
-        usedNew.add(c.newK);
-        replaceMap[c.oldK] = c.newK;
+    const remDeleted = deletedKeys.filter((k) => !usedOld.has(k));
+    const remAdded = addedKeys.filter((k) => !usedNew.has(k));
+    if (
+      remDeleted.length > 0 &&
+      remAdded.length > 0 &&
+      remDeleted.length * remAdded.length <= MAX_RENAME_PAIR_COMPARISONS
+    ) {
+      const beforeLines = new Map<string, string[]>();
+      for (const oldK of remDeleted) {
+        const lines = JSON.stringify(this.canonicalizeJson(beforeMap[oldK]), null, 2).split('\n');
+        if (lines.length <= MAX_LCS_LINES) {
+          beforeLines.set(oldK, lines);
+        }
+      }
+      const afterLines = new Map<string, string[]>();
+      for (const newK of remAdded) {
+        const lines = JSON.stringify(this.canonicalizeJson(afterMap[newK]), null, 2).split('\n');
+        if (lines.length <= MAX_LCS_LINES) {
+          afterLines.set(newK, lines);
+        }
+      }
+      const candidates: Array<{ oldK: string; newK: string; score: number; replaceDiff: number }> = [];
+      for (const [oldK, aLines] of beforeLines) {
+        for (const [newK, bLines] of afterLines) {
+          const separateDiff = aLines.length + bLines.length;
+          if (4 * Math.min(aLines.length, bLines.length) < separateDiff) {
+            continue;
+          }
+          const { replaceDiff } = this.countReplacedLinesFromLines(aLines, bLines);
+          if (replaceDiff * 2 <= separateDiff) {
+            candidates.push({
+              oldK,
+              newK,
+              score: replaceDiff / Math.max(1, separateDiff),
+              replaceDiff,
+            });
+          }
+        }
+      }
+      candidates.sort((x, y) => x.score - y.score || x.replaceDiff - y.replaceDiff);
+      for (const c of candidates) {
+        if (!usedOld.has(c.oldK) && !usedNew.has(c.newK)) {
+          usedOld.add(c.oldK);
+          usedNew.add(c.newK);
+          this.setOwnProp(replaceMap, c.oldK, c.newK);
+        }
       }
     }
     const remainingDeleted = deletedKeys.filter((k) => !usedOld.has(k));
@@ -797,23 +892,41 @@ class PlaygroundApp {
       return val.map((item) => this.inlineNonSchemaComponentRefs(item, components, seen));
     }
     const rec = val as Record<string, unknown>;
-    if (typeof rec.$ref === 'string') {
-      const m = /^#\/components\/(parameters|responses|requestBodies|headers)\/(.+)$/.exec(rec.$ref);
+    const ref = Object.hasOwn(rec, '$ref') ? rec.$ref : undefined;
+    if (typeof ref === 'string') {
+      const m = /^#\/components\/(parameters|responses|requestBodies|headers|pathItems)\/(.+)$/.exec(ref);
       if (m) {
         const section = m[1]!;
         const name = m[2]!.replace(/~1/g, '/').replace(/~0/g, '~');
-        const secObj = components?.[section] as Record<string, unknown> | undefined;
-        const target = secObj?.[name];
-        if (target !== undefined && !seen.has(rec.$ref)) {
+        const secObj =
+          components && Object.hasOwn(components, section)
+            ? (components[section] as Record<string, unknown> | undefined)
+            : undefined;
+        const target = secObj && Object.hasOwn(secObj, name) ? secObj[name] : undefined;
+        if (target !== undefined && !seen.has(ref)) {
           const nextSeen = new Set(seen);
-          nextSeen.add(rec.$ref);
-          return this.inlineNonSchemaComponentRefs(structuredClone(target), components, nextSeen);
+          nextSeen.add(ref);
+          const expanded = this.inlineNonSchemaComponentRefs(structuredClone(target), components, nextSeen);
+          if (expanded && typeof expanded === 'object' && !Array.isArray(expanded)) {
+            const merged: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(expanded as Record<string, unknown>)) {
+              this.setOwnProp(merged, k, v);
+            }
+            for (const [k, v] of Object.entries(rec)) {
+              if (k === '$ref') {
+                continue;
+              }
+              this.setOwnProp(merged, k, this.inlineNonSchemaComponentRefs(v, components, nextSeen));
+            }
+            return merged;
+          }
+          return expanded;
         }
       }
     }
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(rec)) {
-      out[k] = this.inlineNonSchemaComponentRefs(v, components, seen);
+      this.setOwnProp(out, k, this.inlineNonSchemaComponentRefs(v, components, seen));
     }
     return out;
   }
@@ -836,10 +949,10 @@ class PlaygroundApp {
     let deletedPaths: string[] = [];
     for (const [k, v] of Object.entries(aPaths)) {
       if (!Object.hasOwn(bPaths, k)) {
-        changedPaths[k] = v;
+        this.setOwnProp(changedPaths, k, v);
         addedPaths.push(k);
       } else if (JSON.stringify(this.canonicalizeJson(bPaths[k])) !== JSON.stringify(this.canonicalizeJson(v))) {
-        changedPaths[k] = v;
+        this.setOwnProp(changedPaths, k, v);
       }
     }
     for (const k of Object.keys(bPaths)) {
@@ -847,7 +960,7 @@ class PlaygroundApp {
         deletedPaths.push(k);
       }
     }
-    const pairedPaths = this.pairByMinimumDiff(deletedPaths, addedPaths, bPaths, aPaths);
+    const pairedPaths = this.pairByMinimumDiff(deletedPaths, addedPaths, bPaths, aPaths, (v) => this.pathSignature(v));
     const replacePaths = pairedPaths.replaceMap;
     deletedPaths = pairedPaths.remainingDeleted;
 
@@ -856,10 +969,10 @@ class PlaygroundApp {
     let deletedSchemas: string[] = [];
     for (const [k, v] of Object.entries(aSchemas)) {
       if (!Object.hasOwn(bSchemas, k)) {
-        changedSchemas[k] = v;
+        this.setOwnProp(changedSchemas, k, v);
         addedSchemas.push(k);
       } else if (JSON.stringify(this.canonicalizeJson(bSchemas[k])) !== JSON.stringify(this.canonicalizeJson(v))) {
-        changedSchemas[k] = v;
+        this.setOwnProp(changedSchemas, k, v);
       }
     }
     for (const k of Object.keys(bSchemas)) {
@@ -877,7 +990,7 @@ class PlaygroundApp {
         !Object.hasOwn(bCmds, k) ||
         JSON.stringify(this.canonicalizeJson(bCmds[k])) !== JSON.stringify(this.canonicalizeJson(v))
       ) {
-        changedCmds[k] = v;
+        this.setOwnProp(changedCmds, k, v);
       }
     }
 
@@ -890,7 +1003,7 @@ class PlaygroundApp {
       }
       seen.add(sName);
       if (Object.hasOwn(aSchemas, sName)) {
-        changedSchemas[sName] = aSchemas[sName];
+        this.setOwnProp(changedSchemas, sName, aSchemas[sName]);
         for (const nested of this.collectSchemaRefs(aSchemas[sName])) {
           if (!seen.has(nested)) {
             queue.push(nested);
@@ -902,14 +1015,40 @@ class PlaygroundApp {
     const patch: Record<string, unknown> = {};
     const aInfo = (afterDoc.info as Record<string, unknown> | undefined) ?? {};
     const bInfo = (beforeDoc.info as Record<string, unknown> | undefined) ?? {};
-    const prefix = aInfo['x-public-prefix'] ?? afterDoc['x-public-prefix'] ?? bInfo['x-public-prefix'];
+    const prefix =
+      aInfo['x-public-prefix'] ??
+      afterDoc['x-public-prefix'] ??
+      bInfo['x-public-prefix'] ??
+      beforeDoc['x-public-prefix'];
     if (typeof prefix === 'string' && prefix) {
       patch.openapi = typeof afterDoc.openapi === 'string' ? afterDoc.openapi : '3.0.3';
-      patch.info = {
+      const patchInfo: Record<string, unknown> = {
         title: typeof aInfo.title === 'string' ? aInfo.title : 'Service Bundle Patch',
         version: typeof aInfo.version === 'string' ? aInfo.version : '1.0.0',
         'x-public-prefix': prefix,
       };
+      if (typeof aInfo.summary === 'string') {
+        patchInfo.summary = aInfo.summary;
+      }
+      if (typeof aInfo.description === 'string') {
+        patchInfo.description = aInfo.description;
+      }
+      patch.info = patchInfo;
+    } else {
+      const infoChanged = (['title', 'version', 'summary', 'description'] as const).some(
+        (k) => JSON.stringify(this.canonicalizeJson(bInfo[k])) !== JSON.stringify(this.canonicalizeJson(aInfo[k])),
+      );
+      if (infoChanged) {
+        const patchInfo: Record<string, unknown> = {};
+        for (const k of ['title', 'version', 'summary', 'description'] as const) {
+          if (typeof aInfo[k] === 'string') {
+            patchInfo[k] = aInfo[k];
+          }
+        }
+        if (Object.keys(patchInfo).length > 0) {
+          patch.info = patchInfo;
+        }
+      }
     }
     if (Object.keys(changedPaths).length > 0) {
       patch.paths = changedPaths;
