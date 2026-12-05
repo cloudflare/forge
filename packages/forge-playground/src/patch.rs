@@ -909,8 +909,31 @@ pub fn spec_has_paths_without_sdk_extensions(json_str: &str) -> bool {
     })
 }
 
-fn collect_schema_refs(val: &Value, out: &mut Vec<String>, seen: &mut HashSet<String>) {
-    match val {
+/// Parse an OpenAPI 3.x `discriminator.mapping` or `discriminator.defaultMapping`
+/// target string into `(schema_name, is_json_pointer_ref)`. Mirrors `src/link.rs`'s
+/// `mapping_ty`: strings without `#` or `/` name a schema directly in
+/// `components.schemas`; strings starting with `#/components/schemas/` are JSON
+/// Pointer references.
+fn parse_discriminator_schema_target(target: &str) -> Option<(String, bool)> {
+    if let Some(raw_s_name) = target.strip_prefix("#/components/schemas/") {
+        Some((unescape_ptr(raw_s_name), true))
+    } else if !target.is_empty() && !target.contains('#') && !target.contains('/') {
+        Some((target.to_owned(), false))
+    } else {
+        None
+    }
+}
+
+fn format_discriminator_schema_target(schema_name: &str, is_json_pointer_ref: bool) -> String {
+    if is_json_pointer_ref {
+        format!("#/components/schemas/{}", escape_ptr(schema_name))
+    } else {
+        schema_name.to_owned()
+    }
+}
+
+fn collect_schema_refs(v: &Value, out: &mut Vec<String>, seen: &mut HashSet<String>) {
+    match v {
         Value::Object(map) => {
             if let Some(Value::String(r)) = map.get("$ref")
                 && let Some(raw_name) = r.strip_prefix("#/components/schemas/")
@@ -920,13 +943,33 @@ fn collect_schema_refs(val: &Value, out: &mut Vec<String>, seen: &mut HashSet<St
                     out.push(s_name);
                 }
             }
-            for v in map.values() {
-                collect_schema_refs(v, out, seen);
+            if let Some(Value::Object(disc)) = map.get("discriminator") {
+                if let Some(Value::Object(mapping)) = disc.get("mapping") {
+                    for target_val in mapping.values() {
+                        if let Some(target) = target_val.as_str()
+                            && let Some((s_name, _)) = parse_discriminator_schema_target(target)
+                            && seen.insert(s_name.clone())
+                        {
+                            out.push(s_name);
+                        }
+                    }
+                }
+                if let Some(target) = disc.get("defaultMapping").and_then(|v| v.as_str())
+                    && let Some((s_name, _)) = parse_discriminator_schema_target(target)
+                    && seen.insert(s_name.clone())
+                {
+                    out.push(s_name);
+                }
+            }
+            for (k, val) in map {
+                if k != "discriminator" {
+                    collect_schema_refs(val, out, seen);
+                }
             }
         }
         Value::Array(arr) => {
-            for v in arr {
-                collect_schema_refs(v, out, seen);
+            for val in arr {
+                collect_schema_refs(val, out, seen);
             }
         }
         _ => {}
@@ -1606,6 +1649,28 @@ fn find_min_diff_schema_replacement(
     best
 }
 
+fn resolve_bundle_schema_target(
+    s_name: &str,
+    schema_prefix: &str,
+    rename_map: &HashMap<String, String>,
+    doc: &FastOpenApiDoc,
+) -> Option<String> {
+    if let Some(new_name) = rename_map.get(s_name) {
+        return Some(new_name.clone());
+    }
+    if !doc.components.as_ref().is_some_and(|c| c.schemas.contains_key(s_name)) {
+        let candidate = format!("{schema_prefix}{s_name}");
+        if doc
+            .components
+            .as_ref()
+            .is_some_and(|c| c.schemas.contains_key(&candidate))
+        {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn rewrite_bundle_schema_refs(
     val: &mut Value,
     schema_prefix: &str,
@@ -1618,21 +1683,33 @@ fn rewrite_bundle_schema_refs(
                 && let Some(raw_s_name) = r.strip_prefix("#/components/schemas/")
             {
                 let s_name = unescape_ptr(raw_s_name);
-                if let Some(new_name) = rename_map.get(&s_name) {
-                    *r = format!("#/components/schemas/{}", escape_ptr(new_name));
-                } else if !doc.components.as_ref().is_some_and(|c| c.schemas.contains_key(&s_name)) {
-                    let candidate = format!("{schema_prefix}{s_name}");
-                    if doc
-                        .components
-                        .as_ref()
-                        .is_some_and(|c| c.schemas.contains_key(&candidate))
-                    {
-                        *r = format!("#/components/schemas/{}", escape_ptr(&candidate));
-                    }
+                if let Some(resolved) = resolve_bundle_schema_target(&s_name, schema_prefix, rename_map, doc) {
+                    *r = format!("#/components/schemas/{}", escape_ptr(&resolved));
                 }
             }
-            for v in map.values_mut() {
-                rewrite_bundle_schema_refs(v, schema_prefix, rename_map, doc);
+            if let Some(Value::Object(disc)) = map.get_mut("discriminator") {
+                if let Some(Value::Object(mapping)) = disc.get_mut("mapping") {
+                    for target_val in mapping.values_mut() {
+                        if let Value::String(target) = target_val
+                            && let Some((s_name, is_ptr)) = parse_discriminator_schema_target(target)
+                            && let Some(resolved) =
+                                resolve_bundle_schema_target(&s_name, schema_prefix, rename_map, doc)
+                        {
+                            *target = format_discriminator_schema_target(&resolved, is_ptr);
+                        }
+                    }
+                }
+                if let Some(Value::String(target)) = disc.get_mut("defaultMapping")
+                    && let Some((s_name, is_ptr)) = parse_discriminator_schema_target(target)
+                    && let Some(resolved) = resolve_bundle_schema_target(&s_name, schema_prefix, rename_map, doc)
+                {
+                    *target = format_discriminator_schema_target(&resolved, is_ptr);
+                }
+            }
+            for (k, v) in map.iter_mut() {
+                if k != "discriminator" {
+                    rewrite_bundle_schema_refs(v, schema_prefix, rename_map, doc);
+                }
             }
         }
         Value::Array(arr) => {
@@ -1643,8 +1720,6 @@ fn rewrite_bundle_schema_refs(
         _ => {}
     }
 }
-
-// `ref_depth` counts `$ref` dereference hops (not JSON nesting depth) so schemas nested
 // >16 levels deep inside `paths` -> `responses` -> `allOf` still inline while cyclic `$ref`s terminate.
 fn inline_non_schema_component_refs(val: &mut Value, components: &Map<String, Value>, ref_depth: u8) {
     if ref_depth >= 8 {
@@ -1717,18 +1792,59 @@ fn check_unresolved_refs(val: &Value, doc: &FastOpenApiDoc, ptr: &str, diagnosti
                     .is_some_and(|c| c.schemas.contains_key(s_name) || c.schemas.contains_key(&unescaped));
                 if !exists {
                     diagnostics.push(ArenaDiagnostic {
-                        severity: DiagnosticSeverity::Error,
                         code: "UNRESOLVED_SCHEMA_REF".to_owned(),
-                        message: format!(
-                            "Unresolved `$ref`: schema `{s_name}` does not exist in `components.schemas`."
-                        ),
+                        severity: DiagnosticSeverity::Error,
+                        message: format!("Unresolved $ref: schema '{s_name}' does not exist in components.schemas."),
                         json_pointer: format!("{ptr}/$ref"),
                         related_pointer: String::new(),
                     });
                 }
             }
+            if let Some(Value::Object(disc)) = map.get("discriminator") {
+                if let Some(Value::Object(mapping)) = disc.get("mapping") {
+                    for (map_key, target_val) in mapping {
+                        if let Some(target) = target_val.as_str()
+                            && let Some((s_name, _)) = parse_discriminator_schema_target(target)
+                        {
+                            let exists = doc.components.as_ref().is_some_and(|c| c.schemas.contains_key(&s_name));
+                            if !exists {
+                                diagnostics.push(ArenaDiagnostic {
+                                    code: "UNRESOLVED_SCHEMA_REF".to_owned(),
+                                    severity: DiagnosticSeverity::Error,
+                                    message: format!(
+                                        "Unresolved discriminator mapping '{map_key}': schema '{s_name}' does not exist in components.schemas."
+                                    ),
+                                    json_pointer: format!(
+                                        "{ptr}/discriminator/mapping/{}",
+                                        escape_ptr(map_key)
+                                    ),
+                                    related_pointer: String::new(),
+                                });
+                            }
+                        }
+                    }
+                }
+                if let Some(target) = disc.get("defaultMapping").and_then(|v| v.as_str())
+                    && let Some((s_name, _)) = parse_discriminator_schema_target(target)
+                {
+                    let exists = doc.components.as_ref().is_some_and(|c| c.schemas.contains_key(&s_name));
+                    if !exists {
+                        diagnostics.push(ArenaDiagnostic {
+                            code: "UNRESOLVED_SCHEMA_REF".to_owned(),
+                            severity: DiagnosticSeverity::Error,
+                            message: format!(
+                                "Unresolved discriminator defaultMapping: schema '{s_name}' does not exist in components.schemas."
+                            ),
+                            json_pointer: format!("{ptr}/discriminator/defaultMapping"),
+                            related_pointer: String::new(),
+                        });
+                    }
+                }
+            }
             for (k, v) in map {
-                check_unresolved_refs(v, doc, &format!("{ptr}/{}", escape_ptr(k)), diagnostics);
+                if k != "discriminator" {
+                    check_unresolved_refs(v, doc, &format!("{ptr}/{}", escape_ptr(k)), diagnostics);
+                }
             }
         }
         Value::Array(arr) => {
@@ -1739,7 +1855,6 @@ fn check_unresolved_refs(val: &Value, doc: &FastOpenApiDoc, ptr: &str, diagnosti
         _ => {}
     }
 }
-
 fn check_patch_diagnostics(
     baseline: &BaselineState,
     patched_paths: &[(String, Value)],
@@ -2451,8 +2566,28 @@ fn unprefix_schema_refs(val: &mut Value, prefix_underscore: &str) {
             {
                 *r = format!("#/components/schemas/{stripped}");
             }
-            for v in map.values_mut() {
-                unprefix_schema_refs(v, prefix_underscore);
+            if let Some(Value::Object(disc)) = map.get_mut("discriminator") {
+                if let Some(Value::Object(mapping)) = disc.get_mut("mapping") {
+                    for target_val in mapping.values_mut() {
+                        if let Value::String(target) = target_val
+                            && let Some((s_name, is_ptr)) = parse_discriminator_schema_target(target)
+                            && let Some(stripped) = s_name.strip_prefix(prefix_underscore)
+                        {
+                            *target = format_discriminator_schema_target(stripped, is_ptr);
+                        }
+                    }
+                }
+                if let Some(Value::String(target)) = disc.get_mut("defaultMapping")
+                    && let Some((s_name, is_ptr)) = parse_discriminator_schema_target(target)
+                    && let Some(stripped) = s_name.strip_prefix(prefix_underscore)
+                {
+                    *target = format_discriminator_schema_target(stripped, is_ptr);
+                }
+            }
+            for (k, v) in map.iter_mut() {
+                if k != "discriminator" {
+                    unprefix_schema_refs(v, prefix_underscore);
+                }
             }
         }
         Value::Array(arr) => {

@@ -653,7 +653,7 @@ class PlaygroundApp {
       if (seq !== this.asyncLoadSeq) {
         return;
       }
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = this.formatRemoteFetchError(err);
       this.setStatus(`Could not load Before/After URLs: ${msg}`, false, true);
       if (!this.catalog) {
         this.updateBaselineHeaderBadge();
@@ -661,7 +661,6 @@ class PlaygroundApp {
       this.showToast(`Could not load Before/After URLs: ${msg}`, true);
     }
   }
-
   private canonicalizeJson(val: unknown): unknown {
     if (Array.isArray(val)) {
       return val.map((item) => this.canonicalizeJson(item));
@@ -737,6 +736,18 @@ class PlaygroundApp {
     return { replaceMap, remainingDeleted };
   }
 
+  private collectDiscriminatorTarget(target: unknown, outSet: Set<string>): void {
+    if (typeof target !== 'string' || !target) {
+      return;
+    }
+    if (target.startsWith('#/components/schemas/')) {
+      const rawName = target.slice('#/components/schemas/'.length);
+      outSet.add(rawName.replace(/~1/g, '/').replace(/~0/g, '~'));
+    } else if (!target.includes('#') && !target.includes('/')) {
+      outSet.add(target);
+    }
+  }
+
   private collectSchemaRefs(node: unknown, outSet = new Set<string>()): Set<string> {
     if (!node || typeof node !== 'object') {
       return outSet;
@@ -752,12 +763,23 @@ class PlaygroundApp {
       const rawName = rec.$ref.slice('#/components/schemas/'.length);
       outSet.add(rawName.replace(/~1/g, '/').replace(/~0/g, '~'));
     }
-    for (const val of Object.values(rec)) {
-      this.collectSchemaRefs(val, outSet);
+    const disc = rec.discriminator;
+    if (disc && typeof disc === 'object' && !Array.isArray(disc)) {
+      const discRec = disc as Record<string, unknown>;
+      if (discRec.mapping && typeof discRec.mapping === 'object' && !Array.isArray(discRec.mapping)) {
+        for (const target of Object.values(discRec.mapping as Record<string, unknown>)) {
+          this.collectDiscriminatorTarget(target, outSet);
+        }
+      }
+      this.collectDiscriminatorTarget(discRec.defaultMapping, outSet);
+    }
+    for (const [k, val] of Object.entries(rec)) {
+      if (k !== 'discriminator') {
+        this.collectSchemaRefs(val, outSet);
+      }
     }
     return outSet;
   }
-
   private inlineNonSchemaComponentRefs(
     val: unknown,
     components: Record<string, unknown> | undefined,
@@ -933,7 +955,10 @@ class PlaygroundApp {
       }
       return true;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      if (seq !== this.asyncLoadSeq) {
+        return false;
+      }
+      const msg = this.formatRemoteFetchError(err);
       this.setStatus(`Could not load URL (${trimmed}): ${msg}`, false, true);
       if (!this.catalog) {
         this.updateBaselineHeaderBadge();
@@ -941,6 +966,14 @@ class PlaygroundApp {
       this.showToast(`Could not load URL: ${msg}`, true);
       return false;
     }
+  }
+
+  private formatRemoteFetchError(err: unknown): string {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+      return `${msg} (browser blocked cross-origin request due to CORS or private-repo auth; upload/paste the OpenAPI spec directly or use an inline #s= link)`;
+    }
+    return msg;
   }
 
   private async handleUploadedOrFetchedJsonText(

@@ -37,7 +37,7 @@ pnpm --filter forge-playground encode-link -- --before ./main-openapi.yaml --aft
 pnpm --filter forge-playground encode-link -- --spec ./openapi.yaml --view try-cli
 pnpm --filter forge-playground encode-link -- --spec ./openapi.yaml --plugin 0 --view try-ts
 
-# Automatic fallback to ?before=&after= when compressed #s= exceeds 8,000 chars
+# Automatic fallback to ?before=&after= when compressed #s= exceeds 48,000 chars
 pnpm --filter forge-playground encode-link -- \
   --before ./main-openapi.yaml \
   --after ./pr-openapi.yaml \
@@ -55,7 +55,7 @@ By default `encode-link` targets the local standalone dev server (`http://127.0.
 
 ### 3. Self-Contained Static Preview Bundle (`--embed-out`)
 
-When a spec or diff is private and too large to fit inside a URL fragment (~8 KB browser/chat platform limit), generate a static directory containing the WASM engine, UI assets, and pre-baked `embedded-state.json`:
+When a spec or diff is private and too large to fit inside a URL fragment (~48 KB cap), generate a static directory containing the WASM engine, UI assets, and pre-baked `embedded-state.json`:
 
 ```bash
 pnpm --filter forge-playground encode-link -- \

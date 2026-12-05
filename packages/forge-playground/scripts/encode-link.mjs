@@ -13,7 +13,7 @@
 // Default to the local dev server; override with --base-url or FORGE_PLAYGROUND_URL
 // when targeting a deployed Playground instance.
 export const DEFAULT_PLAYGROUND_URL = 'http://127.0.0.1:8787/';
-export const DEFAULT_MAX_URL_LENGTH = 8_000;
+export const DEFAULT_MAX_URL_LENGTH = 48_000;
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -33,6 +33,18 @@ export function parseSpecText(text) {
   return yaml.parse(trimmed);
 }
 
+function collectDiscriminatorTarget(target, outSet) {
+  if (typeof target !== 'string' || !target) {
+    return;
+  }
+  if (target.startsWith('#/components/schemas/')) {
+    const rawName = target.slice('#/components/schemas/'.length);
+    outSet.add(rawName.replace(/~1/g, '/').replace(/~0/g, '~'));
+  } else if (!target.includes('#') && !target.includes('/')) {
+    outSet.add(target);
+  }
+}
+
 function collectRefs(node, outSet = new Set()) {
   if (!node || typeof node !== 'object') {
     return outSet;
@@ -47,8 +59,19 @@ function collectRefs(node, outSet = new Set()) {
     const rawName = node.$ref.slice('#/components/schemas/'.length);
     outSet.add(rawName.replace(/~1/g, '/').replace(/~0/g, '~'));
   }
-  for (const val of Object.values(node)) {
-    collectRefs(val, outSet);
+  const disc = node.discriminator;
+  if (disc && typeof disc === 'object' && !Array.isArray(disc)) {
+    if (disc.mapping && typeof disc.mapping === 'object' && !Array.isArray(disc.mapping)) {
+      for (const target of Object.values(disc.mapping)) {
+        collectDiscriminatorTarget(target, outSet);
+      }
+    }
+    collectDiscriminatorTarget(disc.defaultMapping, outSet);
+  }
+  for (const [k, val] of Object.entries(node)) {
+    if (k !== 'discriminator') {
+      collectRefs(val, outSet);
+    }
   }
   return outSet;
 }
