@@ -1,114 +1,213 @@
-// Built-in Replacement Node / Conflict Scenarios and Custom TypeScript Plugin Presets.
+// Built-in OpenAPI 3.x Scenarios and Custom TypeScript Plugin Presets.
 
 export interface PatchScenario {
   readonly id: string;
   readonly label: string;
-  readonly badge: 'diff' | 'bundle' | 'conflict' | 'hoist';
+  readonly badge: 'spec' | 'diff' | 'conflict' | 'hoist';
   readonly description: string;
   readonly hint: string;
+  /** Optional inline Before baseline spec JSON. When omitted, scenario runs in standalone mode. */
+  readonly baselineJson?: string;
   readonly json: string;
 }
 
-export const PATCH_SCENARIOS: ReadonlyArray<PatchScenario> = [
+const PETSTORE_V1_BASELINE = JSON.stringify(
   {
-    id: 'schema-patch',
-    label: 'Schema Patch (abuse-reports_AbuseReport -> SDK Diff)',
-    badge: 'diff',
-    description:
-      "Replaces the `abuse-reports_AbuseReport` schema in the full Cloudflare baseline, adding `priority_tier` and `assigned_reviewer` fields and showing the exact Before/After TypeScript & Cap'n Web SDK diff.",
-    hint: 'abuse-reports_AbuseReport',
-    json: JSON.stringify(
-      {
-        'abuse-reports_AbuseReport': {
-          type: 'object',
-          description: 'An abuse report submitted to Cloudflare Trust & Safety.',
-          required: ['id', 'cdate', 'domain', 'type', 'status', 'mitigation_summary', 'priority_tier'],
-          properties: {
-            cdate: {
-              description: 'Creation date of report in RFC 3339 format.',
-              type: 'string',
+    openapi: '3.0.3',
+    info: { title: 'Petstore API', version: '1.0.0' },
+    servers: [{ url: 'https://api.example.com/v1' }],
+    'x-forge-commands': {
+      pets: { description: 'Pet inventory commands' },
+      orders: { description: 'Store order commands' },
+    },
+    paths: {
+      '/pets': {
+        get: {
+          operationId: 'listPets',
+          summary: 'List all pets',
+          'x-forge-group-name': ['pets'],
+          'x-forge-method-name': 'list',
+          parameters: [
+            {
+              name: 'limit',
+              in: 'query',
+              description: 'Maximum number of pets to return',
+              required: false,
+              schema: { type: 'integer', maximum: 100 },
             },
-            domain: {
-              description: 'Domain that relates to the report.',
-              type: 'string',
+          ],
+          responses: {
+            '200': {
+              description: 'A paged list of pets',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/PetList' },
+                },
+              },
             },
-            id: {
-              description: 'Public facing ID of abuse report, aka abuse_rand.',
-              type: 'string',
+          },
+        },
+        post: {
+          operationId: 'createPet',
+          summary: 'Create a new pet',
+          'x-forge-group-name': ['pets'],
+          'x-forge-method-name': 'create',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/CreatePetRequest' },
+              },
             },
-            priority_tier: {
-              description: 'Escalation priority tier assigned to the abuse report (added in Playground).',
-              type: 'string',
-              enum: ['standard', 'elevated', 'critical'],
-            },
-            assigned_reviewer: {
-              description: 'Trust & Safety reviewer handle (added in Playground).',
-              type: 'string',
-            },
-            justification: {
-              description: 'Justification for the report.',
-              type: 'string',
-            },
-            mitigation_summary: {
-              $ref: '#/components/schemas/abuse-reports_MitigationSummary',
-            },
-            original_work: {
-              description: 'Original work / Targeted brand in the alleged abuse.',
-              type: 'string',
-            },
-            status: {
-              $ref: '#/components/schemas/abuse-reports_ReportStatus',
-            },
-            submitter: {
-              $ref: '#/components/schemas/abuse-reports_SubmitterDetails',
-            },
-            type: {
-              $ref: '#/components/schemas/abuse-reports_ReportType',
-            },
-            urls: {
-              type: 'array',
-              items: {
-                type: 'string',
+          },
+          responses: {
+            '201': {
+              description: 'Created pet',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/Pet' },
+                },
               },
             },
           },
         },
       },
-      null,
-      2,
-    ),
+      '/pets/{pet_id}': {
+        get: {
+          operationId: 'getPet',
+          summary: 'Get a pet by ID',
+          'x-forge-group-name': ['pets'],
+          'x-forge-method-name': 'get',
+          parameters: [
+            {
+              name: 'pet_id',
+              in: 'path',
+              required: true,
+              schema: { type: 'string' },
+            },
+          ],
+          responses: {
+            '200': {
+              description: 'Pet details',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/Pet' },
+                },
+              },
+            },
+          },
+        },
+      },
+      '/orders': {
+        get: {
+          operationId: 'listOrders',
+          summary: 'List store orders',
+          'x-forge-group-name': ['orders'],
+          'x-forge-method-name': 'list',
+          responses: {
+            '200': {
+              description: 'Order list',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'array',
+                    items: { $ref: '#/components/schemas/Order' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        PetTag: {
+          type: 'object',
+          description: 'Reusable tag attached to pets',
+          required: ['key', 'value'],
+          properties: {
+            key: { type: 'string' },
+            value: { type: 'string' },
+          },
+        },
+        Pet: {
+          type: 'object',
+          required: ['id', 'name', 'status'],
+          properties: {
+            id: { type: 'string', description: 'Unique pet identifier' },
+            name: { type: 'string', description: 'Display name of the pet' },
+            status: { type: 'string', enum: ['available', 'pending', 'adopted'] },
+            tags: {
+              type: 'array',
+              items: { $ref: '#/components/schemas/PetTag' },
+            },
+          },
+        },
+        CreatePetRequest: {
+          type: 'object',
+          required: ['name'],
+          properties: {
+            name: { type: 'string', description: 'Name for the new pet' },
+            status: { type: 'string', enum: ['available', 'pending'] },
+          },
+        },
+        PetList: {
+          type: 'object',
+          required: ['items'],
+          properties: {
+            items: {
+              type: 'array',
+              items: { $ref: '#/components/schemas/Pet' },
+            },
+            next_cursor: { type: 'string' },
+          },
+        },
+        Order: {
+          type: 'object',
+          required: ['id', 'pet_id', 'status'],
+          properties: {
+            id: { type: 'string' },
+            pet_id: { type: 'string' },
+            status: { type: 'string', enum: ['placed', 'approved', 'delivered'] },
+          },
+        },
+      },
+    },
+  },
+  null,
+  2,
+);
+
+export const PATCH_SCENARIOS: ReadonlyArray<PatchScenario> = [
+  {
+    id: 'petstore-standalone',
+    label: 'Petstore API (Standalone OpenAPI 3.0)',
+    badge: 'spec',
+    description: 'Standalone OpenAPI 3.0.3 spec with pets and orders groups, path/query params, and shared schemas.',
+    hint: '',
+    json: PETSTORE_V1_BASELINE,
   },
   {
-    id: 'service-bundle',
-    label: 'Service Bundle (x-public-prefix: abuse-reports)',
-    badge: 'bundle',
+    id: 'schema-patch',
+    label: 'Schema & Endpoint Diff (Petstore v1 -> v2)',
+    badge: 'diff',
     description:
-      'Patches a service bundle with `info.x-public-prefix: "abuse-reports"`, automatically rewriting unprefixed `#/components/schemas/AbuseReport` refs to `abuse-reports_AbuseReport` and adding a new `escalate` endpoint.',
-    hint: '',
+      'Patches the Petstore baseline by adding breed/vaccinated fields to Pet and introducing POST /pets/{pet_id}/adopt.',
+    hint: 'Pet',
+    baselineJson: PETSTORE_V1_BASELINE,
     json: JSON.stringify(
       {
-        openapi: '3.0.3',
-        info: {
-          title: 'Abuse Report API',
-          version: '1.1.0',
-          'x-public-prefix': 'abuse-reports',
-        },
         paths: {
-          '/accounts/{account_id}/abuse-reports/{report_id}/escalate': {
+          '/pets/{pet_id}/adopt': {
             post: {
-              operationId: 'EscalateAbuseReport',
-              summary: 'Escalate an abuse report for priority Trust & Safety review.',
-              'x-forge-group-name': ['abuse_reports'],
-              'x-forge-method-name': 'escalate',
+              operationId: 'adoptPet',
+              summary: 'Adopt an available pet',
+              'x-forge-group-name': ['pets'],
+              'x-forge-method-name': 'adopt',
               parameters: [
                 {
-                  name: 'account_id',
-                  in: 'path',
-                  required: true,
-                  schema: { type: 'string' },
-                },
-                {
-                  name: 'report_id',
+                  name: 'pet_id',
                   in: 'path',
                   required: true,
                   schema: { type: 'string' },
@@ -120,14 +219,10 @@ export const PATCH_SCENARIOS: ReadonlyArray<PatchScenario> = [
                   'application/json': {
                     schema: {
                       type: 'object',
-                      required: ['reason', 'severity'],
+                      required: ['adopter_name'],
                       properties: {
-                        reason: { type: 'string', description: 'Escalation reason.' },
-                        severity: {
-                          type: 'string',
-                          enum: ['high', 'critical'],
-                          description: 'Requested escalation severity.',
-                        },
+                        adopter_name: { type: 'string', description: 'Name of the adopter' },
+                        notes: { type: 'string', description: 'Optional adoption notes' },
                       },
                     },
                   },
@@ -135,14 +230,31 @@ export const PATCH_SCENARIOS: ReadonlyArray<PatchScenario> = [
               },
               responses: {
                 '200': {
-                  description: 'Escalated abuse report details.',
+                  description: 'Updated pet marked as adopted',
                   content: {
                     'application/json': {
-                      schema: {
-                        $ref: '#/components/schemas/SubmittedAbuseReportDetailResponse',
-                      },
+                      schema: { $ref: '#/components/schemas/Pet' },
                     },
                   },
+                },
+              },
+            },
+          },
+        },
+        components: {
+          schemas: {
+            Pet: {
+              type: 'object',
+              required: ['id', 'name', 'status', 'vaccinated'],
+              properties: {
+                id: { type: 'string', description: 'Unique pet identifier' },
+                name: { type: 'string', description: 'Display name of the pet' },
+                breed: { type: 'string', description: 'Breed name (added in v2)' },
+                vaccinated: { type: 'boolean', description: 'Whether vaccinations are up to date (added in v2)' },
+                status: { type: 'string', enum: ['available', 'pending', 'adopted'] },
+                tags: {
+                  type: 'array',
+                  items: { $ref: '#/components/schemas/PetTag' },
                 },
               },
             },
@@ -158,40 +270,24 @@ export const PATCH_SCENARIOS: ReadonlyArray<PatchScenario> = [
     label: 'Conflict Check (Duplicate Method, Schema & Broken $ref)',
     badge: 'conflict',
     description:
-      'Demonstrates full-picture conflict detection: (1) an endpoint whose `(x-forge-group-name, x-forge-method-name)` collides with an existing baseline endpoint, (2) a schema `aaa_audit_logs` colliding with `aaa_audit-logs`, and (3) an unresolved `$ref`.',
+      'Demonstrates full-picture conflict detection: a duplicate pets.list method, a PascalCase schema collision (pet_list vs PetList), and an unresolved $ref.',
     hint: '',
+    baselineJson: PETSTORE_V1_BASELINE,
     json: JSON.stringify(
       {
         paths: {
-          '/accounts/{account_id}/logs/audit/v2': {
+          '/v2/pets': {
             get: {
-              operationId: 'audit_logs_list_v2_collision',
-              summary: 'Collides with existing `accounts.logs.audit.list` in the baseline',
-              'x-forge-group-name': ['accounts', 'logs', 'audit'],
+              operationId: 'listPetsV2',
+              summary: 'Collides with existing pets.list method',
+              'x-forge-group-name': ['pets'],
               'x-forge-method-name': 'list',
-              'x-forge-require-confirmation': 'List audit logs v2?',
-              parameters: [
-                {
-                  name: 'account_id',
-                  in: 'path',
-                  required: true,
-                  schema: { type: 'string' },
-                },
-                {
-                  name: 'accountId',
-                  in: 'query',
-                  required: false,
-                  schema: { type: 'string' },
-                },
-              ],
               responses: {
                 '200': {
-                  description: 'Audit logs v2 response',
+                  description: 'Pet list v2 response',
                   content: {
                     'application/json': {
-                      schema: {
-                        $ref: '#/components/schemas/non_existent_audit_schema',
-                      },
+                      schema: { $ref: '#/components/schemas/MissingPetEnvelope' },
                     },
                   },
                 },
@@ -201,12 +297,11 @@ export const PATCH_SCENARIOS: ReadonlyArray<PatchScenario> = [
         },
         components: {
           schemas: {
-            aaa_audit_logs: {
+            pet_list: {
               type: 'object',
-              description: 'Collides with existing `aaa_audit-logs` in the baseline after PascalCase normalization.',
+              description: 'Collides with existing PetList in the baseline after PascalCase normalization.',
               properties: {
-                notification_url: { type: 'string' },
-                notificationUrl: { type: 'string' },
+                total: { type: 'integer' },
               },
             },
           },
@@ -221,20 +316,21 @@ export const PATCH_SCENARIOS: ReadonlyArray<PatchScenario> = [
     label: 'Cross-Group Model Hoisting (Shared Schema)',
     badge: 'hoist',
     description:
-      'Adds a `zones` endpoint that references `abuse-reports_MitigationType` (previously only used inside `abuseReports`). Forge automatically hoists the shared model to root `models.ts` and highlights the scope shift.',
+      'Adds an orders endpoint referencing PetTag (previously used only in pets). Forge automatically hoists PetTag to root models.ts.',
     hint: '',
+    baselineJson: PETSTORE_V1_BASELINE,
     json: JSON.stringify(
       {
         paths: {
-          '/zones/{zone_id}/abuse-mitigations': {
+          '/orders/{order_id}/tags': {
             get: {
-              operationId: 'zones_get_abuse_mitigations',
-              summary: 'List active abuse mitigations affecting a zone.',
-              'x-forge-group-name': ['zones'],
-              'x-forge-method-name': 'list_abuse_mitigations',
+              operationId: 'listOrderTags',
+              summary: 'List tags associated with an order',
+              'x-forge-group-name': ['orders'],
+              'x-forge-method-name': 'listTags',
               parameters: [
                 {
-                  name: 'zone_id',
+                  name: 'order_id',
                   in: 'path',
                   required: true,
                   schema: { type: 'string' },
@@ -242,14 +338,12 @@ export const PATCH_SCENARIOS: ReadonlyArray<PatchScenario> = [
               ],
               responses: {
                 '200': {
-                  description: 'Active mitigation types on this zone.',
+                  description: 'Tags attached to the order',
                   content: {
                     'application/json': {
                       schema: {
                         type: 'array',
-                        items: {
-                          $ref: '#/components/schemas/abuse-reports_MitigationType',
-                        },
+                        items: { $ref: '#/components/schemas/PetTag' },
                       },
                     },
                   },
@@ -264,7 +358,6 @@ export const PATCH_SCENARIOS: ReadonlyArray<PatchScenario> = [
     ),
   },
 ];
-
 export interface CustomPluginPreset {
   readonly id: string;
   readonly label: string;
@@ -286,7 +379,7 @@ import { file, ident, join, module } from '@cloudflare/forge/ts';
      const index = file('INDEX.md');
      index\`# \${forge.description ? forge.description.split('\\n')[0] : 'API'} (v\${forge.version})\`;
      index\`\`;
-     index\`- **Base URL:** \\\`\${forge.baseUrl || 'https://api.cloudflare.com/client/v4'}\\\`\`;
+     index\`- **Base URL:** \\\`\${forge.baseUrl || 'https://api.example.com/v1'}\\\`\`;
      index\`- **Total Groups:** \${nonRootGroups.length}\`;
      index\`- **Top-Level Shared Models:** \${rootModels.length}\`;
      files.push(index);

@@ -18,23 +18,13 @@ use patch::{
     BaselineState, NODE_KIND_FULL_SPEC, NODE_KIND_NONE, apply_replacement_patch, collect_standalone_diagnostics,
     detect_model_scope_shifts, extract_baseline_counterpart_json,
 };
-use plugins::{PLUGIN_CF_CLI, PLUGIN_CUSTOM_JS, compute_diff_files, run_builtin_plugin};
+use plugins::{PLUGIN_CUSTOM_JS, compute_diff_files, run_builtin_plugin};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 #[inline]
 fn plugin_needs_forge_tables(plugin_id: u32) -> bool {
-    plugin_id == PLUGIN_CUSTOM_JS || plugin_id == PLUGIN_CF_CLI
-}
-
-struct SavedBaseline {
-    raw_len: u32,
-    state: Option<BaselineState>,
-    forge: Option<Forge>,
-    diagnostics: Vec<ArenaDiagnostic>,
-    files_cache: HashMap<u32, Result<BTreeMap<String, String>, Vec<ArenaDiagnostic>>>,
-    arena_cache: HashMap<u32, AlignedArena>,
-    nodes_arena: AlignedArena,
+    plugin_id == PLUGIN_CUSTOM_JS
 }
 
 struct PlaygroundEngine {
@@ -44,8 +34,6 @@ struct PlaygroundEngine {
     baseline_diagnostics: Vec<ArenaDiagnostic>,
     baseline_files_cache: HashMap<u32, Result<BTreeMap<String, String>, Vec<ArenaDiagnostic>>>,
     baseline_arena_cache: HashMap<u32, AlignedArena>,
-    is_cloudflare_active: bool,
-    parked_cloudflare: Option<SavedBaseline>,
     last_patch_key: Option<(String, String)>,
     cached_patched_forge: Option<Forge>,
     cached_patch_diags: Vec<ArenaDiagnostic>,
@@ -67,8 +55,6 @@ impl PlaygroundEngine {
             baseline_diagnostics: Vec::new(),
             baseline_files_cache: HashMap::new(),
             baseline_arena_cache: HashMap::new(),
-            is_cloudflare_active: false,
-            parked_cloudflare: None,
             last_patch_key: None,
             cached_patched_forge: None,
             cached_patch_diags: Vec::new(),
@@ -238,7 +224,7 @@ fn extract_pointer_from_forge_err(msg: &str) -> String {
     String::new()
 }
 
-/// Loads a full baseline OpenAPI spec (e.g., Cloudflare `api-schemas` `openapi.json`),
+/// Loads a full baseline OpenAPI spec,
 /// builds the fast node/conflict index, runs `plugin_id`, and writes both `NODES_ARENA`
 /// and `RESULT_ARENA`.
 #[unsafe(no_mangle)]
@@ -250,18 +236,6 @@ pub unsafe extern "C" fn forge_load_baseline(
 ) -> u32 {
     let raw_input = unsafe { slice_to_str(spec_ptr, spec_len) };
     with_engine(|engine| {
-        if engine.is_cloudflare_active && engine.baseline_state.is_some() {
-            engine.parked_cloudflare = Some(SavedBaseline {
-                raw_len: engine.baseline_raw_len,
-                state: engine.baseline_state.take(),
-                forge: engine.baseline_forge.take(),
-                diagnostics: std::mem::take(&mut engine.baseline_diagnostics),
-                files_cache: std::mem::take(&mut engine.baseline_files_cache),
-                arena_cache: std::mem::take(&mut engine.baseline_arena_cache),
-                nodes_arena: std::mem::take(&mut engine.nodes_arena),
-            });
-        }
-        engine.is_cloudflare_active = false;
         engine.baseline_files_cache.clear();
         engine.baseline_arena_cache.clear();
         engine.baseline_diagnostics.clear();
@@ -416,7 +390,7 @@ pub unsafe extern "C" fn forge_load_baseline(
                     diagnostics: &diags,
                     flags,
                     detected_node_kind: NODE_KIND_FULL_SPEC,
-                    target_summary: "Full Baseline Loaded (Cloudflare api-schemas)",
+                    target_summary: "Full Baseline Loaded",
                     parse_ms,
                     generate_ms: 0,
                     source_bytes_len: spec_len as u32,
@@ -446,51 +420,6 @@ pub unsafe extern "C" fn forge_load_baseline(
             }
         }
     })
-}
-
-/// Marks the currently loaded baseline as the canonical Cloudflare `api-schemas` baseline
-/// so switching to Standalone/Custom baseline parks it instead of dropping the 28.7 MB index.
-#[unsafe(no_mangle)]
-pub extern "C" fn forge_mark_cloudflare_baseline() {
-    with_engine(|engine| {
-        if engine.baseline_state.is_some() {
-            engine.is_cloudflare_active = true;
-            engine.parked_cloudflare = None;
-        }
-    });
-}
-
-/// Restores a previously loaded Cloudflare `api-schemas` baseline in O(1) without re-parsing.
-/// Returns `1` (ok Forge), `0` (upstream conflicts), or `-1` if not yet loaded.
-#[unsafe(no_mangle)]
-pub extern "C" fn forge_restore_cloudflare_baseline(plugin_id: u32) -> i32 {
-    let has_cf = with_engine(|engine| {
-        if engine.is_cloudflare_active && engine.baseline_state.is_some() {
-            engine.last_patch_key = None;
-            engine.cached_patched_forge = None;
-            engine.patched_arena_cache.clear();
-            return true;
-        }
-        if let Some(saved) = engine.parked_cloudflare.take() {
-            engine.baseline_raw_len = saved.raw_len;
-            engine.baseline_state = saved.state;
-            engine.baseline_forge = saved.forge;
-            engine.baseline_diagnostics = saved.diagnostics;
-            engine.baseline_files_cache = saved.files_cache;
-            engine.baseline_arena_cache = saved.arena_cache;
-            engine.nodes_arena = saved.nodes_arena;
-            engine.is_cloudflare_active = true;
-            engine.last_patch_key = None;
-            engine.cached_patched_forge = None;
-            engine.patched_arena_cache.clear();
-            return true;
-        }
-        false
-    });
-    if !has_cf {
-        return -1;
-    }
-    (unsafe { forge_run_with_patch(std::ptr::null(), 0, std::ptr::null(), 0, plugin_id, 0) }) as i32
 }
 
 /// Extracts the pretty-printed JSON of a node (`group:<name>`, `/path/...`, or `<schema_name>`)

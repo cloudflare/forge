@@ -4,20 +4,9 @@
 // off-thread, transfers arena `ArrayBuffer`s with zero copy, and coalesces rapid patch/tab
 // requests while the Worker is busy so keystrokes never queue up stale work.
 
-import type { PretranspiledCustomPlugin, SerializedCustomPluginPayload } from './arena.ts';
+import type { SerializedCustomPluginPayload, WorkerCustomPluginSpec } from './arena.ts';
 import { resolvePlaygroundAssetUrl } from './ts_scratchpad.ts';
 import type { WorkerEventMessage, WorkerRequest, WorkerResponseMessage } from './wasm_worker.ts';
-export interface EnsureCloudflareBaselineResponse {
-  ok: boolean;
-  baselineLoaded: boolean;
-  source: 'live' | 'cached' | 'bundled';
-  label: string;
-  fetchMs: number;
-  wasmMs: number;
-  nodesBuffer: ArrayBuffer;
-  resultBuffer: ArrayBuffer;
-  customPayload?: SerializedCustomPluginPayload | undefined;
-}
 
 export interface LoadBaselineResponse {
   ok: boolean;
@@ -44,6 +33,15 @@ export interface RunPatchResponse {
 
 export type CoalescedRunPatchResult = RunPatchResponse | { superseded: true };
 
+export interface LoadWasmPluginResponse {
+  wasmPluginId: string;
+  fileName: string;
+  byteLength: number;
+  coreModuleCount: number;
+  transpileMs: number;
+  exports: string[];
+}
+
 interface PendingCall {
   resolve: (val: unknown) => void;
   reject: (err: Error) => void;
@@ -53,7 +51,7 @@ interface QueuedPatch {
   patchJson: string;
   targetHint: string;
   pluginId: number;
-  customPlugin?: PretranspiledCustomPlugin | undefined;
+  customPlugin?: WorkerCustomPluginSpec | undefined;
   resolve: (val: CoalescedRunPatchResult) => void;
   reject: (err: Error) => void;
 }
@@ -224,34 +222,12 @@ export class WasmWorkerClient {
     }
   }
 
-  async ensureCloudflareBaseline(opts: {
-    pluginId: number;
-    liveUrl: string;
-    bundledGzUrl: string;
-    timeoutMs: number;
-    customPlugin?: PretranspiledCustomPlugin | undefined;
-  }): Promise<EnsureCloudflareBaselineResponse> {
-    this.ensureWorkerBooted();
-    this.cancelQueuedPatch();
-    return this.sendRaw<EnsureCloudflareBaselineResponse>({
-      id: this.nextId++,
-      type: 'ensureCloudflareBaseline',
-      pluginId: opts.pluginId,
-      liveUrl: opts.liveUrl,
-      bundledGzUrl: opts.bundledGzUrl,
-      timeoutMs: opts.timeoutMs,
-      customPlugin: opts.customPlugin,
-    });
-  }
-
   async loadBaseline(opts: {
     specBytes: Uint8Array;
     ownBuffer?: boolean | undefined;
     pluginId: number;
     parseMs: number;
-    isCloudflare: boolean;
-    label?: string | undefined;
-    customPlugin?: PretranspiledCustomPlugin | undefined;
+    customPlugin?: WorkerCustomPluginSpec | undefined;
   }): Promise<LoadBaselineResponse> {
     this.ensureWorkerBooted();
     this.cancelQueuedPatch();
@@ -269,8 +245,6 @@ export class WasmWorkerClient {
         specBuffer,
         pluginId: opts.pluginId,
         parseMs: opts.parseMs,
-        isCloudflare: opts.isCloudflare,
-        label: opts.label,
         customPlugin: opts.customPlugin,
       },
       [specBuffer],
@@ -291,7 +265,7 @@ export class WasmWorkerClient {
     patchJson: string;
     targetHint: string;
     pluginId: number;
-    customPlugin?: PretranspiledCustomPlugin | undefined;
+    customPlugin?: WorkerCustomPluginSpec | undefined;
     coalesce?: boolean;
   }): Promise<CoalescedRunPatchResult> {
     this.ensureWorkerBooted();
@@ -328,6 +302,45 @@ export class WasmWorkerClient {
       key,
     });
     return res.text;
+  }
+
+  async loadWasmPlugin(opts: {
+    wasmPluginId: string;
+    wasmBytes: Uint8Array;
+    fileName: string;
+    ownBuffer?: boolean | undefined;
+  }): Promise<LoadWasmPluginResponse> {
+    this.ensureWorkerBooted();
+    this.cancelQueuedPatch();
+    const canTransferDirectly =
+      Boolean(opts.ownBuffer) &&
+      opts.wasmBytes.byteOffset === 0 &&
+      opts.wasmBytes.byteLength === opts.wasmBytes.buffer.byteLength;
+    const wasmBuffer = canTransferDirectly
+      ? (opts.wasmBytes.buffer as ArrayBuffer)
+      : (opts.wasmBytes.slice().buffer as ArrayBuffer);
+    const transpilerUrl = new URL(resolvePlaygroundAssetUrl('wasm-plugin-transpiler.js'), window.location.href).href;
+    return this.sendRaw<LoadWasmPluginResponse>(
+      {
+        id: this.nextId++,
+        type: 'loadWasmPlugin',
+        wasmPluginId: opts.wasmPluginId,
+        wasmBytes: wasmBuffer,
+        fileName: opts.fileName,
+        transpilerUrl,
+      },
+      [wasmBuffer],
+    );
+  }
+
+  async unloadWasmPlugin(wasmPluginId?: string): Promise<void> {
+    this.ensureWorkerBooted();
+    this.cancelQueuedPatch();
+    await this.sendRaw<{ unloaded: boolean }>({
+      id: this.nextId++,
+      type: 'unloadWasmPlugin',
+      wasmPluginId,
+    });
   }
 
   terminate(): void {

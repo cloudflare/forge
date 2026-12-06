@@ -1,5 +1,5 @@
-//! Baseline indexing, replacement node auto-detection, live patching into the full
-//! `api-schemas` baseline, and full-picture conflict/diagnostic analysis.
+//! Baseline indexing, replacement node auto-detection, live patching into the loaded
+//! OpenAPI baseline, and full-picture conflict/diagnostic analysis.
 
 use crate::arena::{ArenaDiagnostic, BaselineNodeEntry, DiagnosticSeverity};
 use forge::{Forge, Name};
@@ -55,13 +55,12 @@ impl<'de> Deserialize<'de> for SharedRawValue {
 
 pub const NODE_KIND_NONE: u32 = 0;
 pub const NODE_KIND_FULL_SPEC: u32 = 1;
-pub const NODE_KIND_SERVICE_BUNDLE: u32 = 2;
-pub const NODE_KIND_PARTIAL_OPENAPI: u32 = 3;
-pub const NODE_KIND_PATH_ITEM_MAP: u32 = 4;
-pub const NODE_KIND_SINGLE_PATH_ITEM: u32 = 5;
-pub const NODE_KIND_SINGLE_OPERATION: u32 = 6;
-pub const NODE_KIND_SCHEMA_MAP: u32 = 7;
-pub const NODE_KIND_SINGLE_SCHEMA: u32 = 8;
+pub const NODE_KIND_PARTIAL_OPENAPI: u32 = 2;
+pub const NODE_KIND_PATH_ITEM_MAP: u32 = 3;
+pub const NODE_KIND_SINGLE_PATH_ITEM: u32 = 4;
+pub const NODE_KIND_SINGLE_OPERATION: u32 = 5;
+pub const NODE_KIND_SCHEMA_MAP: u32 = 6;
+pub const NODE_KIND_SINGLE_SCHEMA: u32 = 7;
 
 const HTTP_METHODS: &[&str] = &[
     "get", "put", "post", "delete", "options", "head", "patch", "trace", "query", "connect",
@@ -437,108 +436,6 @@ fn resolve_operation_sdk_route(
     }
     None
 }
-fn twin_route_info(path: &str) -> Option<(bool, &str)> {
-    if let Some((is_zone, _param_id, subpath)) = parse_account_or_zone_subpath(path) {
-        return Some((is_zone, subpath));
-    }
-    if let Some(seg) = path.strip_prefix("/accounts/")
-        && !seg.contains('/')
-        && seg.starts_with('{')
-        && seg.ends_with('}')
-        && seg.len() > 2
-    {
-        return Some((false, ""));
-    }
-    if let Some(seg) = path.strip_prefix("/zones/")
-        && !seg.contains('/')
-        && seg.starts_with('{')
-        && seg.ends_with('}')
-        && seg.len() > 2
-    {
-        return Some((true, ""));
-    }
-    None
-}
-
-fn parse_account_or_zone_subpath(path: &str) -> Option<(bool, &str, &str)> {
-    if let Some(after) = path.strip_prefix("/accounts/") {
-        let (param_seg, subpath) = after.split_once('/')?;
-        if !subpath.is_empty() && param_seg.starts_with('{') && param_seg.ends_with('}') && param_seg.len() > 2 {
-            return Some((false, &param_seg[1..param_seg.len() - 1], subpath));
-        }
-    } else if let Some(after) = path.strip_prefix("/zones/") {
-        let (param_seg, subpath) = after.split_once('/')?;
-        if !subpath.is_empty() && param_seg.starts_with('{') && param_seg.ends_with('}') && param_seg.len() > 2 {
-            return Some((true, &param_seg[1..param_seg.len() - 1], subpath));
-        }
-    }
-    None
-}
-
-fn merged_account_zone_counterpart_path(path: &str) -> Option<String> {
-    let (_, _, subpath) = parse_account_or_zone_subpath(path)?;
-    Some(format!("/{{account_or_zone}}/{{account_or_zone_id}}/{subpath}"))
-}
-
-fn find_existing_prefixed_schema_key(
-    schemas: &BTreeMap<String, SharedRawValue>,
-    schema_prefix: &str,
-    bare_name: &str,
-) -> Option<String> {
-    let exact = format!("{schema_prefix}{bare_name}");
-    if schemas.contains_key(&exact) {
-        return Some(exact);
-    }
-    if bare_name.starts_with(schema_prefix) && schemas.contains_key(bare_name) {
-        return Some(bare_name.to_owned());
-    }
-    let pfx_under = schema_prefix.replace('-', "_");
-    if pfx_under != schema_prefix {
-        let pfx_under_exact = format!("{pfx_under}{bare_name}");
-        if schemas.contains_key(&pfx_under_exact) {
-            return Some(pfx_under_exact);
-        }
-        if bare_name.starts_with(&pfx_under) && schemas.contains_key(bare_name) {
-            return Some(bare_name.to_owned());
-        }
-    }
-    let pfx_hyphen = schema_prefix.replace('_', "-");
-    if pfx_hyphen != schema_prefix {
-        let pfx_hyphen_exact = format!("{pfx_hyphen}{bare_name}");
-        if schemas.contains_key(&pfx_hyphen_exact) {
-            return Some(pfx_hyphen_exact);
-        }
-    }
-    let hyphenated = format!("{schema_prefix}{}", bare_name.replace('_', "-"));
-    if hyphenated != exact && schemas.contains_key(&hyphenated) {
-        return Some(hyphenated);
-    }
-    let underscored = format!("{schema_prefix}{}", bare_name.replace('-', "_"));
-    if underscored != exact && schemas.contains_key(&underscored) {
-        return Some(underscored);
-    }
-    if pfx_under != schema_prefix {
-        let both_under = format!("{pfx_under}{}", bare_name.replace('-', "_"));
-        if schemas.contains_key(&both_under) {
-            return Some(both_under);
-        }
-        let under_pfx_hyphen_bare = format!("{pfx_under}{}", bare_name.replace('_', "-"));
-        if schemas.contains_key(&under_pfx_hyphen_bare) {
-            return Some(under_pfx_hyphen_bare);
-        }
-    }
-    // Case-insensitive prefix fallback (e.g. `info["x-public-prefix"]: "Images"` vs `images_*` in baseline).
-    let lower_pfx = schema_prefix.to_ascii_lowercase();
-    if lower_pfx != schema_prefix
-        && let Some(found) = find_existing_prefixed_schema_key(schemas, &lower_pfx, bare_name)
-    {
-        return Some(found);
-    }
-    if let Some(found) = schemas.keys().find(|k| k.eq_ignore_ascii_case(&exact)) {
-        return Some(found.clone());
-    }
-    None
-}
 
 fn split_command_path(path: &str) -> Vec<&str> {
     path.split('.').map(str::trim).filter(|s| !s.is_empty()).collect()
@@ -818,16 +715,6 @@ fn mirror_deleted_command_path(raw_cmds: &BTreeMap<String, SharedRawValue>, out:
     insert_command_into_map(out, path, leaf);
 }
 
-fn is_account_zone_twin_pair(m_a: &str, path_a: &str, m_b: &str, path_b: &str) -> bool {
-    if !m_a.eq_ignore_ascii_case(m_b) {
-        return false;
-    }
-    let (Some((zone_a, rest_a)), Some((zone_b, rest_b))) = (twin_route_info(path_a), twin_route_info(path_b)) else {
-        return false;
-    };
-    zone_a != zone_b && rest_a == rest_b
-}
-
 fn escape_ptr(s: &str) -> String {
     s.replace('~', "~0").replace('/', "~1")
 }
@@ -931,7 +818,7 @@ impl BaselineState {
                     entry.1 += 1;
 
                     // Index under raw top_group, dot-joined, and camelCase slash-joined prefixes
-                    // so clicking any SDK file (e.g. `accounts/logs/audit/client.ts` or `abuseReports/appeals/models.ts`)
+                    // so clicking any SDK file (e.g. `pets/client.ts` or `orders/models.ts`)
                     // can extract its exact OpenAPI source.
                     let mut keys_to_index = vec![top_group, group_display.clone()];
                     let mut camel_parts = Vec::with_capacity(parts.len());
@@ -1173,18 +1060,14 @@ impl BaselineState {
     pub fn extract_node_json(&self, key: &str) -> Option<String> {
         if key.starts_with("group:") || key.starts_with("file:") {
             let (group_name, paths) = self.resolve_group_paths(key)?;
-            let path_set: HashSet<&str> = paths.iter().map(String::as_str).collect();
             let mut out_paths = Map::new();
             let mut referenced_schemas = Vec::new();
             let mut seen_schemas = HashSet::new();
 
             for p in paths {
                 if let Some(raw_p) = self.raw_doc.paths.get(p)
-                    && let Ok(mut val) = serde_json::from_str::<Value>(raw_p.get())
+                    && let Ok(val) = serde_json::from_str::<Value>(raw_p.get())
                 {
-                    if merged_account_zone_counterpart_path(p).is_none_or(|mk| !path_set.contains(mk.as_str())) {
-                        restore_twin_path_metadata_from_merged(&self.raw_doc.paths, p, &mut val);
-                    }
                     collect_schema_refs(&val, &mut referenced_schemas, &mut seen_schemas);
                     out_paths.insert(p.clone(), val);
                 }
@@ -1216,9 +1099,11 @@ impl BaselineState {
             let mut root = Map::new();
             let top_cmd_key = group_name.split(['/', '.']).next().unwrap_or(&group_name);
             if let Some(cmds) = &self.raw_doc.commands {
+                let dotted_group = group_name.replace('/', ".");
                 let matched = cmds
                     .get(&group_name)
                     .map(|raw| (group_name.as_str(), raw))
+                    .or_else(|| cmds.get(&dotted_group).map(|raw| (dotted_group.as_str(), raw)))
                     .or_else(|| cmds.get(top_cmd_key).map(|raw| (top_cmd_key, raw)));
                 if let Some((cmd_key, raw_cmd)) = matched
                     && let Ok(cmd_val) = serde_json::from_str::<Value>(raw_cmd.get())
@@ -1239,8 +1124,7 @@ impl BaselineState {
 
         if key.starts_with('/') {
             let raw_p = self.raw_doc.paths.get(key)?;
-            let mut val: Value = serde_json::from_str(raw_p.get()).ok()?;
-            restore_twin_path_metadata_from_merged(&self.raw_doc.paths, key, &mut val);
+            let val: Value = serde_json::from_str(raw_p.get()).ok()?;
             let mut wrapper = Map::new();
             wrapper.insert(key.to_owned(), val);
             return serde_json::to_string_pretty(&Value::Object(wrapper)).ok();
@@ -1295,14 +1179,6 @@ fn parse_discriminator_schema_target(target: &str) -> Option<(String, bool)> {
         Some((target.to_owned(), false))
     } else {
         None
-    }
-}
-
-fn format_discriminator_schema_target(schema_name: &str, is_json_pointer_ref: bool) -> String {
-    if is_json_pointer_ref {
-        format!("#/components/schemas/{}", escape_ptr(schema_name))
-    } else {
-        schema_name.to_owned()
     }
 }
 
@@ -1375,22 +1251,12 @@ pub fn apply_replacement_patch(
     let has_paths = patch_obj.contains_key("paths");
     let has_components = patch_obj.contains_key("components");
     let has_commands = patch_obj.contains_key("x-forge-commands");
-    let public_prefix = patch_obj
-        .get("info")
-        .and_then(Value::as_object)
-        .and_then(|i| i.get("x-public-prefix"))
-        .and_then(Value::as_str)
-        .or_else(|| patch_obj.get("x-public-prefix").and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
     let detected_kind: u32;
     let mut target_summary: String;
     let mut patched_paths: Vec<(String, Value)> = Vec::new();
     let mut patched_schemas: Vec<(String, Value)> = Vec::new();
     let mut removed_paths: HashSet<String> = HashSet::new();
     let mut removed_schemas: HashSet<String> = HashSet::new();
-    let mut bundle_schema_renames: HashMap<String, String> = HashMap::new();
     let mut removed_commands: HashSet<String> = HashSet::new();
     let mut had_delete_or_replace_directive = false;
 
@@ -1409,20 +1275,9 @@ pub fn apply_replacement_patch(
         for s in del_schemas {
             if let Some(ss) = s.as_str()
                 && let Some(comp) = &mut doc.components
+                && comp.schemas.remove(ss).is_some()
             {
-                let mut removed = false;
-                if let Some(pfx) = public_prefix.as_deref() {
-                    let schema_prefix = format!("{pfx}_");
-                    if let Some(prefixed) = find_existing_prefixed_schema_key(&comp.schemas, &schema_prefix, ss)
-                        && comp.schemas.remove(&prefixed).is_some()
-                    {
-                        removed_schemas.insert(prefixed);
-                        removed = true;
-                    }
-                }
-                if !removed && comp.schemas.remove(ss).is_some() {
-                    removed_schemas.insert(ss.to_owned());
-                }
+                removed_schemas.insert(ss.to_owned());
             }
         }
     }
@@ -1450,48 +1305,18 @@ pub fn apply_replacement_patch(
             let Some(new_s) = new_s_val.as_str() else {
                 continue;
             };
-            let old_resolved = if let Some(pfx) = public_prefix.as_deref() {
-                let schema_prefix = format!("{pfx}_");
-                doc.components
-                    .as_ref()
-                    .and_then(|c| find_existing_prefixed_schema_key(&c.schemas, &schema_prefix, &old_s))
-                    .or_else(|| {
-                        doc.components
-                            .as_ref()
-                            .filter(|c| c.schemas.contains_key(&old_s))
-                            .map(|_| old_s.clone())
-                    })
-            } else if doc.components.as_ref().is_some_and(|c| c.schemas.contains_key(&old_s)) {
-                Some(old_s.clone())
-            } else {
-                None
-            };
-            if let Some(old_key) = old_resolved {
-                let new_key = if let Some(pfx) = public_prefix.as_deref() {
-                    let pfx_underscore = format!("{pfx}_");
-                    if old_key != old_s || (!new_s.starts_with(&pfx_underscore) && old_key.starts_with(&pfx_underscore))
-                    {
-                        let nk = format!("{pfx_underscore}{new_s}");
-                        bundle_schema_renames.insert(new_s.to_owned(), nk.clone());
-                        nk
-                    } else {
-                        new_s.to_owned()
-                    }
-                } else {
-                    new_s.to_owned()
-                };
+            if doc.components.as_ref().is_some_and(|c| c.schemas.contains_key(&old_s)) {
                 if let Some(comp) = &mut doc.components {
-                    comp.schemas.remove(&old_key);
+                    comp.schemas.remove(&old_s);
                 }
-                rewrite_doc_schema_ref(&mut doc, &old_key, &new_key);
-                removed_schemas.insert(old_key);
+                rewrite_doc_schema_ref(&mut doc, &old_s, new_s);
+                removed_schemas.insert(old_s);
             }
         }
     }
 
     if has_openapi
         && has_paths
-        && public_prefix.is_none()
         && !had_delete_or_replace_directive
         && removed_paths.is_empty()
         && removed_schemas.is_empty()
@@ -1511,10 +1336,8 @@ pub fn apply_replacement_patch(
     }
 
     // `FastOpenApiDoc` only merges `paths` and `components.schemas` into the baseline.
-    // Service bundles (`bundle.yaml`) and partial patches also keep shared
-    // `components.{parameters,responses,requestBodies,headers,pathItems}`;
-    // extract and inline those before `rewrite_bundle_schema_refs` so any `#/components/schemas/<Name>`
-    // nested inside an inlined component (along with `$ref` sibling overrides) is also prefixed.
+    // Partial patches may also keep shared `components.{parameters,responses,requestBodies,headers,pathItems}`;
+    // inline those (along with `$ref` sibling overrides) before merging into `doc`.
     let allow_ref_sibling_meta = patch_obj
         .get("openapi")
         .and_then(Value::as_str)
@@ -1544,157 +1367,10 @@ pub fn apply_replacement_patch(
         return Err("Replacement JSON must be a JSON object.".to_owned());
     };
 
-    if has_openapi
-        && (has_paths
-            || has_components
-            || has_commands
-            || has_info
-            || had_delete_or_replace_directive
-            || !removed_paths.is_empty()
-            || !removed_schemas.is_empty()
-            || !removed_commands.is_empty())
-        && public_prefix.is_some()
-    {
-        detected_kind = NODE_KIND_SERVICE_BUNDLE;
-        let prefix = public_prefix.unwrap_or_default();
-        target_summary = format!("Service Bundle (`x-public-prefix: {prefix}`)");
-
-        // Rewrite internal `#/components/schemas/<Name>` refs to prefixed names if the bundle uses unprefixed schemas
-        let schema_prefix = format!("{prefix}_");
-        let mut rename_map = bundle_schema_renames;
-        if let Some(schemas) = patch_obj
-            .get("components")
-            .and_then(Value::as_object)
-            .and_then(|c| c.get("schemas"))
-            .and_then(Value::as_object)
-        {
-            if additive_only {
-                // Cross-bundle conflict checks (`hint == "+"`) mirror `redocly join --prefix-components-with-info-prop`:
-                // Redocly prefixes every schema key in `components.schemas` unconditionally (`{prefix}_{k}`),
-                // even when `k` already starts with `{prefix}_` (e.g. `access_logo_url` -> `access_access_logo_url`).
-                for k in schemas.keys() {
-                    if !rename_map.contains_key(k) {
-                        rename_map.insert(k.clone(), format!("{schema_prefix}{k}"));
-                    }
-                }
-            } else {
-                let mut claimed_targets: HashSet<String> = rename_map.values().cloned().collect();
-                // Pass 1: claim exact `{schema_prefix}{k}` matches first so a bare schema `seat` claims
-                // `access_seat` before a sibling `access_seat` in the same bundle can fall back to it.
-                let pfx_under = schema_prefix.replace('-', "_");
-                let pfx_hyphen = schema_prefix.replace('_', "-");
-                for k in schemas.keys() {
-                    if rename_map.contains_key(k) {
-                        continue;
-                    }
-                    let exact_candidates = [
-                        format!("{schema_prefix}{k}"),
-                        format!("{pfx_under}{k}"),
-                        format!("{pfx_hyphen}{k}"),
-                        format!("{}{k}", schema_prefix.to_ascii_lowercase()),
-                    ];
-                    if let Some(found) = doc.components.as_ref().and_then(|c| {
-                        exact_candidates
-                            .into_iter()
-                            .find(|cand| !claimed_targets.contains(cand) && c.schemas.contains_key(cand))
-                    }) {
-                        claimed_targets.insert(found.clone());
-                        if found != *k {
-                            rename_map.insert(k.clone(), found);
-                        }
-                    }
-                }
-                for k in schemas.keys() {
-                    if rename_map.contains_key(k) {
-                        continue;
-                    }
-                    if let Some(existing_prefixed) = doc
-                        .components
-                        .as_ref()
-                        .and_then(|c| find_existing_prefixed_schema_key(&c.schemas, &schema_prefix, k))
-                        .filter(|target| !claimed_targets.contains(target))
-                    {
-                        claimed_targets.insert(existing_prefixed.clone());
-                        if existing_prefixed != *k {
-                            rename_map.insert(k.clone(), existing_prefixed);
-                        }
-                    } else if claimed_targets.contains(k)
-                        || !doc.components.as_ref().is_some_and(|c| c.schemas.contains_key(k))
-                    {
-                        let target = format!("{schema_prefix}{k}");
-                        claimed_targets.insert(target.clone());
-                        rename_map.insert(k.clone(), target);
-                    }
-                }
-            }
-        }
-
-        rewrite_bundle_schema_refs(&mut patch_val, &schema_prefix, &rename_map, &doc);
-        let Some(patch_obj) = patch_val.as_object_mut() else {
-            return Err("Replacement JSON must be a JSON object.".to_owned());
-        };
-
-        if let Some(Value::Object(paths)) = patch_obj.remove("paths") {
-            for (k, v) in paths {
-                patched_paths.push((k, v));
-            }
-        }
-        if let Some(Value::Object(mut comp)) = patch_obj.remove("components")
-            && let Some(Value::Object(schemas)) = comp.remove("schemas")
-        {
-            for (k, v) in schemas {
-                let final_key = rename_map.get(&k).cloned().unwrap_or(k);
-                patched_schemas.push((final_key, v));
-            }
-        }
-        if let Some(Value::Object(cmds)) = patch_obj.remove("x-forge-commands") {
-            for (k, v) in cmds {
-                let doc_cmds = doc.commands.get_or_insert_with(BTreeMap::new);
-                insert_command_path(doc_cmds, &k, v);
-            }
-        }
-        if let Some(Value::Object(patch_info)) = patch_obj.remove("info") {
-            let existing_info = doc
-                .info
-                .as_ref()
-                .and_then(|rv| serde_json::from_str::<Map<String, Value>>(rv.get()).ok());
-            let same_service_baseline = existing_info
-                .as_ref()
-                .and_then(|m| m.get("x-public-prefix"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .is_some_and(|p| p == prefix);
-            if same_service_baseline {
-                let mut merged_info = existing_info.unwrap_or_default();
-                if patch_info.contains_key("title") && patch_info.contains_key("version") {
-                    merged_info.remove("summary");
-                    merged_info.remove("description");
-                }
-                for (ik, iv) in patch_info {
-                    merged_info.insert(ik, iv);
-                }
-                if let Ok(rv) = SharedRawValue::from_value(&Value::Object(merged_info)) {
-                    doc.info = Some(rv);
-                }
-                for (meta_k, slot) in [
-                    ("servers", &mut doc.servers),
-                    ("webhooks", &mut doc.webhooks),
-                    ("security", &mut doc.security),
-                    ("tags", &mut doc.tags),
-                    ("externalDocs", &mut doc.external_docs),
-                ] {
-                    if let Some(mv) = patch_obj.remove(meta_k)
-                        && let Ok(rv) = SharedRawValue::from_value(&mv)
-                    {
-                        *slot = Some(rv);
-                    }
-                }
-            }
-        }
-    } else if has_paths
+    if has_paths
         || has_components
         || has_commands
-        || (has_info && public_prefix.is_none())
+        || has_info
         || had_delete_or_replace_directive
         || !removed_paths.is_empty()
         || !removed_schemas.is_empty()
@@ -1702,9 +1378,7 @@ pub fn apply_replacement_patch(
     {
         detected_kind = NODE_KIND_PARTIAL_OPENAPI;
         let mut parts = Vec::new();
-        if public_prefix.is_none()
-            && let Some(Value::Object(patch_info)) = patch_obj.remove("info")
-        {
+        if let Some(Value::Object(patch_info)) = patch_obj.remove("info") {
             let mut merged_info = doc
                 .info
                 .as_ref()
@@ -1722,19 +1396,17 @@ pub fn apply_replacement_patch(
                 parts.push("info".to_owned());
             }
         }
-        if public_prefix.is_none() {
-            for (meta_k, slot) in [
-                ("servers", &mut doc.servers),
-                ("webhooks", &mut doc.webhooks),
-                ("security", &mut doc.security),
-                ("tags", &mut doc.tags),
-                ("externalDocs", &mut doc.external_docs),
-            ] {
-                if let Some(mv) = patch_obj.remove(meta_k)
-                    && let Ok(rv) = SharedRawValue::from_value(&mv)
-                {
-                    *slot = Some(rv);
-                }
+        for (meta_k, slot) in [
+            ("servers", &mut doc.servers),
+            ("webhooks", &mut doc.webhooks),
+            ("security", &mut doc.security),
+            ("tags", &mut doc.tags),
+            ("externalDocs", &mut doc.external_docs),
+        ] {
+            if let Some(mv) = patch_obj.remove(meta_k)
+                && let Ok(rv) = SharedRawValue::from_value(&mv)
+            {
+                *slot = Some(rv);
             }
         }
         if let Some(Value::Object(paths)) = patch_obj.remove("paths") {
@@ -1906,17 +1578,7 @@ pub fn apply_replacement_patch(
     if hint != "+" {
         let new_path_set: HashSet<String> = patched_paths.iter().map(|(k, _)| k.clone()).collect();
         for (new_path, path_val) in &patched_paths {
-            let has_twin_or_merged_counterpart =
-                parse_account_or_zone_subpath(new_path).is_some_and(|(is_zone, _, subpath)| {
-                    let mp = format!("/{{account_or_zone}}/{{account_or_zone_id}}/{subpath}");
-                    baseline.raw_doc.paths.contains_key(&mp)
-                        || find_doc_twin_path(&doc.paths, !is_zone, subpath).is_some()
-                        || new_path_set.iter().any(|p| {
-                            parse_account_or_zone_subpath(p).is_some_and(|(z, _, sp)| z == !is_zone && sp == subpath)
-                        })
-                });
             if !doc.paths.contains_key(new_path)
-                && !has_twin_or_merged_counterpart
                 && removed_paths.is_empty()
                 && let Some((old_path, rep_diff, add_diff)) =
                     find_min_diff_path_replacement(baseline, new_path, path_val)
@@ -1971,131 +1633,6 @@ pub fn apply_replacement_patch(
         }
     }
 
-    let mut superseded_merged_ops: HashSet<(String, String)> = HashSet::new();
-    let mut synthesized_op_sources: HashMap<(String, String), String> = HashMap::new();
-    let mut synthesized_combined_paths: HashSet<String> = HashSet::new();
-    apply_account_zone_route_combination(
-        baseline,
-        &mut doc,
-        &mut patched_paths,
-        &mut removed_paths,
-        &mut superseded_merged_ops,
-        &mut synthesized_op_sources,
-        &mut synthesized_combined_paths,
-        additive_only,
-    )?;
-
-    // Supersede combined `/{account_or_zone}/{account_or_zone_id}/<rest>` baseline operations
-    // when a patch introduces a concrete `/accounts/{account_id}/<rest>` or `/zones/{zone_id}/<rest>`
-    // operation with the same HTTP method and normalized SDK `(group, method)` route.
-    for (patch_path, patch_path_val) in &patched_paths {
-        if additive_only {
-            break;
-        }
-        let Some(merged_path) = merged_account_zone_counterpart_path(patch_path) else {
-            continue;
-        };
-        let Some(patch_path_obj) = patch_path_val.as_object() else {
-            continue;
-        };
-        let Some(merged_raw) = doc.paths.get(&merged_path).cloned() else {
-            continue;
-        };
-        let Ok(mut merged_val) = serde_json::from_str::<Value>(merged_raw.get()) else {
-            continue;
-        };
-        let Some(merged_obj) = merged_val.as_object_mut() else {
-            continue;
-        };
-        let baseline_twin_obj = baseline
-            .raw_doc
-            .paths
-            .get(patch_path)
-            .and_then(|rv| serde_json::from_str::<Value>(rv.get()).ok())
-            .and_then(|v| v.as_object().cloned());
-        let is_newly_synthesized = synthesized_combined_paths.contains(&merged_path);
-        let mut modified_merged = false;
-        for &m in HTTP_METHODS {
-            let Some(patch_op) = patch_path_obj.get(m).and_then(Value::as_object) else {
-                // If this method existed on the baseline twin and was removed from the patched twin
-                // (without a synthesized replacement), drop the ghost method from the combined route.
-                if !is_newly_synthesized
-                    && merged_obj.contains_key(m)
-                    && let Some(base_op) = baseline_twin_obj
-                        .as_ref()
-                        .and_then(|b| b.get(m))
-                        .and_then(Value::as_object)
-                {
-                    let base_was_stub = COMBINED_ROUTE_METHODS.contains(&m)
-                        && (base_op.get("x-fern-ignore").and_then(Value::as_bool) == Some(true)
-                            || base_op.get("x-forge-skip").and_then(Value::as_bool) == Some(true));
-                    let base_matches_merged = base_was_stub
-                        || resolve_operation_sdk_route(base_op, m, patch_path, "", None).is_some_and(|base_route| {
-                            merged_obj
-                                .get(m)
-                                .and_then(Value::as_object)
-                                .and_then(|merged_op| resolve_operation_sdk_route(merged_op, m, &merged_path, "", None))
-                                .is_some_and(|merged_route| {
-                                    merged_route.group_norm == base_route.group_norm
-                                        && merged_route.method_norm == base_route.method_norm
-                                })
-                        });
-                    if base_matches_merged {
-                        merged_obj.remove(m);
-                        superseded_merged_ops.insert((merged_path.clone(), m.to_owned()));
-                        modified_merged = true;
-                    }
-                }
-                continue;
-            };
-            let patch_ignored = patch_op
-                .get("x-forge-skip")
-                .or_else(|| patch_op.get("x-fern-ignore"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if patch_ignored {
-                continue;
-            }
-            let Some(patch_route) = resolve_operation_sdk_route(patch_op, m, patch_path, "", None) else {
-                continue;
-            };
-            let matches_merged = merged_obj
-                .get(m)
-                .and_then(Value::as_object)
-                .and_then(|merged_op| {
-                    let merged_ignored = merged_op
-                        .get("x-forge-skip")
-                        .or_else(|| merged_op.get("x-fern-ignore"))
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    if merged_ignored {
-                        return None;
-                    }
-                    resolve_operation_sdk_route(merged_op, m, &merged_path, "", None)
-                })
-                .is_some_and(|merged_route| {
-                    merged_route.group_norm == patch_route.group_norm
-                        && merged_route.method_norm == patch_route.method_norm
-                });
-            if matches_merged {
-                merged_obj.remove(m);
-                superseded_merged_ops.insert((merged_path.clone(), m.to_owned()));
-                modified_merged = true;
-            }
-        }
-        if modified_merged {
-            let has_remaining_ops = HTTP_METHODS.iter().any(|&m| merged_obj.contains_key(m));
-            if has_remaining_ops {
-                if let Ok(rv) = SharedRawValue::from_value(&merged_val) {
-                    doc.paths.insert(merged_path, rv);
-                }
-            } else {
-                doc.paths.remove(&merged_path);
-                removed_paths.insert(merged_path);
-            }
-        }
-    }
-
     // Run full-picture conflict diagnostics against the baseline index
     check_patch_diagnostics(
         baseline,
@@ -2103,8 +1640,6 @@ pub fn apply_replacement_patch(
         &patched_schemas,
         &removed_paths,
         &removed_schemas,
-        &superseded_merged_ops,
-        &synthesized_op_sources,
         additive_only,
         &mut diagnostics,
     );
@@ -2134,9 +1669,6 @@ pub fn apply_replacement_patch(
 
     // Check for unresolved `$ref`s in the patched nodes against the merged `doc`
     for (k, v) in &patched_paths {
-        if synthesized_combined_paths.contains(k) {
-            continue;
-        }
         check_unresolved_refs(v, &doc, &format!("/paths/{}", escape_ptr(k)), &mut diagnostics);
     }
     for (k, v) in &patched_schemas {
@@ -2363,20 +1895,6 @@ fn find_min_diff_schema_replacement(
     best
 }
 
-fn resolve_bundle_schema_target(
-    s_name: &str,
-    schema_prefix: &str,
-    rename_map: &HashMap<String, String>,
-    doc: &FastOpenApiDoc,
-) -> Option<String> {
-    if let Some(new_name) = rename_map.get(s_name) {
-        return Some(new_name.clone());
-    }
-    doc.components
-        .as_ref()
-        .and_then(|c| find_existing_prefixed_schema_key(&c.schemas, schema_prefix, s_name))
-}
-
 fn is_openapi_map_container_key(key: &str) -> bool {
     matches!(
         key,
@@ -2419,76 +1937,6 @@ fn next_parent_key<'a>(key: &'a str, parent_key: Option<&str>) -> Option<&'a str
         return Some(key);
     }
     None
-}
-
-fn rewrite_bundle_schema_refs(
-    val: &mut Value,
-    schema_prefix: &str,
-    rename_map: &HashMap<String, String>,
-    doc: &FastOpenApiDoc,
-) {
-    rewrite_bundle_schema_refs_inner(val, schema_prefix, rename_map, doc, None);
-}
-
-fn rewrite_bundle_schema_refs_inner(
-    val: &mut Value,
-    schema_prefix: &str,
-    rename_map: &HashMap<String, String>,
-    doc: &FastOpenApiDoc,
-    parent_key: Option<&str>,
-) {
-    match val {
-        Value::Object(map) => {
-            if let Some(Value::String(r)) = map.get_mut("$ref")
-                && let Some(raw_s_name) = r.strip_prefix("#/components/schemas/")
-            {
-                let s_name = unescape_ptr(raw_s_name);
-                if let Some(resolved) = resolve_bundle_schema_target(&s_name, schema_prefix, rename_map, doc) {
-                    *r = format!("#/components/schemas/{}", escape_ptr(&resolved));
-                }
-            }
-            let mut handled_discriminator = false;
-            if !parent_key.is_some_and(is_openapi_map_container_key)
-                && let Some(Value::Object(disc)) = map.get_mut("discriminator")
-                && disc.get("propertyName").and_then(|v| v.as_str()).is_some()
-            {
-                handled_discriminator = true;
-                if let Some(Value::Object(mapping)) = disc.get_mut("mapping") {
-                    for target_val in mapping.values_mut() {
-                        if let Some(target) = target_val.as_str()
-                            && let Some((s_name, is_ptr)) = parse_discriminator_schema_target(target)
-                            && let Some(resolved) =
-                                resolve_bundle_schema_target(&s_name, schema_prefix, rename_map, doc)
-                        {
-                            *target_val = Value::String(format_discriminator_schema_target(&resolved, is_ptr));
-                        }
-                    }
-                }
-                if let Some(target_val) = disc.get_mut("defaultMapping")
-                    && let Some(target) = target_val.as_str()
-                    && let Some((s_name, is_ptr)) = parse_discriminator_schema_target(target)
-                    && let Some(resolved) = resolve_bundle_schema_target(&s_name, schema_prefix, rename_map, doc)
-                {
-                    *target_val = Value::String(format_discriminator_schema_target(&resolved, is_ptr));
-                }
-            }
-            for (k, v) in map.iter_mut() {
-                if (handled_discriminator && k == "discriminator") || is_literal_openapi_value_key(k, parent_key) {
-                    continue;
-                }
-                rewrite_bundle_schema_refs_inner(v, schema_prefix, rename_map, doc, next_parent_key(k, parent_key));
-            }
-        }
-        Value::Array(arr) => {
-            if parent_key == Some("examples") {
-                return;
-            }
-            for v in arr {
-                rewrite_bundle_schema_refs_inner(v, schema_prefix, rename_map, doc, None);
-            }
-        }
-        _ => {}
-    }
 }
 
 const MAX_INLINE_REF_DEPTH: u8 = 16;
@@ -2725,518 +2173,6 @@ fn check_unresolved_refs_inner(
         _ => {}
     }
 }
-const COMBINED_ROUTE_METHODS: &[&str] = &["get", "put", "post", "delete", "patch"];
-const STRIPPED_TWIN_OP_KEYS: &[&str] = &[
-    "x-fern-sdk-group-name",
-    "x-fern-sdk-method-name",
-    "x-fern-sdk-name",
-    "x-fern-sdk-aliases",
-    "x-forge-group-name",
-    "x-forge-method-name",
-    "x-forge-aliases",
-];
-
-fn rewrite_account_zone_doc(s: &str) -> String {
-    let stripped = s.replace(" at the account level", "");
-    let bytes = stripped.as_bytes();
-    let mut out = String::with_capacity(stripped.len() + 16);
-    let mut i = 0;
-    while i < bytes.len() {
-        if i + 7 <= bytes.len()
-            && stripped.is_char_boundary(i)
-            && stripped.is_char_boundary(i + 7)
-            && stripped[i..i + 7].eq_ignore_ascii_case("account")
-        {
-            out.push_str("account or zone");
-            i += 7;
-        } else {
-            let ch = stripped[i..].chars().next().unwrap();
-            out.push(ch);
-            i += ch.len_utf8();
-        }
-    }
-    out
-}
-
-fn resolve_local_parameter_obj(doc: &FastOpenApiDoc, param: &Value) -> Option<Map<String, Value>> {
-    let obj = param.as_object()?;
-    if let Some(r) = obj.get("$ref").and_then(Value::as_str) {
-        let raw_name = r.strip_prefix("#/components/parameters/")?;
-        let name = unescape_ptr(raw_name);
-        let params_raw = doc.components.as_ref()?.parameters.as_ref()?;
-        let params_map: Map<String, Value> = serde_json::from_str(params_raw.get()).ok()?;
-        return params_map.get(&name)?.as_object().cloned();
-    }
-    Some(obj.clone())
-}
-
-fn rename_account_params_for_combined(doc: &FastOpenApiDoc, params_val: &mut Value, account_id: &str) {
-    let Some(arr) = params_val.as_array_mut() else {
-        return;
-    };
-    if account_id.is_empty() {
-        return;
-    }
-    for item in arr.iter_mut() {
-        let Some(mut resolved) = resolve_local_parameter_obj(doc, item) else {
-            continue;
-        };
-        if resolved.get("name").and_then(Value::as_str) == Some(account_id)
-            && resolved.get("in").and_then(Value::as_str) == Some("path")
-        {
-            resolved.insert("name".to_owned(), Value::String("account_or_zone_id".to_owned()));
-            resolved.insert(
-                "description".to_owned(),
-                Value::String("The account ID or zone ID, as selected by ${account_or_zone}.".to_owned()),
-            );
-            *item = Value::Object(resolved);
-        }
-    }
-}
-
-fn build_account_or_zone_selector_param() -> Value {
-    serde_json::json!({
-        "name": "account_or_zone",
-        "in": "path",
-        "description": "Whether ${account_or_zone} is an account ID (`accounts`) or a zone ID (`zones`).",
-        "schema": { "type": "string", "enum": ["accounts", "zones"] },
-        "required": true,
-        "allowEmptyValue": false,
-    })
-}
-
-fn strip_and_skip_twin_methods(path_obj: &mut Map<String, Value>, methods: &[&str]) -> bool {
-    let mut changed = false;
-    for &m in methods {
-        if let Some(Value::Object(op)) = path_obj.get_mut(m) {
-            for &k in STRIPPED_TWIN_OP_KEYS {
-                op.remove(k);
-            }
-            op.insert("x-fern-ignore".to_owned(), Value::Bool(true));
-            op.insert("x-forge-skip".to_owned(), Value::Bool(true));
-            changed = true;
-        }
-    }
-    changed
-}
-
-fn restore_twin_op_from_combined(op_obj: &mut Map<String, Value>, comb_op: Option<&Map<String, Value>>) -> bool {
-    if op_obj.get("x-forge-skip").and_then(Value::as_bool) != Some(true) {
-        return false;
-    }
-    op_obj.remove("x-forge-skip");
-    if op_obj.get("x-fern-availability").and_then(Value::as_str) != Some("deprecated") {
-        op_obj.remove("x-fern-ignore");
-    }
-    if let Some(comb_op) = comb_op {
-        for &k in STRIPPED_TWIN_OP_KEYS {
-            if !op_obj.contains_key(k)
-                && let Some(val) = comb_op.get(k)
-            {
-                op_obj.insert(k.to_owned(), val.clone());
-            }
-        }
-    }
-    true
-}
-
-fn restore_twin_path_metadata_from_merged(
-    paths: &BTreeMap<String, SharedRawValue>,
-    path_key: &str,
-    path_val: &mut Value,
-) {
-    if let Some(merged_key) = merged_account_zone_counterpart_path(path_key)
-        && let Some(merged_rv) = paths.get(&merged_key)
-        && let Ok(merged_obj) = serde_json::from_str::<Map<String, Value>>(merged_rv.get())
-        && let Some(path_obj) = path_val.as_object_mut()
-    {
-        for &m in COMBINED_ROUTE_METHODS {
-            if let Some(Value::Object(op_obj)) = path_obj.get_mut(m)
-                && let Some(Value::Object(comb_op)) = merged_obj.get(m)
-            {
-                restore_twin_op_from_combined(op_obj, Some(comb_op));
-            }
-        }
-    }
-}
-fn synthesize_combined_path_item(
-    doc: &FastOpenApiDoc,
-    account_item: &Map<String, Value>,
-    account_id: &str,
-    combined_path: &str,
-    base_combined: Option<Map<String, Value>>,
-    baseline_account_item: Option<&Map<String, Value>>,
-) -> (Map<String, Value>, Vec<String>) {
-    let mut combined_item = base_combined.unwrap_or_default();
-    if let Some(base_acc) = baseline_account_item {
-        for &m in COMBINED_ROUTE_METHODS {
-            if let Some(bop) = base_acc.get(m).and_then(Value::as_object) {
-                let base_is_precombined_stub = combined_item.get(m).is_some()
-                    && (bop.get("x-fern-ignore").and_then(Value::as_bool) == Some(true)
-                        || bop.get("x-forge-skip").and_then(Value::as_bool) == Some(true));
-                let orig_is_skip_stub = account_item.get(m).and_then(Value::as_object).is_some_and(|op| {
-                    op.get("x-forge-skip").and_then(Value::as_bool) == Some(true)
-                        || op.get("x-fern-ignore").and_then(Value::as_bool) == Some(true)
-                });
-                if !base_is_precombined_stub || !orig_is_skip_stub {
-                    combined_item.remove(m);
-                }
-            }
-        }
-    }
-    for (k, v) in account_item {
-        if HTTP_METHODS.contains(&k.as_str()) {
-            continue;
-        }
-        combined_item.insert(k.clone(), v.clone());
-    }
-    if let Some(Value::String(desc)) = combined_item.get("description").cloned() {
-        combined_item.insert("description".to_owned(), Value::String(rewrite_account_zone_doc(&desc)));
-    }
-    if let Some(params) = combined_item.get_mut("parameters") {
-        rename_account_params_for_combined(doc, params, account_id);
-    }
-    let op_id_path = combined_path.replace('{', "").replace('}', "").replace('/', "_");
-    let mut synthesized_methods = Vec::new();
-    for &m in COMBINED_ROUTE_METHODS {
-        let Some(Value::Object(orig_op)) = account_item.get(m) else {
-            continue;
-        };
-        let orig_is_ignored_stub = orig_op.get("x-forge-skip").and_then(Value::as_bool) == Some(true)
-            || (orig_op.get("x-fern-ignore").and_then(Value::as_bool) == Some(true)
-                && baseline_account_item
-                    .and_then(|ba| ba.get(m))
-                    .and_then(Value::as_object)
-                    .is_some_and(|bop| {
-                        bop.get("x-fern-ignore").and_then(Value::as_bool) == Some(true)
-                            || bop.get("x-forge-skip").and_then(Value::as_bool) == Some(true)
-                    }));
-        if orig_is_ignored_stub
-            && combined_item
-                .get(m)
-                .and_then(Value::as_object)
-                .is_some_and(|cop| cop.get("x-fern-ignore").and_then(Value::as_bool) != Some(true))
-        {
-            continue;
-        }
-        let mut op = orig_op.clone();
-        if let Some(Value::String(desc)) = op.get("description").cloned() {
-            op.insert("description".to_owned(), Value::String(rewrite_account_zone_doc(&desc)));
-        }
-        if let Some(Value::String(sum)) = op.get("summary").cloned() {
-            op.insert("summary".to_owned(), Value::String(rewrite_account_zone_doc(&sum)));
-        }
-        let mut params_val = op
-            .get("parameters")
-            .filter(|v| v.is_array())
-            .cloned()
-            .unwrap_or_else(|| Value::Array(Vec::new()));
-        rename_account_params_for_combined(doc, &mut params_val, account_id);
-        if let Some(arr) = params_val.as_array_mut() {
-            arr.insert(0, build_account_or_zone_selector_param());
-        }
-        op.insert("parameters".to_owned(), params_val);
-        op.insert(
-            "operationId".to_owned(),
-            Value::String(format!("generated:{m}:{op_id_path}")),
-        );
-        op.insert("x-stainless-skip".to_owned(), Value::Bool(true));
-        if let Some(Value::Object(responses)) = op.get_mut("responses") {
-            for resp_val in responses.values_mut() {
-                if let Some(resp_obj) = resp_val.as_object_mut()
-                    && let Some(Value::String(rdesc)) = resp_obj.get("description").cloned()
-                {
-                    resp_obj.insert(
-                        "description".to_owned(),
-                        Value::String(rewrite_account_zone_doc(&rdesc)),
-                    );
-                }
-            }
-        }
-        combined_item.insert(m.to_owned(), Value::Object(op));
-        synthesized_methods.push(m.to_owned());
-    }
-    (combined_item, synthesized_methods)
-}
-
-fn find_doc_twin_path(
-    paths: &BTreeMap<String, SharedRawValue>,
-    is_zone: bool,
-    target_subpath: &str,
-) -> Option<(String, String)> {
-    let prefix = if is_zone { "/zones/{" } else { "/accounts/{" };
-    for k in paths.range(prefix.to_owned()..).map(|(k, _)| k) {
-        if !k.starts_with(prefix) {
-            break;
-        }
-        if let Some((z, param_id, subpath)) = parse_account_or_zone_subpath(k)
-            && z == is_zone
-            && subpath == target_subpath
-        {
-            return Some((k.clone(), param_id.to_owned()));
-        }
-    }
-    None
-}
-
-fn apply_account_zone_route_combination(
-    baseline: &BaselineState,
-    doc: &mut FastOpenApiDoc,
-    patched_paths: &mut Vec<(String, Value)>,
-    removed_paths: &mut HashSet<String>,
-    superseded_merged_ops: &mut HashSet<(String, String)>,
-    synthesized_op_sources: &mut HashMap<(String, String), String>,
-    synthesized_combined_paths: &mut HashSet<String>,
-    additive_only: bool,
-) -> Result<(), String> {
-    let mut touched_subpaths: Vec<String> = Vec::new();
-    let mut seen_subpaths: HashSet<String> = HashSet::new();
-    for (p, _) in patched_paths.iter() {
-        if let Some((_, _, subpath)) = parse_account_or_zone_subpath(p)
-            && seen_subpaths.insert(subpath.to_owned())
-        {
-            touched_subpaths.push(subpath.to_owned());
-        }
-    }
-    let mut removed_snapshot: Vec<String> = removed_paths.iter().cloned().collect();
-    removed_snapshot.sort();
-    for p in &removed_snapshot {
-        if let Some((_, _, subpath)) = parse_account_or_zone_subpath(p)
-            && seen_subpaths.insert(subpath.to_owned())
-        {
-            touched_subpaths.push(subpath.to_owned());
-        }
-    }
-    if touched_subpaths.is_empty() {
-        return Ok(());
-    }
-
-    for subpath in touched_subpaths {
-        let combined_path = format!("/{{account_or_zone}}/{{account_or_zone_id}}/{subpath}");
-        let explicit_combined_in_patch = patched_paths.iter().any(|(k, _)| k == &combined_path);
-
-        let patch_acc_idx = patched_paths
-            .iter()
-            .position(|(k, _)| parse_account_or_zone_subpath(k).is_some_and(|(z, _, sp)| !z && sp == subpath));
-        let patch_zone_idx = patched_paths
-            .iter()
-            .position(|(k, _)| parse_account_or_zone_subpath(k).is_some_and(|(z, _, sp)| z && sp == subpath));
-
-        let doc_acc = if !additive_only && patch_acc_idx.is_none() {
-            find_doc_twin_path(&doc.paths, false, &subpath)
-        } else {
-            None
-        };
-        let doc_zone = if !additive_only && patch_zone_idx.is_none() {
-            find_doc_twin_path(&doc.paths, true, &subpath)
-        } else {
-            None
-        };
-
-        let acc_exists = patch_acc_idx.is_some() || doc_acc.is_some();
-        let zone_exists = patch_zone_idx.is_some() || doc_zone.is_some();
-
-        if acc_exists && zone_exists {
-            if !explicit_combined_in_patch {
-                let mut combined_methods: Vec<&'static str> = Vec::new();
-                if let Some(acc_idx) = patch_acc_idx {
-                    let acc_path = patched_paths[acc_idx].0.clone();
-                    let acc_id = parse_account_or_zone_subpath(&acc_path)
-                        .map(|(_, id, _)| id.to_owned())
-                        .unwrap_or_else(|| "account_id".to_owned());
-                    if let Some(acc_obj) = patched_paths[acc_idx].1.as_object().cloned() {
-                        combined_methods = COMBINED_ROUTE_METHODS
-                            .iter()
-                            .copied()
-                            .filter(|&m| acc_obj.get(m).and_then(Value::as_object).is_some())
-                            .collect();
-                        let base_combined = doc
-                            .paths
-                            .get(&combined_path)
-                            .and_then(|rv| serde_json::from_str::<Map<String, Value>>(rv.get()).ok());
-                        let base_acc = find_doc_twin_path(&baseline.raw_doc.paths, false, &subpath)
-                            .and_then(|(bk, _)| baseline.raw_doc.paths.get(&bk))
-                            .and_then(|rv| serde_json::from_str::<Map<String, Value>>(rv.get()).ok());
-                        let (combined_item, synth_methods) = synthesize_combined_path_item(
-                            doc,
-                            &acc_obj,
-                            &acc_id,
-                            &combined_path,
-                            base_combined,
-                            base_acc.as_ref(),
-                        );
-                        let has_any_op = HTTP_METHODS.iter().any(|&m| combined_item.get(m).is_some());
-                        if has_any_op {
-                            for m in synth_methods {
-                                synthesized_op_sources.insert((combined_path.clone(), m), acc_path.clone());
-                            }
-                            synthesized_combined_paths.insert(combined_path.clone());
-                            removed_paths.remove(&combined_path);
-                            patched_paths.push((combined_path.clone(), Value::Object(combined_item)));
-                        } else if doc.paths.remove(&combined_path).is_some() {
-                            removed_paths.insert(combined_path.clone());
-                        }
-                    }
-                } else if let Some((acc_path, acc_id)) = &doc_acc
-                    && let Some(acc_rv) = doc.paths.get(acc_path)
-                    && let Ok(acc_obj) = serde_json::from_str::<Map<String, Value>>(acc_rv.get())
-                {
-                    combined_methods = COMBINED_ROUTE_METHODS
-                        .iter()
-                        .copied()
-                        .filter(|&m| acc_obj.get(m).and_then(Value::as_object).is_some())
-                        .collect();
-                    if !doc.paths.contains_key(&combined_path) {
-                        let (combined_item, synth_methods) =
-                            synthesize_combined_path_item(doc, &acc_obj, acc_id, &combined_path, None, None);
-                        if HTTP_METHODS.iter().any(|&m| combined_item.get(m).is_some()) {
-                            if let Some(z_idx) = patch_zone_idx {
-                                let zone_src = patched_paths[z_idx].0.clone();
-                                for m in synth_methods {
-                                    synthesized_op_sources.insert((combined_path.clone(), m), zone_src.clone());
-                                }
-                            }
-                            synthesized_combined_paths.insert(combined_path.clone());
-                            removed_paths.remove(&combined_path);
-                            patched_paths.push((combined_path.clone(), Value::Object(combined_item)));
-                        }
-                    }
-                }
-
-                if !combined_methods.is_empty() {
-                    if let Some(acc_idx) = patch_acc_idx {
-                        let acc_key = patched_paths[acc_idx].0.clone();
-                        for &m in &combined_methods {
-                            superseded_merged_ops.insert((acc_key.clone(), m.to_owned()));
-                        }
-                        if let Some(acc_obj) = patched_paths[acc_idx].1.as_object_mut() {
-                            strip_and_skip_twin_methods(acc_obj, &combined_methods);
-                        }
-                    } else if let Some((acc_path, _)) = &doc_acc {
-                        for &m in &combined_methods {
-                            superseded_merged_ops.insert((acc_path.clone(), m.to_owned()));
-                        }
-                        if let Some(acc_rv) = doc.paths.get(acc_path).cloned()
-                            && let Ok(mut acc_obj) = serde_json::from_str::<Map<String, Value>>(acc_rv.get())
-                            && strip_and_skip_twin_methods(&mut acc_obj, &combined_methods)
-                        {
-                            let s = serde_json::to_string(&acc_obj)
-                                .map_err(|e| format!("Failed to serialize twin path {acc_path}: {e}"))?;
-                            let rv = SharedRawValue::from_string(s)
-                                .map_err(|e| format!("Failed to wrap twin path {acc_path}: {e}"))?;
-                            doc.paths.insert(acc_path.clone(), rv);
-                        }
-                    }
-
-                    if let Some(zone_idx) = patch_zone_idx {
-                        let zone_key = patched_paths[zone_idx].0.clone();
-                        for &m in &combined_methods {
-                            superseded_merged_ops.insert((zone_key.clone(), m.to_owned()));
-                        }
-                        if let Some(zone_obj) = patched_paths[zone_idx].1.as_object_mut() {
-                            strip_and_skip_twin_methods(zone_obj, &combined_methods);
-                        }
-                    } else if let Some((zone_path, _)) = &doc_zone {
-                        for &m in &combined_methods {
-                            superseded_merged_ops.insert((zone_path.clone(), m.to_owned()));
-                        }
-                        if let Some(zone_rv) = doc.paths.get(zone_path).cloned()
-                            && let Ok(mut zone_obj) = serde_json::from_str::<Map<String, Value>>(zone_rv.get())
-                            && strip_and_skip_twin_methods(&mut zone_obj, &combined_methods)
-                        {
-                            let s = serde_json::to_string(&zone_obj)
-                                .map_err(|e| format!("Failed to serialize twin path {zone_path}: {e}"))?;
-                            let rv = SharedRawValue::from_string(s)
-                                .map_err(|e| format!("Failed to wrap twin path {zone_path}: {e}"))?;
-                            doc.paths.insert(zone_path.clone(), rv);
-                        }
-                    }
-                }
-            }
-        } else if !explicit_combined_in_patch {
-            let twin_was_removed = removed_paths
-                .iter()
-                .any(|rp| parse_account_or_zone_subpath(rp).is_some_and(|(_, _, sp)| sp == subpath));
-            if twin_was_removed
-                && let Some(combined_rv) = doc.paths.get(&combined_path).cloned()
-                && let Ok(mut combined_obj) = serde_json::from_str::<Map<String, Value>>(combined_rv.get())
-            {
-                let base_acc = find_doc_twin_path(&baseline.raw_doc.paths, false, &subpath)
-                    .and_then(|(bk, _)| baseline.raw_doc.paths.get(&bk))
-                    .and_then(|rv| serde_json::from_str::<Map<String, Value>>(rv.get()).ok());
-
-                if patch_acc_idx.is_none()
-                    && let Some((acc_path, _)) = &doc_acc
-                    && let Some(acc_rv) = doc.paths.get(acc_path).cloned()
-                    && let Ok(mut acc_obj) = serde_json::from_str::<Map<String, Value>>(acc_rv.get())
-                {
-                    let mut changed = false;
-                    for &m in COMBINED_ROUTE_METHODS {
-                        if let Some(Value::Object(acc_op)) = acc_obj.get_mut(m)
-                            && restore_twin_op_from_combined(acc_op, combined_obj.get(m).and_then(Value::as_object))
-                        {
-                            changed = true;
-                        }
-                    }
-                    if changed {
-                        let s = serde_json::to_string(&acc_obj)
-                            .map_err(|e| format!("Failed to serialize unmerged path {acc_path}: {e}"))?;
-                        let rv = SharedRawValue::from_string(s)
-                            .map_err(|e| format!("Failed to wrap unmerged path {acc_path}: {e}"))?;
-                        doc.paths.insert(acc_path.clone(), rv);
-                        synthesized_combined_paths.insert(acc_path.clone());
-                        patched_paths.push((acc_path.clone(), Value::Object(acc_obj)));
-                    }
-                }
-                if patch_zone_idx.is_none()
-                    && let Some((zone_path, _)) = &doc_zone
-                    && let Some(zone_rv) = doc.paths.get(zone_path).cloned()
-                    && let Ok(mut zone_obj) = serde_json::from_str::<Map<String, Value>>(zone_rv.get())
-                {
-                    let mut changed = false;
-                    for &m in COMBINED_ROUTE_METHODS {
-                        if let Some(Value::Object(zone_op)) = zone_obj.get_mut(m)
-                            && restore_twin_op_from_combined(zone_op, combined_obj.get(m).and_then(Value::as_object))
-                        {
-                            changed = true;
-                        }
-                    }
-                    if changed {
-                        let s = serde_json::to_string(&zone_obj)
-                            .map_err(|e| format!("Failed to serialize unmerged path {zone_path}: {e}"))?;
-                        let rv = SharedRawValue::from_string(s)
-                            .map_err(|e| format!("Failed to wrap unmerged path {zone_path}: {e}"))?;
-                        doc.paths.insert(zone_path.clone(), rv);
-                        synthesized_combined_paths.insert(zone_path.clone());
-                        patched_paths.push((zone_path.clone(), Value::Object(zone_obj)));
-                    }
-                }
-                let mut modified = false;
-                for &m in COMBINED_ROUTE_METHODS {
-                    let from_twin = base_acc
-                        .as_ref()
-                        .is_none_or(|ba| ba.get(m).and_then(Value::as_object).is_some());
-                    if from_twin && combined_obj.remove(m).is_some() {
-                        superseded_merged_ops.insert((combined_path.clone(), m.to_owned()));
-                        modified = true;
-                    }
-                }
-                let has_remaining_ops = HTTP_METHODS.iter().any(|&m| combined_obj.contains_key(m));
-                if !has_remaining_ops {
-                    doc.paths.remove(&combined_path);
-                    removed_paths.insert(combined_path);
-                } else if modified {
-                    let s = serde_json::to_string(&combined_obj)
-                        .map_err(|e| format!("Failed to serialize combined path {combined_path}: {e}"))?;
-                    let rv = SharedRawValue::from_string(s)
-                        .map_err(|e| format!("Failed to wrap combined path {combined_path}: {e}"))?;
-                    doc.paths.insert(combined_path, rv);
-                }
-            }
-        }
-    }
-    Ok(())
-}
 
 fn check_patch_diagnostics(
     baseline: &BaselineState,
@@ -3244,8 +2180,6 @@ fn check_patch_diagnostics(
     patched_schemas: &[(String, Value)],
     removed_paths: &HashSet<String>,
     removed_schemas: &HashSet<String>,
-    superseded_merged_ops: &HashSet<(String, String)>,
-    synthesized_op_sources: &HashMap<(String, String), String>,
     additive_only: bool,
     diagnostics: &mut Vec<ArenaDiagnostic>,
 ) {
@@ -3260,18 +2194,10 @@ fn check_patch_diagnostics(
             continue;
         };
         for &m in HTTP_METHODS {
-            let Some(op_val) = path_obj.get(m) else {
+            let Some(op_obj) = path_obj.get(m).and_then(Value::as_object) else {
                 continue;
             };
-            let Some(op_obj) = op_val.as_object() else {
-                continue;
-            };
-            let effective_ptr_path = synthesized_op_sources
-                .get(&(path_key.clone(), m.to_owned()))
-                .map(String::as_str)
-                .unwrap_or(path_key.as_str());
-            let op_ptr = format!("/paths/{}/{}", escape_ptr(effective_ptr_path), m);
-
+            let op_ptr = format!("/paths/{}/{}", escape_ptr(path_key), m);
             let ignored = op_obj
                 .get("x-forge-skip")
                 .or_else(|| op_obj.get("x-fern-ignore"))
@@ -3303,38 +2229,19 @@ fn check_patch_diagnostics(
                 let key = (route.group_norm.clone(), route.method_norm.clone());
                 // Check against other operations in the same patch / standalone spec
                 if let Some((prev_path, prev_m)) = seen_patch_methods.get(&key) {
-                    let is_twin = is_account_zone_twin_pair(m, path_key, prev_m, prev_path);
                     diagnostics.push(ArenaDiagnostic {
-                          severity: if is_twin {
-                              DiagnosticSeverity::Info
-                          } else {
-                              DiagnosticSeverity::Error
-                          },
-                          code: "SDK_METHOD_CONFLICT".to_owned(),
-                          message: if is_twin {
-                              format!(
-                                  "forge/no-duplicate-method-name: {} {} ({method_label}) pairs with {} {} (Account/Zone twin pair).",
-                                  m.to_uppercase(),
-                                  path_key,
-                                  prev_m.to_uppercase(),
-                                  prev_path
-                              )
-                          } else {
-                              format!(
-                                  "forge/no-duplicate-method-name: {} {} ({method_label}) normalizes to the same SDK method as {} {}.",
-                                  m.to_uppercase(),
-                                  path_key,
-                                  prev_m.to_uppercase(),
-                                  prev_path
-                              )
-                          },
-                          json_pointer: format!("{op_ptr}/{}", route.method_ptr_suffix),
-                          related_pointer: format!(
-                              "/paths/{}/{}",
-                              escape_ptr(prev_path),
-                              prev_m
-                          ),
-                      });
+                        code: "SDK_METHOD_CONFLICT".to_owned(),
+                        severity: DiagnosticSeverity::Error,
+                        message: format!(
+                            "`forge/no-duplicate-method-name`: {} {} ({method_label}) normalizes to the same SDK method as {} {}.",
+                            m.to_uppercase(),
+                            path_key,
+                            prev_m.to_uppercase(),
+                            prev_path
+                        ),
+                        json_pointer: format!("{op_ptr}/{}", route.method_ptr_suffix),
+                        related_pointer: format!("/paths/{}/{}", escape_ptr(prev_path), prev_m),
+                    });
                 } else {
                     seen_patch_methods.insert(key.clone(), (path_key.clone(), m.to_owned()));
                 }
@@ -3345,44 +2252,23 @@ fn check_patch_diagnostics(
                         let existing = &baseline.operations[idx];
                         if (!additive_only && patched_path_set.contains(existing.path.as_str()))
                             || removed_paths.contains(existing.path.as_str())
-                            || superseded_merged_ops.contains(&(existing.path.clone(), existing.method.clone()))
                         {
                             continue;
                         }
                         let existing_label = format_sdk_method_label(&existing.group_display, &existing.method_raw);
-                        let is_twin =
-                            !additive_only && is_account_zone_twin_pair(m, path_key, &existing.method, &existing.path);
                         diagnostics.push(ArenaDiagnostic {
-                              severity: if is_twin {
-                                  DiagnosticSeverity::Info
-                              } else {
-                                  DiagnosticSeverity::Error
-                              },
-                              code: "SDK_METHOD_CONFLICT".to_owned(),
-                              message: if is_twin {
-                                  format!(
-                                      "forge/no-duplicate-method-name: {} {} ({method_label}) pairs with existing baseline operation {} {} ({existing_label}) (Account/Zone twin pair).",
-                                      m.to_uppercase(),
-                                      path_key,
-                                      existing.method.to_uppercase(),
-                                      existing.path
-                                  )
-                              } else {
-                                  format!(
-                                      "forge/no-duplicate-method-name: {} {} ({method_label}) collides with existing baseline operation {} {} ({existing_label}).",
-                                      m.to_uppercase(),
-                                      path_key,
-                                      existing.method.to_uppercase(),
-                                      existing.path
-                                  )
-                              },
-                              json_pointer: format!("{op_ptr}/{}", route.method_ptr_suffix),
-                              related_pointer: format!(
-                                  "/paths/{}/{}",
-                                  escape_ptr(&existing.path),
-                                  existing.method
-                              ),
-                          });
+                            code: "SDK_METHOD_CONFLICT".to_owned(),
+                            severity: DiagnosticSeverity::Error,
+                            message: format!(
+                                "`forge/no-duplicate-method-name`: {} {} ({method_label}) collides with existing baseline operation {} {} ({existing_label}).",
+                                m.to_uppercase(),
+                                path_key,
+                                existing.method.to_uppercase(),
+                                existing.path
+                            ),
+                            json_pointer: format!("{op_ptr}/{}", route.method_ptr_suffix),
+                            related_pointer: format!("/paths/{}/{}", escape_ptr(&existing.path), existing.method),
+                        });
                     }
                 }
             }
@@ -3678,8 +2564,6 @@ fn collect_full_spec_diagnostics(spec_val: &Value, spec_json: &str, diagnostics:
         &full_schemas,
         &HashSet::new(),
         &HashSet::new(),
-        &HashSet::new(),
-        &HashMap::new(),
         false,
         diagnostics,
     );
@@ -3779,14 +2663,8 @@ pub fn extract_baseline_counterpart_json(baseline: &BaselineState, patch_str: &s
         return None;
     }
 
-    let public_prefix = patch_obj
-        .get("info")
-        .and_then(Value::as_object)
-        .and_then(|i| i.get("x-public-prefix"))
-        .and_then(Value::as_str)
-        .or_else(|| patch_obj.get("x-public-prefix").and_then(Value::as_str))
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let hint = hint_str.trim();
+
     // Build reverse replacement maps (`new_key -> old_key`) from `x-forge-replace-*` and `hint_str`
     let mut rev_paths: HashMap<String, String> = HashMap::new();
     let mut rev_schemas: HashMap<String, String> = HashMap::new();
@@ -3804,53 +2682,32 @@ pub fn extract_baseline_counterpart_json(baseline: &BaselineState, patch_str: &s
             }
         }
     }
-    for part in hint_str
-        .split('|')
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != "+")
-    {
-        if let Some((old_item, new_item)) = part.split_once("->") {
-            if old_item.starts_with('/') {
-                rev_paths.insert(new_item.trim().to_owned(), old_item.trim().to_owned());
-            } else {
-                rev_schemas.insert(new_item.trim().to_owned(), old_item.trim().to_owned());
+    if !hint.is_empty() && hint != "+" {
+        for dir in hint.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some((old_item, new_item)) = dir.split_once("->") {
+                if old_item.starts_with('/') {
+                    rev_paths.insert(new_item.trim().to_owned(), old_item.trim().to_owned());
+                } else {
+                    rev_schemas.insert(new_item.trim().to_owned(), old_item.trim().to_owned());
+                }
             }
         }
     }
 
     let resolve_baseline_path = |k: &str| -> Option<Value> {
         let lookup_key = rev_paths.get(k).map(String::as_str).unwrap_or(k);
-        if let Some(rv) = baseline.raw_doc.paths.get(lookup_key) {
-            let mut path_val: Value = serde_json::from_str(rv.get()).ok()?;
-            restore_twin_path_metadata_from_merged(&baseline.raw_doc.paths, lookup_key, &mut path_val);
-            return Some(path_val);
-        }
-        None
+        let rv = baseline.raw_doc.paths.get(lookup_key)?;
+        serde_json::from_str(rv.get()).ok()
     };
 
     let resolve_baseline_schema = |k: &str| -> Option<Value> {
-        let comp = baseline.raw_doc.components.as_ref()?;
         let lookup_key = rev_schemas.get(k).map(String::as_str).unwrap_or(k);
-        if let Some(pfx) = public_prefix {
-            let schema_prefix = format!("{pfx}_");
-            if let Some(prefixed_key) = find_existing_prefixed_schema_key(&comp.schemas, &schema_prefix, lookup_key)
-                && let Some(rv) = comp.schemas.get(&prefixed_key)
-            {
-                let mut v: Value = serde_json::from_str(rv.get()).ok()?;
-                unprefix_schema_refs(&mut v, &schema_prefix);
-                if pfx.contains('-') {
-                    unprefix_schema_refs(&mut v, &format!("{}_", pfx.replace('-', "_")));
-                }
-                return Some(v);
-            }
-        }
-        if let Some(rv) = comp.schemas.get(lookup_key) {
-            return serde_json::from_str(rv.get()).ok();
-        }
-        None
+        let comp = baseline.raw_doc.components.as_ref()?;
+        let rv = comp.schemas.get(lookup_key)?;
+        serde_json::from_str(rv.get()).ok()
     };
 
-    // Case 1: Service bundle or partial OpenAPI object (`paths`, `components`, `x-forge-commands`, or `openapi` + `info`)
+    // Case 1: Partial or full OpenAPI object (`paths`, `components`, `x-forge-commands`, or `openapi` + `info`)
     if patch_obj.contains_key("paths")
         || patch_obj.contains_key("components")
         || patch_obj.contains_key("x-forge-commands")
@@ -3859,120 +2716,95 @@ pub fn extract_baseline_counterpart_json(baseline: &BaselineState, patch_str: &s
         || patch_obj.contains_key("x-forge-delete-commands")
         || patch_obj.contains_key("x-forge-replace-paths")
         || patch_obj.contains_key("x-forge-replace-schemas")
-        || (patch_obj.contains_key("info") && (patch_obj.contains_key("openapi") || public_prefix.is_none()))
+        || (patch_obj.contains_key("info") && patch_obj.contains_key("openapi"))
     {
         let mut base_mirror = Map::new();
-        let base_info = baseline
-            .raw_doc
-            .info
-            .as_ref()
-            .and_then(|rv| serde_json::from_str::<Value>(rv.get()).ok());
-        let use_same_doc_meta = base_info.as_ref().is_some_and(|bi| {
-            public_prefix.is_none() || bi.get("x-public-prefix").and_then(Value::as_str).map(str::trim) == public_prefix
-        });
         for (top_k, top_v) in patch_obj {
-            if top_k == "paths"
-                && let Some(p_map) = top_v.as_object()
-            {
-                let mut base_paths = Map::new();
-                for p_key in p_map.keys() {
-                    if let Some(mut bv) = resolve_baseline_path(p_key) {
-                        if let Some(pfx) = public_prefix {
-                            unprefix_schema_refs(&mut bv, &format!("{pfx}_"));
-                            if pfx.contains('-') {
-                                unprefix_schema_refs(&mut bv, &format!("{}_", pfx.replace('-', "_")));
-                            }
+            if top_k == "paths" {
+                if let Some(p_map) = top_v.as_object() {
+                    let mut base_paths = Map::new();
+                    for p_key in p_map.keys() {
+                        if let Some(bv) = resolve_baseline_path(p_key) {
+                            base_paths.insert(p_key.clone(), bv);
                         }
-                        base_paths.insert(p_key.clone(), bv);
                     }
+                    base_mirror.insert("paths".to_owned(), Value::Object(base_paths));
                 }
-                base_mirror.insert("paths".to_owned(), Value::Object(base_paths));
-            } else if top_k == "components"
-                && let Some(c_map) = top_v.as_object()
-            {
-                let mut base_comp = Map::new();
-                for (ck, cv) in c_map {
-                    if ck == "schemas"
-                        && let Some(s_map) = cv.as_object()
-                    {
-                        let mut base_schemas = Map::new();
-                        for s_key in s_map.keys() {
-                            if let Some(bv) = resolve_baseline_schema(s_key) {
-                                base_schemas.insert(s_key.clone(), bv);
-                            }
-                        }
-                        base_comp.insert("schemas".to_owned(), Value::Object(base_schemas));
-                    } else {
-                        base_comp.insert(ck.clone(), cv.clone());
-                    }
-                }
-                base_mirror.insert("components".to_owned(), Value::Object(base_comp));
-            } else if top_k == "x-forge-commands"
-                && let Some(cmd_map) = top_v.as_object()
-            {
-                let mut base_cmds = Map::new();
-                if let Some(raw_cmds) = &baseline.raw_doc.commands {
-                    for (cmd_key, patch_cmd_val) in cmd_map {
-                        if let Some(tb) = resolve_command_value(raw_cmds, cmd_key)
-                            && let Some(mirrored) = mirror_command_patch(&tb, patch_cmd_val)
+            } else if top_k == "components" {
+                if let Some(c_map) = top_v.as_object() {
+                    let mut base_comp = Map::new();
+                    for (ck, cv) in c_map {
+                        if ck == "schemas"
+                            && let Some(s_map) = cv.as_object()
                         {
-                            base_cmds.insert(cmd_key.clone(), mirrored);
+                            let mut base_schemas = Map::new();
+                            for s_key in s_map.keys() {
+                                if let Some(bv) = resolve_baseline_schema(s_key) {
+                                    base_schemas.insert(s_key.clone(), bv);
+                                }
+                            }
+                            base_comp.insert("schemas".to_owned(), Value::Object(base_schemas));
+                        } else {
+                            base_comp.insert(ck.clone(), cv.clone());
                         }
                     }
+                    base_mirror.insert("components".to_owned(), Value::Object(base_comp));
                 }
-                base_mirror.insert("x-forge-commands".to_owned(), Value::Object(base_cmds));
+            } else if top_k == "x-forge-commands" {
+                if let Some(cmd_map) = top_v.as_object() {
+                    let mut base_cmds = Map::new();
+                    if let Some(raw_cmds) = &baseline.raw_doc.commands {
+                        for (cmd_key, patch_cmd_val) in cmd_map {
+                            if let Some(tb) = resolve_command_value(raw_cmds, cmd_key)
+                                && let Some(mirrored) = mirror_command_patch(&tb, patch_cmd_val)
+                            {
+                                base_cmds.insert(cmd_key.clone(), mirrored);
+                            }
+                        }
+                    }
+                    base_mirror.insert("x-forge-commands".to_owned(), Value::Object(base_cmds));
+                }
             } else if top_k == "info" {
-                base_mirror.insert(
-                    "info".to_owned(),
-                    if use_same_doc_meta {
-                        base_info.clone().unwrap_or_else(|| top_v.clone())
-                    } else {
-                        top_v.clone()
-                    },
-                );
+                let base_info = baseline
+                    .raw_doc
+                    .info
+                    .as_ref()
+                    .and_then(|rv| serde_json::from_str::<Value>(rv.get()).ok());
+                base_mirror.insert("info".to_owned(), base_info.unwrap_or_else(|| top_v.clone()));
             } else if top_k == "openapi" {
                 let base_ver = baseline
                     .raw_doc
                     .openapi
                     .as_ref()
-                    .and_then(|rv| serde_json::from_str::<Value>(rv.get()).ok())
-                    .unwrap_or_else(|| top_v.clone());
-                base_mirror.insert("openapi".to_owned(), base_ver);
+                    .and_then(|rv| serde_json::from_str::<Value>(rv.get()).ok());
+                base_mirror.insert("openapi".to_owned(), base_ver.unwrap_or_else(|| top_v.clone()));
             } else if !top_k.starts_with("x-forge-") {
-                if use_same_doc_meta {
-                    let base_extra_rv = match top_k.as_str() {
-                        "servers" => baseline.raw_doc.servers.as_ref(),
-                        "webhooks" => baseline.raw_doc.webhooks.as_ref(),
-                        "security" => baseline.raw_doc.security.as_ref(),
-                        "tags" => baseline.raw_doc.tags.as_ref(),
-                        "externalDocs" => baseline.raw_doc.external_docs.as_ref(),
-                        other => baseline.raw_doc.extra.get(other),
-                    };
-                    if let Some(rv) = base_extra_rv
-                        && let Ok(bv) = serde_json::from_str::<Value>(rv.get())
-                    {
-                        base_mirror.insert(top_k.clone(), bv);
-                    }
+                let base_extra_rv = match top_k.as_str() {
+                    "servers" => baseline.raw_doc.servers.as_ref(),
+                    "webhooks" => baseline.raw_doc.webhooks.as_ref(),
+                    "security" => baseline.raw_doc.security.as_ref(),
+                    "tags" => baseline.raw_doc.tags.as_ref(),
+                    "externalDocs" => baseline.raw_doc.external_docs.as_ref(),
+                    other => baseline.raw_doc.extra.get(other),
+                };
+                if let Some(rv) = base_extra_rv
+                    && let Ok(bv) = serde_json::from_str::<Value>(rv.get())
+                {
+                    base_mirror.insert(top_k.clone(), bv);
                 } else {
                     base_mirror.insert(top_k.clone(), top_v.clone());
                 }
             }
         }
         if let Some(del_paths) = patch_obj.get("x-forge-delete-paths").and_then(Value::as_array) {
-            let base_paths = base_mirror
+            let bp = base_mirror
                 .entry("paths".to_owned())
                 .or_insert_with(|| Value::Object(Map::new()));
-            if let Some(bp_map) = base_paths.as_object_mut() {
+            if let Some(bp_map) = bp.as_object_mut() {
                 for dp in del_paths.iter().filter_map(Value::as_str) {
                     if !bp_map.contains_key(dp)
-                        && let Some(mut bv) = resolve_baseline_path(dp)
+                        && let Some(bv) = resolve_baseline_path(dp)
                     {
-                        if let Some(pfx) = public_prefix {
-                            unprefix_schema_refs(&mut bv, &format!("{pfx}_"));
-                            if pfx.contains('-') {
-                                unprefix_schema_refs(&mut bv, &format!("{}_", pfx.replace('-', "_")));
-                            }
-                        }
                         bp_map.insert(dp.to_owned(), bv);
                     }
                 }
@@ -4073,60 +2905,4 @@ pub fn extract_baseline_counterpart_json(baseline: &BaselineState, patch_str: &s
         return serde_json::to_string_pretty(&val).ok();
     }
     None
-}
-
-fn unprefix_schema_refs(val: &mut Value, prefix_underscore: &str) {
-    unprefix_schema_refs_inner(val, prefix_underscore, None);
-}
-
-fn unprefix_schema_refs_inner(val: &mut Value, prefix_underscore: &str, parent_key: Option<&str>) {
-    match val {
-        Value::Object(map) => {
-            if let Some(Value::String(r)) = map.get_mut("$ref")
-                && let Some(s_name) = r.strip_prefix("#/components/schemas/")
-                && let Some(stripped) = s_name.strip_prefix(prefix_underscore)
-            {
-                *r = format!("#/components/schemas/{stripped}");
-            }
-            let mut handled_discriminator = false;
-            if !parent_key.is_some_and(is_openapi_map_container_key)
-                && let Some(Value::Object(disc)) = map.get_mut("discriminator")
-                && disc.get("propertyName").and_then(|v| v.as_str()).is_some()
-            {
-                handled_discriminator = true;
-                if let Some(Value::Object(mapping)) = disc.get_mut("mapping") {
-                    for target_val in mapping.values_mut() {
-                        if let Some(target) = target_val.as_str()
-                            && let Some((s_name, is_ptr)) = parse_discriminator_schema_target(target)
-                            && let Some(stripped) = s_name.strip_prefix(prefix_underscore)
-                        {
-                            *target_val = Value::String(format_discriminator_schema_target(stripped, is_ptr));
-                        }
-                    }
-                }
-                if let Some(target_val) = disc.get_mut("defaultMapping")
-                    && let Some(target) = target_val.as_str()
-                    && let Some((s_name, is_ptr)) = parse_discriminator_schema_target(target)
-                    && let Some(stripped) = s_name.strip_prefix(prefix_underscore)
-                {
-                    *target_val = Value::String(format_discriminator_schema_target(stripped, is_ptr));
-                }
-            }
-            for (k, v) in map.iter_mut() {
-                if (handled_discriminator && k == "discriminator") || is_literal_openapi_value_key(k, parent_key) {
-                    continue;
-                }
-                unprefix_schema_refs_inner(v, prefix_underscore, next_parent_key(k, parent_key));
-            }
-        }
-        Value::Array(arr) => {
-            if parent_key == Some("examples") {
-                return;
-            }
-            for v in arr {
-                unprefix_schema_refs_inner(v, prefix_underscore, None);
-            }
-        }
-        _ => {}
-    }
 }

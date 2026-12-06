@@ -193,13 +193,12 @@ export const FLAG_PATCHED_INTO_BASELINE = 1 << 3;
 export const NODE_KIND_LABELS: Record<number, string> = {
   0: 'None',
   1: 'Full OpenAPI Spec',
-  2: 'Service Bundle (x-public-prefix)',
-  3: 'Partial OpenAPI (paths/schemas/commands)',
-  4: 'Path Item Map',
-  5: 'Single Path Item',
-  6: 'Single Operation',
-  7: 'Schema Map',
-  8: 'Single Schema',
+  2: 'Partial OpenAPI',
+  3: 'Path Item Map',
+  4: 'Single Path Item',
+  5: 'Single Operation',
+  6: 'Schema Map',
+  7: 'Single Schema',
 };
 
 export const GROUP_STRIDE = 13;

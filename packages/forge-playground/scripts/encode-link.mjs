@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 // Generates a shareable `#s=<deflate-raw+base64url>` Forge Playground URL (with optional
 // `?url=` / `?before=&after=` fallback for large specs) or a self-contained static preview
-// directory (`--embed-out <dir>`) for any OpenAPI 3.x specification or diff:
 //   node packages/forge-playground/scripts/encode-link.mjs --spec <openapi.yaml|json>
 //   node packages/forge-playground/scripts/encode-link.mjs --before <v1.yaml|json> --after <v2.yaml|json>
-//   node packages/forge-playground/scripts/encode-link.mjs --patch <patch.yaml|json> [--baseline <cloudflare|none|https://...>]
+//   node packages/forge-playground/scripts/encode-link.mjs --patch <patch.yaml|json> [--baseline <none|https://...>]
 //   node packages/forge-playground/scripts/encode-link.mjs --spec <openapi.yaml|json> --embed-out ./preview-dist
 //
 // Can also be imported programmatically by CI pipelines (e.g. GitHub Actions or GitLab CI)
@@ -402,62 +401,8 @@ function diffObjectMap(beforeMap, afterMap, signatureFn = null) {
   return { changed, replaceMap, deleted: remainingDeleted };
 }
 
-function extractTwinSubpath(pathKey) {
-  if (typeof pathKey !== 'string') {
-    return null;
-  }
-  const m = /^\/(?:accounts|zones)\/\{[^/{}]+\}\/(.+)$/.exec(pathKey);
-  return m ? m[1] : null;
-}
-
-function attachServiceBundleDeleteDirectives(beforeDoc, afterDoc) {
-  const aInfo = afterDoc?.info && typeof afterDoc.info === 'object' ? afterDoc.info : {};
-  const bInfo = beforeDoc?.info && typeof beforeDoc.info === 'object' ? beforeDoc.info : {};
-  const hasPrefix =
-    (typeof aInfo['x-public-prefix'] === 'string' && aInfo['x-public-prefix'].length > 0) ||
-    (typeof bInfo['x-public-prefix'] === 'string' && bInfo['x-public-prefix'].length > 0) ||
-    (typeof afterDoc?.['x-public-prefix'] === 'string' && afterDoc['x-public-prefix'].length > 0) ||
-    (typeof beforeDoc?.['x-public-prefix'] === 'string' && beforeDoc['x-public-prefix'].length > 0);
-  if (!hasPrefix) {
-    return afterDoc;
-  }
-  const bPaths = beforeDoc?.paths && typeof beforeDoc.paths === 'object' ? beforeDoc.paths : {};
-  const aPaths = afterDoc?.paths && typeof afterDoc.paths === 'object' ? afterDoc.paths : {};
-  const bSchemas =
-    beforeDoc?.components?.schemas && typeof beforeDoc.components.schemas === 'object'
-      ? beforeDoc.components.schemas
-      : {};
-  const aSchemas =
-    afterDoc?.components?.schemas && typeof afterDoc.components.schemas === 'object' ? afterDoc.components.schemas : {};
-  const bCmds =
-    beforeDoc?.['x-forge-commands'] && typeof beforeDoc['x-forge-commands'] === 'object'
-      ? beforeDoc['x-forge-commands']
-      : {};
-  const aCmds =
-    afterDoc?.['x-forge-commands'] && typeof afterDoc['x-forge-commands'] === 'object'
-      ? afterDoc['x-forge-commands']
-      : {};
-  const delPaths = Object.keys(bPaths).filter((k) => !Object.hasOwn(aPaths, k));
-  const delSchemas = Object.keys(bSchemas).filter((k) => !Object.hasOwn(aSchemas, k));
-  const { deleted: delCmds } = diffCommandTrees(bCmds, aCmds);
-  if (delPaths.length === 0 && delSchemas.length === 0 && delCmds.length === 0) {
-    return afterDoc;
-  }
-  const merged = { ...afterDoc };
-  if (delPaths.length > 0) {
-    merged['x-forge-delete-paths'] = delPaths;
-  }
-  if (delSchemas.length > 0) {
-    merged['x-forge-delete-schemas'] = delSchemas;
-  }
-  if (delCmds.length > 0) {
-    merged['x-forge-delete-commands'] = delCmds;
-  }
-  return merged;
-}
-
 function hasUnsupportedPatchSections(beforeDoc, afterDoc, hasExtractedDelta = true) {
-  const supportedTop = new Set(['openapi', 'info', 'paths', 'components', 'x-public-prefix', 'x-forge-commands']);
+  const supportedTop = new Set(['openapi', 'info', 'paths', 'components', 'x-forge-commands']);
   const ignoredTop = new Set(['security', 'tags', 'externalDocs', 'webhooks']);
   for (const k of new Set([...Object.keys(beforeDoc ?? {}), ...Object.keys(afterDoc ?? {})])) {
     if (supportedTop.has(k) || ignoredTop.has(k)) {
@@ -471,34 +416,17 @@ function hasUnsupportedPatchSections(beforeDoc, afterDoc, hasExtractedDelta = tr
     beforeDoc?.info && typeof beforeDoc.info === 'object' && !Array.isArray(beforeDoc.info) ? beforeDoc.info : {};
   const aInfo =
     afterDoc?.info && typeof afterDoc.info === 'object' && !Array.isArray(afterDoc.info) ? afterDoc.info : {};
-  const bRawPrefix = bInfo['x-public-prefix'] ?? beforeDoc?.['x-public-prefix'];
-  const aRawPrefix = aInfo['x-public-prefix'] ?? afterDoc?.['x-public-prefix'];
-  const bPrefix = typeof bRawPrefix === 'string' ? bRawPrefix.trim() : bRawPrefix;
-  const aPrefix = typeof aRawPrefix === 'string' ? aRawPrefix.trim() : aRawPrefix;
-  if (JSON.stringify(canonicalizeJson(bPrefix)) !== JSON.stringify(canonicalizeJson(aPrefix))) {
-    return true;
-  }
   const copiedInfo = new Set(['title', 'version', 'summary', 'description']);
-  const ignoredInfo = new Set([
-    'contact',
-    'license',
-    'termsOfService',
-    'x-buildDate',
-    'x-ciJobUrl',
-    'x-gitUrl',
-    'x-revision',
-  ]);
+  const ignoredInfo = new Set(['contact', 'license', 'termsOfService']);
   for (const k of new Set([...Object.keys(bInfo), ...Object.keys(aInfo)])) {
-    if (ignoredInfo.has(k) || k === 'x-public-prefix') {
+    if (ignoredInfo.has(k)) {
       continue;
     }
-    if (copiedInfo.has(k) && hasExtractedDelta) {
+    if (copiedInfo.has(k)) {
       if (bInfo[k] !== undefined && typeof aInfo[k] !== 'string') {
         return true;
       }
-      if (typeof aInfo[k] === 'string') {
-        continue;
-      }
+      continue;
     }
     if (JSON.stringify(canonicalizeJson(bInfo[k])) !== JSON.stringify(canonicalizeJson(aInfo[k]))) {
       return true;
@@ -666,33 +594,6 @@ export function computeMinimalPatchWithBudget(beforeDoc, afterDoc, maxInlineNode
     deleted: deletedSchemas,
   } = diffObjectMap(beforeSchemas, afterSchemas);
   const { changed: changedCmds, deleted: deletedCmds } = diffCommandTrees(beforeCmds, afterCmds);
-
-  const touchedTwinSubpaths = new Set();
-  for (const p of [
-    ...Object.keys(changedPaths),
-    ...deletedPaths,
-    ...Object.keys(replacePaths),
-    ...Object.values(replacePaths),
-  ]) {
-    const sub = extractTwinSubpath(p);
-    if (sub) {
-      touchedTwinSubpaths.add(sub);
-    }
-  }
-  if (touchedTwinSubpaths.size > 0) {
-    for (const [p, pv] of Object.entries(afterPaths)) {
-      const sub = extractTwinSubpath(p);
-      if (
-        sub &&
-        touchedTwinSubpaths.has(sub) &&
-        !Object.hasOwn(afterPaths, `/{account_or_zone}/{account_or_zone_id}/${sub}`) &&
-        !Object.hasOwn(changedPaths, p)
-      ) {
-        setOwnProp(changedPaths, p, pv);
-      }
-    }
-  }
-
   // Also include any unprefixed schemas in `afterSchemas` transitively referenced by `changedPaths` or `changedSchemas`
   const queue = [
     ...collectRefs(changedPaths, new Set(), 'paths'),
@@ -715,14 +616,8 @@ export function computeMinimalPatchWithBudget(beforeDoc, afterDoc, maxInlineNode
     }
   }
   const patch = {};
-  const afterInfo = afterDoc?.info ?? {};
-  const beforeInfo = beforeDoc?.info ?? {};
-  const rawPublicPrefix =
-    afterInfo?.['x-public-prefix'] ??
-    afterDoc?.['x-public-prefix'] ??
-    beforeInfo?.['x-public-prefix'] ??
-    beforeDoc?.['x-public-prefix'];
-  const publicPrefix = typeof rawPublicPrefix === 'string' ? rawPublicPrefix.trim() : undefined;
+  const aInfo = afterDoc.info ?? {};
+  const bInfo = beforeDoc.info ?? {};
   const hasBodyChanges =
     Object.keys(changedPaths).length > 0 ||
     Object.keys(changedSchemas).length > 0 ||
@@ -733,33 +628,17 @@ export function computeMinimalPatchWithBudget(beforeDoc, afterDoc, maxInlineNode
     deletedSchemas.length > 0 ||
     deletedCmds.length > 0;
   const infoChanged = ['title', 'version', 'summary', 'description'].some(
-    (k) => JSON.stringify(canonicalizeJson(beforeInfo?.[k])) !== JSON.stringify(canonicalizeJson(afterInfo?.[k])),
+    (k) => JSON.stringify(canonicalizeJson(bInfo[k])) !== JSON.stringify(canonicalizeJson(aInfo[k])),
   );
   const infoFieldRemoved = ['title', 'version', 'summary', 'description'].some(
-    (k) => beforeInfo?.[k] !== undefined && typeof afterInfo?.[k] !== 'string',
+    (k) => bInfo[k] !== undefined && typeof aInfo[k] !== 'string',
   );
-  const unsupportedSectionChanged = hasUnsupportedPatchSections(beforeDoc, afterDoc, hasBodyChanges || infoChanged);
-  if (typeof publicPrefix === 'string' && publicPrefix !== '') {
-    if (hasBodyChanges || infoChanged) {
-      patch.openapi = typeof afterDoc?.openapi === 'string' ? afterDoc.openapi : '3.0.3';
-      const patchInfo = {
-        title: typeof afterInfo?.title === 'string' ? afterInfo.title : 'Service Bundle Patch',
-        version: typeof afterInfo?.version === 'string' ? afterInfo.version : '1.0.0',
-        'x-public-prefix': publicPrefix,
-      };
-      if (typeof afterInfo?.summary === 'string') {
-        patchInfo.summary = afterInfo.summary;
-      }
-      if (typeof afterInfo?.description === 'string') {
-        patchInfo.description = afterInfo.description;
-      }
-      patch.info = patchInfo;
-    }
-  } else if (infoChanged) {
+  const unsupportedSectionChanged = hasUnsupportedPatchSections(beforeDoc, afterDoc, hasBodyChanges);
+  if (infoChanged) {
     const patchInfo = {};
     for (const k of ['title', 'version', 'summary', 'description']) {
-      if (typeof afterInfo?.[k] === 'string') {
-        patchInfo[k] = afterInfo[k];
+      if (typeof aInfo[k] === 'string') {
+        patchInfo[k] = aInfo[k];
       }
     }
     if (Object.keys(patchInfo).length > 0) {
@@ -811,7 +690,7 @@ export function hasPatchDelta(patch) {
     Object.hasOwn(patch, 'x-forge-delete-paths') ||
     Object.hasOwn(patch, 'x-forge-replace-schemas') ||
     Object.hasOwn(patch, 'x-forge-delete-schemas') ||
-    (infoObj !== undefined && Object.keys(infoObj).some((k) => k !== 'x-public-prefix')),
+    (infoObj !== undefined && Object.keys(infoObj).length > 0),
   );
 }
 
@@ -821,17 +700,14 @@ export function isStandaloneOpenApiSpec(doc) {
   }
   const hasOpenApi = typeof doc.openapi === 'string' && doc.openapi.length > 0;
   const hasPaths = Boolean(doc.paths && typeof doc.paths === 'object' && !Array.isArray(doc.paths));
-  const hasPublicPrefix =
-    typeof doc.info?.['x-public-prefix'] === 'string' || typeof doc['x-public-prefix'] === 'string';
-  return hasOpenApi && hasPaths && !hasPublicPrefix;
+  return hasOpenApi && hasPaths;
 }
 
 export function buildPlaygroundInitialState(
   patchObj,
-  { pluginId, hint = '', view, changedOnly, baselineMode, customBaselineJson, selectedFile, cmd } = {},
+  { pluginId, hint = '', view, changedOnly, baselineMode, customBaselineJson, selectedFile } = {},
 ) {
-  const resolvedBaselineMode =
-    baselineMode !== undefined ? baselineMode : isStandaloneOpenApiSpec(patchObj) ? 'none' : undefined;
+  const resolvedBaselineMode = baselineMode !== undefined ? baselineMode : 'none';
   const isStandaloneNoDiff = resolvedBaselineMode === 'none';
   const resolvedView = view !== undefined ? view : isStandaloneNoDiff ? 'after' : 'unified';
   const resolvedChangedOnly = changedOnly !== undefined ? changedOnly : !isStandaloneNoDiff;
@@ -839,56 +715,26 @@ export function buildPlaygroundInitialState(
   let effectiveHint = hint;
   if (!effectiveHint && patchObj && typeof patchObj === 'object') {
     const parts = [];
-    const pfx = patchObj.info?.['x-public-prefix'];
     for (const [o, n] of Object.entries(patchObj['x-forge-replace-schemas'] ?? {})) {
-      const oldKey = pfx && !o.startsWith(`${pfx}_`) ? `${pfx}_${o}` : o;
-      const newKey = pfx && !String(n).startsWith(`${pfx}_`) ? `${pfx}_${n}` : String(n);
-      parts.push(`${oldKey}->${newKey}`);
+      parts.push(`${o}->${n}`);
     }
     for (const [o, n] of Object.entries(patchObj['x-forge-replace-paths'] ?? {})) {
       parts.push(`${o}->${n}`);
     }
     effectiveHint = parts.join('|');
   }
-  const hasCmds =
-    patchObj &&
-    typeof patchObj === 'object' &&
-    (Object.hasOwn(patchObj, 'x-forge-commands') || Object.hasOwn(patchObj, 'x-forge-delete-commands'));
-  const hasPaths =
-    patchObj &&
-    typeof patchObj === 'object' &&
-    (Object.hasOwn(patchObj, 'paths') ||
-      Object.hasOwn(patchObj, 'x-forge-replace-paths') ||
-      Object.hasOwn(patchObj, 'x-forge-delete-paths'));
-  const hasSchemas =
-    patchObj &&
-    typeof patchObj === 'object' &&
-    (Object.hasOwn(patchObj, 'components') ||
-      Object.hasOwn(patchObj, 'x-forge-replace-schemas') ||
-      Object.hasOwn(patchObj, 'x-forge-delete-schemas'));
-  const resolvedPluginId =
-    pluginId !== undefined
-      ? pluginId
-      : view === 'try-ts'
-        ? 0
-        : view === 'try-cli'
-          ? 4
-          : hasCmds && !hasPaths && !hasSchemas
-            ? 4
-            : !hasPaths && !hasCmds && hasSchemas
-              ? 2
-              : 0;
+
+  const resolvedPluginId = pluginId !== undefined ? pluginId : 0;
   const patchJson = typeof patchObj === 'string' ? patchObj : JSON.stringify(patchObj, null, 2);
   return {
     patchJson,
     hint: effectiveHint,
-    p: resolvedPluginId,
-    v: resolvedView,
-    d: resolvedChangedOnly,
-    ...(resolvedBaselineMode && resolvedBaselineMode !== 'cloudflare' ? { b: resolvedBaselineMode } : {}),
-    ...(customBaselineJson ? { bj: customBaselineJson } : {}),
-    ...(selectedFile ? { f: selectedFile } : {}),
-    ...(cmd ? { cmd } : {}),
+    pluginId: resolvedPluginId,
+    view: resolvedView,
+    changedOnly: resolvedChangedOnly,
+    ...(resolvedBaselineMode !== 'none' ? { baselineMode: resolvedBaselineMode } : {}),
+    ...(customBaselineJson ? { customBaselineJson } : {}),
+    ...(selectedFile ? { selectedFile } : {}),
   };
 }
 
@@ -903,7 +749,6 @@ export function encodePlaygroundUrl(
     baselineMode,
     customBaselineJson,
     selectedFile,
-    cmd,
     beforeUrl,
     afterUrl,
     specUrl,
@@ -919,30 +764,27 @@ export function encodePlaygroundUrl(
     baselineMode,
     customBaselineJson,
     selectedFile,
-    cmd,
   });
   const state = {
-    p: fullState.p,
-    ...(fullState.b ? { b: fullState.b } : {}),
-    ...(fullState.bj ? { bj: fullState.bj } : {}),
-    ...(fullState.patchJson ? { j: fullState.patchJson } : {}),
+    p: fullState.pluginId,
+    ...(fullState.baselineMode ? { b: fullState.baselineMode } : {}),
+    ...(fullState.customBaselineJson ? { bj: fullState.customBaselineJson } : {}),
     ...(fullState.hint ? { h: fullState.hint } : {}),
-    ...(fullState.f ? { f: fullState.f } : {}),
-    v: fullState.v,
-    d: fullState.d,
-    ...(fullState.cmd ? { cmd: fullState.cmd } : {}),
+    ...(fullState.selectedFile ? { f: fullState.selectedFile } : {}),
+    v: fullState.view,
+    d: fullState.changedOnly,
+    j: fullState.patchJson,
   };
   const compressed = deflateRawSync(Buffer.from(JSON.stringify(state), 'utf8'), { level: 9 });
   const b64url = compressed.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  const cleanBase = baseUrl.replace(/[?#].*$/, '');
+  const cleanBase = baseUrl.replace(/[#?].*$/, '').replace(/\/+$/, '');
   const hashUrl = `${cleanBase}#s=${b64url}`;
-  if (forceUrlFallback || (maxUrlLength > 0 && hashUrl.length > maxUrlLength)) {
+  if (forceUrlFallback || (hashUrl.length > maxUrlLength && (specUrl || (beforeUrl && afterUrl)))) {
     const uiOnlyState = {
-      ...(pluginId !== undefined ? { p: fullState.p } : {}),
-      ...(fullState.f ? { f: fullState.f } : {}),
-      ...(view !== undefined ? { v: fullState.v } : {}),
-      ...(changedOnly !== undefined ? { d: fullState.d } : {}),
-      ...(fullState.cmd ? { cmd: fullState.cmd } : {}),
+      p: fullState.pluginId,
+      v: fullState.view,
+      d: fullState.changedOnly,
+      ...(fullState.selectedFile ? { f: fullState.selectedFile } : {}),
     };
     let uiSuffix = '';
     if (Object.keys(uiOnlyState).length > 0) {
@@ -952,14 +794,14 @@ export function encodePlaygroundUrl(
     }
     if (beforeUrl && afterUrl) {
       const params = new URLSearchParams({ before: beforeUrl, after: afterUrl });
-      if (baselineMode && baselineMode !== 'inline' && baselineMode !== 'cloudflare') {
+      if (baselineMode && baselineMode !== 'inline' && baselineMode !== 'none') {
         params.set('baseline', baselineMode);
       }
       return `${cleanBase}?${params.toString()}${uiSuffix}`;
     }
     if (specUrl) {
       const params = new URLSearchParams({ url: specUrl });
-      if (baselineMode && baselineMode !== 'none' && baselineMode !== 'cloudflare') {
+      if (baselineMode && baselineMode !== 'none') {
         params.set('baseline', baselineMode);
       }
       return `${cleanBase}?${params.toString()}${uiSuffix}`;
@@ -967,7 +809,6 @@ export function encodePlaygroundUrl(
   }
   return hashUrl;
 }
-
 function escapeJsonForHtmlScript(json) {
   return json
     .replace(/</g, '\\u003c')
@@ -997,15 +838,7 @@ export function writeEmbeddedPreview(patchObj, embedOutDir, options = {}) {
   mkdirSync(outDir, { recursive: true });
   const isSameAsDist = existsSync(distDir) && realpathSync(outDir) === realpathSync(distDir);
 
-  const staticAssets = [
-    'index.html',
-    'app.js',
-    'wasm-worker.js',
-    'ts-compiler.js',
-    'style.css',
-    'forge_web_wasm.wasm',
-    'openapi.baseline.json.gz',
-  ];
+  const staticAssets = ['index.html', 'app.js', 'wasm-worker.js', 'ts-compiler.js', 'style.css', 'forge_web_wasm.wasm'];
   if (!isSameAsDist) {
     for (const asset of staticAssets) {
       const src = join(distDir, asset);
@@ -1080,7 +913,6 @@ const PLUGIN_ALIASES = Object.freeze({
   1: 1,
   capnweb: 1,
   'capn-web': 1,
-  capn_web: 1,
   2: 2,
   ir: 2,
   inspector: 2,
@@ -1088,10 +920,7 @@ const PLUGIN_ALIASES = Object.freeze({
   custom: 3,
   'custom-ts': 3,
   js: 3,
-  4: 4,
-  cli: 4,
-  cf: 4,
-  'cf-cli': 4,
+  wasm: 3,
 });
 
 export function parsePluginArg(raw) {
@@ -1099,16 +928,16 @@ export function parsePluginArg(raw) {
   if (Object.hasOwn(PLUGIN_ALIASES, key)) {
     return PLUGIN_ALIASES[key];
   }
-  throw new Error(`Invalid --plugin value "${raw}". Expected 0|ts, 1|capnweb, 2|ir, 3|custom, or 4|cli.`);
+  throw new Error(`Invalid --plugin value "${raw}". Expected 0|ts, 1|capnweb, 2|ir, or 3|custom|wasm.`);
 }
 
 export function parseViewArg(raw) {
   const key = String(raw).trim().toLowerCase();
-  const allowed = new Set(['unified', 'split', 'after', 'before', 'try-cli', 'try-ts']);
+  const allowed = new Set(['unified', 'split', 'after', 'before', 'try-ts']);
   if (allowed.has(key)) {
     return key;
   }
-  throw new Error(`Invalid --view value "${raw}". Expected unified, split, after, before, try-cli, or try-ts.`);
+  throw new Error(`Invalid --view value "${raw}". Expected unified, split, after, before, or try-ts.`);
 }
 
 function printCliUsage(stream = process.stderr) {
@@ -1121,19 +950,17 @@ function printCliUsage(stream = process.stderr) {
       '',
       'Options:',
       `  --base-url <url>        Playground base URL (default: $FORGE_PLAYGROUND_URL or ${DEFAULT_PLAYGROUND_URL})`,
-      '  --baseline <mode|url>   Baseline mode: none, cloudflare, inline, or custom spec URL (auto-detected by default)',
-      '  --plugin <id|name>      Target tab: 4|cli (cf CLI), 0|ts (TS SDK), 1|capnweb, 2|ir, 3|custom',
-      '  --view <mode>           Initial view: unified, split, after, before, try-cli, try-ts',
+      '  --baseline <mode|url>   Baseline mode: none, inline, or custom spec URL (default: none)',
+      '  --plugin <id|name>      Target tab: 0|ts (TS SDK), 1|capnweb, 2|ir, 3|custom|wasm',
+      '  --view <mode>           Initial view: unified, split, after, before, try-ts',
       '  --file <path>           Initial generated file path to select',
-      '  --cmd <command>         Initial cf command when --view try-cli is used',
-      '  --spec-url <url>        Public raw URL fallback (?url=...) when #s= exceeds --max-url-length',
-      '  --before-url <url>      Public raw before URL fallback (?before=...&after=...) when #s= exceeds --max-url-length',
-      '  --after-url <url>       Public raw after URL fallback (?before=...&after=...) when #s= exceeds --max-url-length',
+      '  --spec-url <url>        Public raw URL fallback for --spec when #s= exceeds --max-url-length',
+      '  --before-url <url>      Public raw URL fallback for --before when #s= exceeds --max-url-length',
+      '  --after-url <url>       Public raw URL fallback for --after when #s= exceeds --max-url-length',
       `  --max-url-length <n>    Max #s= URL length before falling back to query URLs (default: ${DEFAULT_MAX_URL_LENGTH})`,
       '  --embed-out <dir>       Write a self-contained static preview directory (no URL length limit)',
       '  -h, --help              Show this help message',
-      '',
-    ].join('\n'),
+    ].join('\n') + '\n',
   );
 }
 
@@ -1152,7 +979,6 @@ if (isMainModule()) {
   let baselineMode;
   let view;
   let selectedFile = '';
-  let cmd = '';
   let specUrl = '';
   let beforeUrl = '';
   let afterUrl = '';
@@ -1194,8 +1020,6 @@ if (isMainModule()) {
       }
     } else if (flag === '--file') {
       selectedFile = requireArgValue(flag, i++);
-    } else if (flag === '--cmd') {
-      cmd = requireArgValue(flag, i++);
     } else if (flag === '--spec-url') {
       specUrl = requireArgValue(flag, i++);
     } else if (flag === '--before-url') {
@@ -1244,38 +1068,28 @@ if (isMainModule()) {
       unsupportedSectionChanged,
     } = computeMinimalPatchWithBudget(beforeDoc, afterDoc);
     const needsFullBaseline = budgetExceeded || infoFieldRemoved || unsupportedSectionChanged;
-    if (needsFullBaseline && !embedOutDir && beforeUrl && (afterUrl || specUrl)) {
+    if (needsFullBaseline && !embedOutDir && (beforeUrl || afterUrl || specUrl)) {
       forceUrlFallback = true;
-      targetPatch = attachServiceBundleDeleteDirectives(beforeDoc, afterDoc);
-    } else {
-      if (
-        resolvedBaselineMode === undefined &&
-        ((isStandaloneOpenApiSpec(beforeDoc) && isStandaloneOpenApiSpec(afterDoc)) || needsFullBaseline)
-      ) {
-        resolvedBaselineMode = 'inline';
-        customBaselineJson = JSON.stringify(beforeDoc);
-      }
-      const fullFallback = attachServiceBundleDeleteDirectives(beforeDoc, afterDoc);
-      targetPatch = needsFullBaseline ? fullFallback : hasPatchDelta(delta) ? delta : {};
     }
+    resolvedBaselineMode = 'inline';
+    customBaselineJson = JSON.stringify(beforeDoc);
+    targetPatch = needsFullBaseline ? afterDoc : hasPatchDelta(delta) ? delta : {};
   } else if (singleFile) {
     const doc = parseSpecText(readFileSync(singleFile, 'utf8'));
     targetPatch = doc;
-    if (resolvedBaselineMode === undefined && !patchFile && isStandaloneOpenApiSpec(doc)) {
+    if (resolvedBaselineMode === undefined) {
       resolvedBaselineMode = 'none';
     }
   } else {
     printCliUsage(process.stderr);
     process.exit(1);
   }
-
   const sharedOpts = {
     pluginId,
     view,
     baselineMode: resolvedBaselineMode,
     customBaselineJson,
     selectedFile: selectedFile || undefined,
-    cmd: cmd || undefined,
   };
 
   if (embedOutDir) {

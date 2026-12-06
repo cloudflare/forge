@@ -717,7 +717,7 @@ export function buildDefaultScratchpadCode(
 
   // Determine group directory from `selectedFilePath` or from the first changed TS SDK file
   const isInternalDir = (dir: string): boolean => dir === '_' || dir.startsWith('_/') || dir === 'commands';
-  let requestedDir = 'abuseReports';
+  let requestedDir = '';
   let explicitlySelectedRoot = false;
   if (selectedFilePath) {
     const clean = selectedFilePath.replace(/^\/?(?:src\/)?/, '');
@@ -771,7 +771,7 @@ export function buildDefaultScratchpadCode(
     }
   }
 
-  // Fallback for standalone / non-Cloudflare specs where default `abuseReports` does not exist: pick first real service group or root
+  // Fallback when no directory was selected: pick first real service group or root
   const initPrefix = groupDir ? `${groupDir}/` : '';
   if (!findFile(`${initPrefix}models.ts`) && !findFile(`${initPrefix}client.ts`)) {
     let foundGroup = '';
@@ -1028,7 +1028,7 @@ export function buildDefaultScratchpadCode(
   const hasSubgroupClient = Boolean(groupDir && hasClient);
   const importedSymbols = new Set<string>();
   if (hasRootApiClient) {
-    const rootImports = ['Client as CloudflareApi'];
+    const rootImports = ['Client as ApiClient'];
     if (
       !groupDir &&
       firstMethod?.reqType &&
@@ -1098,7 +1098,7 @@ export function buildDefaultScratchpadCode(
   }
 
   if (hasRootApiClient) {
-    lines.push('declare const api: CloudflareApi;');
+    lines.push('declare const api: ApiClient;');
     const rootClientSource = findFile('client.ts') ?? '';
     if (topSegment && rootClientSource.includes(`readonly ${topSegment}:`)) {
       const serviceCount = (rootClientSource.match(/readonly\s+[a-zA-Z0-9_]+\s*:/g) ?? []).length;
@@ -1116,7 +1116,7 @@ export function buildDefaultScratchpadCode(
   }
 
   if (hasClient) {
-    lines.push(hasSubgroupClient ? 'declare const client: Client;' : 'declare const client: CloudflareApi;');
+    lines.push(hasSubgroupClient ? 'declare const client: Client;' : 'declare const client: ApiClient;');
     if (firstMethod) {
       const allMethodNames = callableMethods.map((c) => c.name).join(', ');
       lines.push(`// 3. Call \`${groupLabel}\` Client method (methods: ${allMethodNames}):`);

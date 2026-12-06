@@ -11,8 +11,8 @@ mod vendor;
 mod walk;
 
 use forge::{Err, Forge};
-use serde_json::{Map, Value};
 use json::Options;
+use serde_json::{Map, Value};
 
 /// Fast substring check for legacy vendor extensions (`x-fern-*`, `x-stainless-*`, `x-sensitive`)
 /// handled by `src/bin/forge/normalize`.

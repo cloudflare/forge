@@ -23,9 +23,8 @@ const wasmHref = `${assetBase}/forge_web_wasm.wasm`;
 
 <BaseLayout
   title="Playground"
-  description="Interactive OpenAPI 3.x compiler, SDK and CLI diff explorer, and TypeScript/CLI sandbox for Forge."
+  description="Interactive OpenAPI 3.x compiler, SDK and Cap'n Web diff explorer, Custom Plugin runner, and TypeScript SDK sandbox for Forge."
   head={[
-    { tag: "link", attrs: { rel: "preconnect", href: "https://raw.githubusercontent.com", crossorigin: "anonymous" } },
     {
       tag: "link",
       attrs: { rel: "preload", href: wasmHref, as: "fetch", type: "application/wasm", crossorigin: "anonymous" },

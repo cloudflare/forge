@@ -17,17 +17,10 @@ import {
   readBaselineCatalog,
   readResultArena,
   type SerializedCustomPluginPayload,
+  type WorkerCustomPluginSpec,
 } from './arena.ts';
 import { computeUnifiedDiff, toSplitDiffRows } from './diff.ts';
 import { CUSTOM_PLUGIN_PRESETS, PATCH_SCENARIOS } from './presets.ts';
-import {
-  buildSampleCommandString,
-  type CliCompletionItem,
-  type CliEvalResult,
-  CliSandboxService,
-  renderGroupHelpText,
-  tokenizeCommandLine,
-} from './cli_sandbox.ts';
 import { decodeShareHash, encodeShareHash, formatGitHubMarkdown, hasShareHash, type ShareableState } from './share.ts';
 import {
   buildDefaultScratchpadCode,
@@ -39,10 +32,14 @@ import {
   type TsScratchpadContext,
   TsScratchpadService,
 } from './ts_scratchpad.ts';
-import { type CoalescedRunPatchResult, getSharedWasmWorkerClient, type WasmWorkerClient } from './wasm_client.ts';
+import {
+  type CoalescedRunPatchResult,
+  getSharedWasmWorkerClient,
+  type LoadWasmPluginResponse,
+  type WasmWorkerClient,
+} from './wasm_client.ts';
 import type { WorkerEventMessage } from './wasm_worker.ts';
 const PLUGIN_CUSTOM_JS = 3;
-const PLUGIN_CF_CLI = 4;
 
 const STANDALONE_STARTER_SPEC = JSON.stringify(
   {
@@ -105,11 +102,6 @@ const STANDALONE_STARTER_SPEC = JSON.stringify(
   2,
 );
 
-declare const __PLAYGROUND_LIVE_BASELINE_URL__: string;
-const LIVE_CLOUDFLARE_BASELINE_URL =
-  typeof __PLAYGROUND_LIVE_BASELINE_URL__ === 'string' ? __PLAYGROUND_LIVE_BASELINE_URL__ : '';
-const LIVE_BASELINE_TIMEOUT_MS = 10_000;
-
 const utf8Encoder = new TextEncoder();
 class PlaygroundApp {
   private lifecycleAbort = new AbortController();
@@ -139,16 +131,21 @@ class PlaygroundApp {
   } | null = null;
   private asyncLoadSeq = 0;
   private nodeExtractSeq = 0;
-  private activePluginId = PLUGIN_CF_CLI;
-  private baselineMode: 'cloudflare' | 'none' | 'inline' | string = 'cloudflare';
+  private activePluginId = 0;
+  private baselineMode: 'none' | 'inline' | string = 'none';
   private customBaselineJson = '';
-  private baselineLabel = 'Cloudflare api-schemas Baseline';
-  private patchJson = '';
+  private baselineLabel = 'No Baseline (Standalone Spec)';
+  private patchJson = STANDALONE_STARTER_SPEC;
   private targetHint = '';
   private customPluginCode = CUSTOM_PLUGIN_PRESETS[0]!.code;
+  private customPluginMode: 'ts' | 'wasm' = 'ts';
+  private loadedWasmPlugin: LoadWasmPluginResponse | null = null;
+  private wasmPluginError: string | null = null;
+  private wasmPluginLoading = false;
+  private wasmPluginSeq = 0;
   private currentResult: PlaygroundResult | null = null;
   private selectedFilePath: string | null = null;
-  private viewMode: 'unified' | 'split' | 'after' | 'before' | 'try-ts' | 'try-cli' = 'unified';
+  private viewMode: 'unified' | 'split' | 'after' | 'before' | 'try-ts' = 'after';
   private autoSwitchedToAfter = false;
   private fullContextDiff = false;
   private fullWidthDiff = false;
@@ -164,7 +161,6 @@ class PlaygroundApp {
   private tsScratchpadGroupKey = '';
   private tsScratchpadLastAutoCode = '';
   private tsScratchpadDebounce: number | undefined;
-  private cliSandbox = new CliSandboxService();
   private viewerScrollRaf = 0;
   private previousPatchState: { patchJson: string; targetHint: string } | null = null;
   private changedFilesOnly = false;
@@ -212,36 +208,6 @@ class PlaygroundApp {
       }
       return;
     }
-    if (ev.kind === 'cloudflareRevalidated') {
-      if (this.baselineMode !== 'cloudflare') {
-        return;
-      }
-      this.baselineLabel = ev.label;
-      if (!ev.changed || !ev.baselineLoaded) {
-        this.updateBaselineHeaderBadge();
-        return;
-      }
-      void (async () => {
-        const runPluginId = this.activePluginId === PLUGIN_CUSTOM_JS ? PLUGIN_CUSTOM_JS : this.activePluginId;
-        await this.applyLoadedBaselineBuffers(ev.nodesBuffer, ev.resultBuffer, ev.wasmMs, runPluginId);
-        if (
-          (this.patchJson.trim() || this.activePluginId === PLUGIN_CUSTOM_JS) &&
-          !this.lifecycleAbort.signal.aborted
-        ) {
-          await this.runCurrentPatchAsync(true);
-        }
-      })();
-    }
-  }
-
-  private updateCliSandboxForResult(result: PlaygroundResult): void {
-    if (result.okForge) {
-      if (result.pluginId === PLUGIN_CF_CLI || result.pluginId === PLUGIN_CUSTOM_JS) {
-        this.cliSandbox.updateFromArena(result.view);
-      }
-    } else if (!result.baselineLoaded) {
-      this.cliSandbox.clearModel();
-    }
   }
 
   async init(): Promise<void> {
@@ -271,16 +237,18 @@ class PlaygroundApp {
       if (this.lifecycleAbort.signal.aborted) {
         return;
       }
-
       if (initialHashState) {
         this.applyShareableState(initialHashState, urlBaselineParam);
       } else if (urlBaselineParam) {
         this.baselineMode = urlBaselineParam === 'none' ? 'none' : urlBaselineParam;
         this.syncBaselineSelectUi();
+      } else {
+        this.baselineMode = 'none';
+        this.viewMode = 'after';
+        this.syncBaselineSelectUi();
       }
-
       if (this.activePluginId === PLUGIN_CUSTOM_JS) {
-        await loadTypeScriptCompiler().catch(() => undefined);
+        void loadTypeScriptCompiler().catch(() => {});
       }
 
       await this.loadConfiguredBaseline(this.shouldApplyQueryUrlParams(initialHashState), Boolean(initialHashState?.j));
@@ -298,22 +266,17 @@ class PlaygroundApp {
   private applyShareableState(state: ShareableState, urlBaselineFallback?: string | null): void {
     this.nodeExtractSeq++;
     this.clearUndoState();
-    this.activePluginId = state.p !== undefined ? state.p : state.v === 'try-ts' ? PLUGIN_CF_CLI : 3;
-    const fallbackBaseline =
-      urlBaselineFallback === 'none'
-        ? 'none'
-        : urlBaselineFallback && urlBaselineFallback.length > 0
-          ? urlBaselineFallback
-          : 'cloudflare';
-    this.baselineMode = state.b ?? fallbackBaseline;
+    this.activePluginId = state.p !== undefined ? state.p : 0;
+    this.baselineMode =
+      state.b ?? (urlBaselineFallback && urlBaselineFallback.length > 0 ? urlBaselineFallback : 'none');
     this.customBaselineJson = state.bj ?? '';
-    this.patchJson = state.j ?? '';
+    this.patchJson = state.j ?? (this.baselineMode === 'none' ? STANDALONE_STARTER_SPEC : '');
     this.targetHint = state.h ?? '';
     this.selectedFilePath = state.f ?? null;
-    this.viewMode = state.v ?? 'unified';
+    this.viewMode = state.v ?? (this.baselineMode === 'none' ? 'after' : 'unified');
     this.autoSwitchedToAfter = false;
-    this.changedFilesOnly = state.d ?? false;
     this.normalizeViewModeForPlugin();
+    this.changedFilesOnly = state.d ?? this.baselineMode !== 'none';
     this.syncInputsFromState();
   }
 
@@ -349,23 +312,17 @@ class PlaygroundApp {
     }
     const hintVal = raw.hint ?? raw.h;
     return {
-      p: typeof raw.p === 'number' ? raw.p : PLUGIN_CF_CLI,
+      p: typeof raw.p === 'number' ? raw.p : 0,
       b: typeof raw.b === 'string' ? raw.b : undefined,
       bj: typeof raw.bj === 'string' ? raw.bj : undefined,
       j: patchJson,
-      h: typeof hintVal === 'string' ? hintVal : '',
+      h: typeof hintVal === 'string' ? hintVal : undefined,
       f: typeof raw.f === 'string' ? raw.f : undefined,
       v:
-        raw.v === 'unified' ||
-        raw.v === 'split' ||
-        raw.v === 'after' ||
-        raw.v === 'before' ||
-        raw.v === 'try-ts' ||
-        raw.v === 'try-cli'
+        raw.v === 'unified' || raw.v === 'split' || raw.v === 'after' || raw.v === 'before' || raw.v === 'try-ts'
           ? raw.v
           : 'unified',
-      d: typeof raw.d === 'boolean' ? raw.d : true,
-      cmd: typeof raw.cmd === 'string' ? raw.cmd : undefined,
+      d: typeof raw.d === 'boolean' ? raw.d : undefined,
     };
   }
 
@@ -376,19 +333,15 @@ class PlaygroundApp {
 
   private isStandaloneOpenApiSpec(doc: Record<string, unknown>): boolean {
     const hasOpenApi = typeof doc.openapi === 'string' && doc.openapi.length > 0;
-    const hasPaths = typeof doc.paths === 'object' && doc.paths !== null && !Array.isArray(doc.paths);
-    const infoObj = typeof doc.info === 'object' && doc.info !== null ? (doc.info as Record<string, unknown>) : null;
-    const hasPublicPrefix =
-      typeof infoObj?.['x-public-prefix'] === 'string' || typeof doc['x-public-prefix'] === 'string';
-    return hasOpenApi && hasPaths && !hasPublicPrefix;
+    const hasPaths = Boolean(doc.paths && typeof doc.paths === 'object' && !Array.isArray(doc.paths));
+    return hasOpenApi && hasPaths;
   }
-
   private hasPatchDelta(patch: Record<string, unknown>): boolean {
     const infoObj =
-      typeof patch.info === 'object' && patch.info !== null && !Array.isArray(patch.info)
+      patch.info && typeof patch.info === 'object' && !Array.isArray(patch.info)
         ? (patch.info as Record<string, unknown>)
         : undefined;
-    return (
+    return Boolean(
       Object.hasOwn(patch, 'paths') ||
       Object.hasOwn(patch, 'components') ||
       Object.hasOwn(patch, 'x-forge-commands') ||
@@ -397,57 +350,27 @@ class PlaygroundApp {
       Object.hasOwn(patch, 'x-forge-delete-paths') ||
       Object.hasOwn(patch, 'x-forge-replace-schemas') ||
       Object.hasOwn(patch, 'x-forge-delete-schemas') ||
-      (infoObj !== undefined && Object.keys(infoObj).some((k) => k !== 'x-public-prefix'))
+      (infoObj !== undefined && Object.keys(infoObj).length > 0),
     );
   }
-
-  private async fetchAndLoadRemoteOrCloudflareBaseline(seq: number): Promise<boolean> {
-    this.patchRunSeq++;
-    this.nodeExtractSeq++;
-    if (this.baselineMode !== 'cloudflare') {
-      this.setStatus(`Loading custom baseline (${this.baselineMode})...`, true);
-      const t0 = performance.now();
-      this.baselineLabel = `Custom Baseline (${this.baselineMode})`;
-      const resp = await fetch(this.baselineMode, { signal: this.lifecycleAbort.signal });
-      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
-        return false;
-      }
-      if (!resp.ok) {
-        throw new Error(`Could not fetch baseline from ${this.baselineMode} (${resp.status})`);
-      }
-      const text = await resp.text();
-      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
-        return false;
-      }
-      const parsed = this.parseJsonOrYamlObject(text);
-      const specBytes = utf8Encoder.encode(JSON.stringify(parsed));
-      const title = this.extractSpecTitle(parsed);
-      this.baselineLabel = title ? `Custom Baseline (${title})` : `Custom Baseline (${this.baselineMode})`;
-      const fetchMs = Math.round(performance.now() - t0);
-      return this.loadBaselineBytes(specBytes, fetchMs, true, seq);
-    }
-    const runPluginId = this.activePluginId === PLUGIN_CUSTOM_JS ? PLUGIN_CUSTOM_JS : this.activePluginId;
-    const customPlugin = runPluginId === PLUGIN_CUSTOM_JS ? this.getPreparedCustomPlugin() : undefined;
-    const bundledGzUrl = new URL(resolvePlaygroundAssetUrl('openapi.baseline.json.gz'), window.location.href).href;
-    const res = await this.wasmWorker.ensureCloudflareBaseline({
-      pluginId: runPluginId,
-      liveUrl: LIVE_CLOUDFLARE_BASELINE_URL,
-      bundledGzUrl,
-      timeoutMs: LIVE_BASELINE_TIMEOUT_MS,
-      customPlugin,
-    });
-    if (this.lifecycleAbort.signal.aborted || seq !== this.asyncLoadSeq) {
+  private async fetchAndLoadRemoteBaseline(seq: number): Promise<boolean> {
+    this.setStatus(`Loading custom baseline (${this.baselineMode})...`, true);
+    const t0 = performance.now();
+    this.baselineLabel = `Custom Baseline (${this.baselineMode})`;
+    const resp = await fetch(this.baselineMode, { signal: this.lifecycleAbort.signal });
+    if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
       return false;
     }
-    this.baselineLabel = res.label;
-    await this.applyLoadedBaselineBuffers(
-      res.nodesBuffer,
-      res.resultBuffer,
-      res.wasmMs,
-      runPluginId,
-      res.customPayload,
-    );
-    return seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted && res.baselineLoaded;
+    if (!resp.ok) {
+      throw new Error(`Could not fetch baseline from ${this.baselineMode} (${resp.status})`);
+    }
+    const text = await resp.text();
+    const parsed = this.parseJsonOrYamlObject(text);
+    const normalized = JSON.stringify(parsed);
+    const title = this.extractSpecTitle(parsed);
+    this.baselineLabel = title ? `Custom Baseline (${title})` : `Custom Baseline (${this.baselineMode})`;
+    const fetchMs = Math.round(performance.now() - t0);
+    return this.loadBaselineBytes(utf8Encoder.encode(normalized), fetchMs, true, seq);
   }
 
   private shouldApplyQueryUrlParams(state: ShareableState | null): boolean {
@@ -477,26 +400,21 @@ class PlaygroundApp {
     const beforeParam = urlParams.get('before');
     const afterParam = urlParams.get('after') ?? urlParams.get('url');
     const explicitBaselineParam = urlParams.get('baseline');
-    // When ?url= or ?before=&after= is passed without an explicit ?baseline= (or with ?baseline=inline
-    // and no embedded customBaselineJson), inspect the target spec(s) first so standalone/train OpenAPI
-    // specs never download the 13.7 MB Cloudflare openapi.baseline.json.gz bundle.
     if (
       applyQueryUrlParams &&
-      (!explicitBaselineParam || (explicitBaselineParam === 'inline' && !this.customBaselineJson)) &&
-      (beforeParam || afterParam)
+      (!explicitBaselineParam || (explicitBaselineParam === 'inline' && !this.customBaselineJson))
     ) {
-      const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
-      if (urlInput && afterParam) {
-        urlInput.value = afterParam;
-      }
       if (beforeParam && afterParam) {
+        const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
+        if (urlInput && afterParam) {
+          urlInput.value = afterParam;
+        }
         return this.loadBeforeAndAfterFromUrls(beforeParam, afterParam, preserveStatePatch);
-      } else if (afterParam) {
-        return this.loadFromUrl(afterParam, Boolean(this.cliSandbox.getCommandText()));
       }
-      return false;
+      if (afterParam && !beforeParam) {
+        return this.loadFromUrl(afterParam);
+      }
     }
-
     if (this.baselineMode === 'none') {
       this.baselineLabel = 'No Baseline (Standalone Spec)';
       const cleared = await this.clearBaselineInWasm(seq);
@@ -509,20 +427,20 @@ class PlaygroundApp {
           urlInput.value = afterParam;
         }
         return this.loadBeforeAndAfterFromUrls(beforeParam, afterParam, preserveStatePatch);
-      } else if (applyQueryUrlParams && afterParam) {
+      }
+      if (applyQueryUrlParams && afterParam) {
         const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
         if (urlInput) {
           urlInput.value = afterParam;
         }
-        return this.loadFromUrl(afterParam, Boolean(this.cliSandbox.getCommandText()));
-      } else if (!this.patchJson.trim()) {
+        return this.loadFromUrl(afterParam);
+      }
+      if (!this.patchJson.trim()) {
         this.patchJson = STANDALONE_STARTER_SPEC;
         this.targetHint = '';
         this.syncInputsFromState();
-        await this.runCurrentPatchAsync(false);
-      } else {
-        await this.runCurrentPatchAsync(false);
       }
+      await this.runCurrentPatchAsync(false);
       return seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted;
     } else if (this.baselineMode === 'inline' && this.customBaselineJson) {
       let inlineTitle = '';
@@ -541,7 +459,7 @@ class PlaygroundApp {
       }
       return seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted;
     } else {
-      const ok = await this.fetchAndLoadRemoteOrCloudflareBaseline(seq);
+      const ok = await this.fetchAndLoadRemoteBaseline(seq);
       if (!ok || seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
         return false;
       }
@@ -551,19 +469,20 @@ class PlaygroundApp {
           urlInput.value = afterParam;
         }
         return this.loadBeforeAndAfterFromUrls(beforeParam, afterParam, preserveStatePatch);
-      } else if (applyQueryUrlParams && afterParam) {
+      }
+      if (applyQueryUrlParams && afterParam) {
         const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
         if (urlInput) {
           urlInput.value = afterParam;
         }
-        return this.loadFromUrl(afterParam, Boolean(this.cliSandbox.getCommandText()));
-      } else if (this.patchJson.trim()) {
+        return this.loadFromUrl(afterParam);
+      }
+      if (this.patchJson.trim()) {
         await this.runCurrentPatchAsync(false);
       }
       return seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted;
     }
   }
-
   private async clearBaselineInWasm(expectedAsyncSeq?: number): Promise<boolean> {
     const seq = expectedAsyncSeq ?? ++this.asyncLoadSeq;
     this.patchRunSeq++;
@@ -574,20 +493,20 @@ class PlaygroundApp {
     }
     this.catalog = readBaselineCatalog(res.nodesBuffer, 0, res.nodesBuffer.byteLength, true);
     this.lastCounterpartJson = null;
-    this.cliSandbox.clearModel();
     this.updateBaselineHeaderBadge(0);
-    this.setStatus('', false);
-    return true;
+    return res.ok;
   }
-
   private syncBaselineSelectUi(): void {
     const sel = document.getElementById('baseline-mode-select') as HTMLSelectElement | null;
     if (!sel) {
       return;
     }
     const inlineOpt = sel.querySelector<HTMLOptionElement>('option[value="inline"]');
-    if (this.baselineMode === 'cloudflare' || this.baselineMode === 'none') {
-      sel.value = this.baselineMode;
+    if (this.baselineMode === 'none') {
+      sel.value = 'none';
+      if (inlineOpt) {
+        inlineOpt.hidden = true;
+      }
     } else if (this.baselineMode === 'inline') {
       if (inlineOpt) {
         inlineOpt.hidden = false;
@@ -595,6 +514,9 @@ class PlaygroundApp {
       sel.value = 'inline';
     } else {
       sel.value = 'custom-url';
+      if (inlineOpt) {
+        inlineOpt.hidden = true;
+      }
     }
   }
 
@@ -653,23 +575,18 @@ class PlaygroundApp {
         this.clearUndoState();
         const repSchemas = delta['x-forge-replace-schemas'] as Record<string, string> | undefined;
         const repPaths = delta['x-forge-replace-paths'] as Record<string, string> | undefined;
-        const pfx = (delta.info as Record<string, unknown> | undefined)?.['x-public-prefix'];
         const hintParts: string[] = [];
         for (const [o, n] of Object.entries(repSchemas ?? {})) {
-          const oldKey = typeof pfx === 'string' && pfx && !o.startsWith(`${pfx}_`) ? `${pfx}_${o}` : o;
-          const newKey = typeof pfx === 'string' && pfx && !n.startsWith(`${pfx}_`) ? `${pfx}_${n}` : n;
-          hintParts.push(`${oldKey}->${newKey}`);
+          hintParts.push(`${o}->${n}`);
         }
         for (const [o, n] of Object.entries(repPaths ?? {})) {
           hintParts.push(`${o}->${n}`);
         }
-        const needsFullFallback = budgetExceeded || infoFieldRemoved || unsupportedSectionChanged;
-        const fullFallback = this.attachServiceBundleDeleteDirectives(beforeObj, afterObj);
-        if (needsFullFallback) {
-          this.patchJson = JSON.stringify(useInlineBeforeBaseline ? afterObj : fullFallback, null, 2);
+        if (budgetExceeded || infoFieldRemoved || unsupportedSectionChanged) {
+          this.patchJson = JSON.stringify(afterObj, null, 2);
         } else if (hasDelta) {
           this.patchJson = JSON.stringify(delta, null, 2);
-        } else if (isIdentical || !useInlineBeforeBaseline) {
+        } else if (isIdentical || useInlineBeforeBaseline) {
           this.patchJson = '{}';
         } else {
           this.patchJson = JSON.stringify(afterObj, null, 2);
@@ -680,7 +597,7 @@ class PlaygroundApp {
         this.baselineMode = 'inline';
         this.customBaselineJson = JSON.stringify(beforeObj);
         const title = this.extractSpecTitle(beforeObj);
-        this.baselineLabel = title ? `Custom Baseline (${title})` : 'Custom In-Memory Baseline';
+        this.baselineLabel = title ? `Before (${title})` : 'Custom In-Memory Baseline';
         this.syncBaselineSelectUi();
         this.syncInputsFromState();
         if (this.patchJson && this.viewMode === 'after' && this.autoSwitchedToAfter) {
@@ -695,8 +612,8 @@ class PlaygroundApp {
           await this.runCurrentPatchAsync(false);
         }
       } else {
-        if (this.baselineMode === 'cloudflare' && !this.currentResult?.baselineLoaded) {
-          const ok = await this.fetchAndLoadRemoteOrCloudflareBaseline(seq);
+        if (this.baselineMode !== 'none' && !this.currentResult?.baselineLoaded) {
+          const ok = await this.fetchAndLoadRemoteBaseline(seq);
           if (!ok) {
             return false;
           }
@@ -1091,11 +1008,6 @@ class PlaygroundApp {
     return out;
   }
 
-  private extractTwinSubpath(pathKey: string): string | null {
-    const m = /^\/(?:accounts|zones)\/\{[^/{}]+\}\/(.+)$/.exec(pathKey);
-    return m?.[1] ?? null;
-  }
-
   private flattenCommandTree(cmds: unknown): Map<string, unknown> {
     const flat = new Map<string, unknown>();
     if (!cmds || typeof cmds !== 'object' || Array.isArray(cmds)) {
@@ -1187,55 +1099,12 @@ class PlaygroundApp {
     });
     return { changed, deleted };
   }
-
-  private attachServiceBundleDeleteDirectives(
-    beforeDoc: Record<string, unknown>,
-    afterDoc: Record<string, unknown>,
-  ): Record<string, unknown> {
-    const aInfo = (afterDoc.info as Record<string, unknown> | undefined) ?? {};
-    const bInfo = (beforeDoc.info as Record<string, unknown> | undefined) ?? {};
-    const hasPrefix =
-      (typeof aInfo['x-public-prefix'] === 'string' && aInfo['x-public-prefix'].trim().length > 0) ||
-      (typeof bInfo['x-public-prefix'] === 'string' && bInfo['x-public-prefix'].trim().length > 0) ||
-      (typeof afterDoc['x-public-prefix'] === 'string' && afterDoc['x-public-prefix'].trim().length > 0) ||
-      (typeof beforeDoc['x-public-prefix'] === 'string' && beforeDoc['x-public-prefix'].trim().length > 0);
-    if (!hasPrefix) {
-      return afterDoc;
-    }
-    const bPaths = (beforeDoc.paths as Record<string, unknown> | undefined) ?? {};
-    const aPaths = (afterDoc.paths as Record<string, unknown> | undefined) ?? {};
-    const bSchemas =
-      ((beforeDoc.components as Record<string, unknown> | undefined)?.schemas as Record<string, unknown> | undefined) ??
-      {};
-    const aSchemas =
-      ((afterDoc.components as Record<string, unknown> | undefined)?.schemas as Record<string, unknown> | undefined) ??
-      {};
-    const bCmds = (beforeDoc['x-forge-commands'] as Record<string, unknown> | undefined) ?? {};
-    const aCmds = (afterDoc['x-forge-commands'] as Record<string, unknown> | undefined) ?? {};
-    const delPaths = Object.keys(bPaths).filter((k) => !Object.hasOwn(aPaths, k));
-    const delSchemas = Object.keys(bSchemas).filter((k) => !Object.hasOwn(aSchemas, k));
-    const { deleted: delCmds } = this.diffCommandTrees(bCmds, aCmds);
-    if (delPaths.length === 0 && delSchemas.length === 0 && delCmds.length === 0) {
-      return afterDoc;
-    }
-    const merged: Record<string, unknown> = { ...afterDoc };
-    if (delPaths.length > 0) {
-      merged['x-forge-delete-paths'] = delPaths;
-    }
-    if (delSchemas.length > 0) {
-      merged['x-forge-delete-schemas'] = delSchemas;
-    }
-    if (delCmds.length > 0) {
-      merged['x-forge-delete-commands'] = delCmds;
-    }
-    return merged;
-  }
   private hasUnsupportedPatchSections(
     beforeDoc: Record<string, unknown>,
     afterDoc: Record<string, unknown>,
     hasExtractedDelta = true,
   ): boolean {
-    const supportedTop = new Set(['openapi', 'info', 'paths', 'components', 'x-public-prefix', 'x-forge-commands']);
+    const supportedTop = new Set(['openapi', 'info', 'paths', 'components', 'x-forge-commands']);
     const ignoredTop = new Set(['security', 'tags', 'externalDocs', 'webhooks']);
     for (const k of new Set([...Object.keys(beforeDoc), ...Object.keys(afterDoc)])) {
       if (supportedTop.has(k) || ignoredTop.has(k)) {
@@ -1247,34 +1116,17 @@ class PlaygroundApp {
     }
     const bInfo = (beforeDoc.info as Record<string, unknown> | undefined) ?? {};
     const aInfo = (afterDoc.info as Record<string, unknown> | undefined) ?? {};
-    const bRawPrefix = bInfo['x-public-prefix'] ?? beforeDoc['x-public-prefix'];
-    const aRawPrefix = aInfo['x-public-prefix'] ?? afterDoc['x-public-prefix'];
-    const bPrefix = typeof bRawPrefix === 'string' ? bRawPrefix.trim() : bRawPrefix;
-    const aPrefix = typeof aRawPrefix === 'string' ? aRawPrefix.trim() : aRawPrefix;
-    if (JSON.stringify(this.canonicalizeJson(bPrefix)) !== JSON.stringify(this.canonicalizeJson(aPrefix))) {
-      return true;
-    }
     const copiedInfo = new Set(['title', 'version', 'summary', 'description']);
-    const ignoredInfo = new Set([
-      'contact',
-      'license',
-      'termsOfService',
-      'x-buildDate',
-      'x-ciJobUrl',
-      'x-gitUrl',
-      'x-revision',
-    ]);
+    const ignoredInfo = new Set(['contact', 'license', 'termsOfService']);
     for (const k of new Set([...Object.keys(bInfo), ...Object.keys(aInfo)])) {
-      if (ignoredInfo.has(k) || k === 'x-public-prefix') {
+      if (ignoredInfo.has(k)) {
         continue;
       }
-      if (copiedInfo.has(k) && hasExtractedDelta) {
+      if (copiedInfo.has(k)) {
         if (bInfo[k] !== undefined && typeof aInfo[k] !== 'string') {
           return true;
         }
-        if (typeof aInfo[k] === 'string') {
-          continue;
-        }
+        continue;
       }
       if (JSON.stringify(this.canonicalizeJson(bInfo[k])) !== JSON.stringify(this.canonicalizeJson(aInfo[k]))) {
         return true;
@@ -1393,32 +1245,6 @@ class PlaygroundApp {
     deletedSchemas = pairedSchemas.remainingDeleted;
 
     const { changed: changedCmds, deleted: deletedCmds } = this.diffCommandTrees(bCmds, aCmds);
-    const touchedTwinSubpaths = new Set<string>();
-    for (const p of [
-      ...Object.keys(changedPaths),
-      ...deletedPaths,
-      ...Object.keys(replacePaths),
-      ...Object.values(replacePaths),
-    ]) {
-      const sub = this.extractTwinSubpath(p);
-      if (sub) {
-        touchedTwinSubpaths.add(sub);
-      }
-    }
-    if (touchedTwinSubpaths.size > 0) {
-      for (const [p, pv] of Object.entries(aPaths)) {
-        const sub = this.extractTwinSubpath(p);
-        if (
-          sub &&
-          touchedTwinSubpaths.has(sub) &&
-          !Object.hasOwn(aPaths, `/{account_or_zone}/{account_or_zone_id}/${sub}`) &&
-          !Object.hasOwn(changedPaths, p)
-        ) {
-          this.setOwnProp(changedPaths, p, pv);
-        }
-      }
-    }
-
     const queue = [
       ...this.collectSchemaRefs(changedPaths, new Set(), 'paths'),
       ...this.collectSchemaRefs(changedSchemas, new Set(), 'schemas'),
@@ -1443,12 +1269,6 @@ class PlaygroundApp {
     const patch: Record<string, unknown> = {};
     const aInfo = (afterDoc.info as Record<string, unknown> | undefined) ?? {};
     const bInfo = (beforeDoc.info as Record<string, unknown> | undefined) ?? {};
-    const rawPrefix =
-      aInfo['x-public-prefix'] ??
-      afterDoc['x-public-prefix'] ??
-      bInfo['x-public-prefix'] ??
-      beforeDoc['x-public-prefix'];
-    const prefix = typeof rawPrefix === 'string' ? rawPrefix.trim() : '';
     const hasBodyChanges =
       Object.keys(changedPaths).length > 0 ||
       Object.keys(changedSchemas).length > 0 ||
@@ -1469,23 +1289,7 @@ class PlaygroundApp {
       afterDoc,
       hasBodyChanges || infoChanged,
     );
-    if (prefix) {
-      if (hasBodyChanges || infoChanged) {
-        patch.openapi = typeof afterDoc.openapi === 'string' ? afterDoc.openapi : '3.0.3';
-        const patchInfo: Record<string, unknown> = {
-          title: typeof aInfo.title === 'string' ? aInfo.title : 'Service Bundle Patch',
-          version: typeof aInfo.version === 'string' ? aInfo.version : '1.0.0',
-          'x-public-prefix': prefix,
-        };
-        if (typeof aInfo.summary === 'string') {
-          patchInfo.summary = aInfo.summary;
-        }
-        if (typeof aInfo.description === 'string') {
-          patchInfo.description = aInfo.description;
-        }
-        patch.info = patchInfo;
-      }
-    } else if (infoChanged) {
+    if (infoChanged) {
       const patchInfo: Record<string, unknown> = {};
       for (const k of ['title', 'version', 'summary', 'description'] as const) {
         if (typeof aInfo[k] === 'string') {
@@ -1523,7 +1327,7 @@ class PlaygroundApp {
     return { patch, budgetExceeded: false, infoFieldRemoved, unsupportedSectionChanged };
   }
 
-  private async loadFromUrl(url: string, preserveCliCommand = false): Promise<boolean> {
+  private async loadFromUrl(url: string): Promise<boolean> {
     const trimmed = url.trim();
     if (!trimmed) {
       return false;
@@ -1531,83 +1335,75 @@ class PlaygroundApp {
     const seq = ++this.asyncLoadSeq;
     this.setStatus(`Fetching ${trimmed}...`, true);
     try {
-      const resp = await fetch(trimmed);
-      if (seq !== this.asyncLoadSeq) {
+      const resp = await fetch(trimmed, { signal: this.lifecycleAbort.signal });
+      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
         return false;
       }
       if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
+        throw new Error(`HTTP ${resp.status} (${resp.statusText})`);
       }
       const text = await resp.text();
-      if (seq !== this.asyncLoadSeq) {
+      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
         return false;
       }
-      await this.handleUploadedOrFetchedJsonText(text, trimmed, preserveCliCommand);
-      if (seq !== this.asyncLoadSeq) {
-        return false;
-      }
+      await this.handleUploadedOrFetchedJsonText(text, trimmed);
       return true;
     } catch (err) {
-      if (seq !== this.asyncLoadSeq) {
+      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
         return false;
       }
       const msg = this.formatRemoteFetchError(err);
       this.setStatus(`Could not load URL (${trimmed}): ${msg}`, false, true);
       this.syncBaselineSelectUi();
-      this.updateBaselineHeaderBadge();
       this.showToast(`Could not load URL: ${msg}`, true);
       return false;
     }
   }
-
   private formatRemoteFetchError(err: unknown): string {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+    if (/failed to fetch|networkerror|load failed|cors/i.test(msg)) {
       return `${msg} (browser blocked cross-origin request due to CORS or private-repo auth; upload/paste the OpenAPI spec directly or use an inline #s= link)`;
     }
     return msg;
   }
-
-  private async handleUploadedOrFetchedJsonText(
-    text: string,
-    sourceLabel: string,
-    preserveCliCommand = false,
-  ): Promise<void> {
+  private async handleUploadedOrFetchedJsonText(text: string, sourceLabel: string): Promise<void> {
     const opSeq = ++this.asyncLoadSeq;
     this.nodeExtractSeq++;
     this.clearUndoState();
     const parsed = this.parseJsonOrYamlObject(text);
     const isStandaloneSpec = this.isStandaloneOpenApiSpec(parsed);
-    const pathCount = isStandaloneSpec ? Object.keys(parsed.paths as object).length : 0;
-    const title = this.extractSpecTitle(parsed);
-    const explicitBaselineParam = new URLSearchParams(window.location.search).get('baseline');
-    const hasExplicitRemoteBaseline = Boolean(explicitBaselineParam && explicitBaselineParam !== 'none');
+    const pathCount = isStandaloneSpec ? Object.keys(parsed.paths as Record<string, unknown>).length : 0;
     const formattedPatch = text.trim().startsWith('{') ? JSON.stringify(parsed, null, 2) : text.trim();
-    if (!preserveCliCommand) {
-      this.cliSandbox.setCommandText('');
-    }
-    if (isStandaloneSpec && text.length > 250_000 && (!hasExplicitRemoteBaseline || explicitBaselineParam === 'none')) {
-      // Large standalone OpenAPI spec -> load into WASM as the active inline baseline
-      this.baselineMode = 'inline';
-      this.customBaselineJson = JSON.stringify(parsed);
-      this.baselineLabel = title ? `Custom Baseline (${title})` : 'Custom In-Memory Baseline';
-      this.patchJson = '';
-      this.targetHint = '';
-      this.syncBaselineSelectUi();
-      this.syncInputsFromState();
-      if (!(await this.loadBaselineBytes(utf8Encoder.encode(this.customBaselineJson), 0, true, opSeq))) {
+    const explicitBaselineParam = new URLSearchParams(window.location.search).get('baseline');
+    const hasExplicitRemoteBaseline = Boolean(
+      explicitBaselineParam && explicitBaselineParam !== 'none' && explicitBaselineParam !== 'inline',
+    );
+    if (isStandaloneSpec && !hasExplicitRemoteBaseline) {
+      const title = this.extractSpecTitle(parsed);
+      if (formattedPatch.length > 250_000 && explicitBaselineParam !== 'none') {
+        // Large standalone OpenAPI spec -> load into WASM as the active inline baseline
+        this.baselineMode = 'inline';
+        this.customBaselineJson = JSON.stringify(parsed);
+        this.baselineLabel = title ? `Custom Baseline (${title})` : 'Custom In-Memory Baseline';
+        this.patchJson = '';
+        this.targetHint = '';
+        this.syncBaselineSelectUi();
+        this.syncInputsFromState();
+        if (!(await this.loadBaselineBytes(utf8Encoder.encode(this.customBaselineJson), 0, true, opSeq))) {
+          return;
+        }
+        this.showToast(
+          `Loaded ${sourceLabel} (${pathCount.toLocaleString()} paths) as active baseline — edit any group or upload another spec to diff`,
+        );
         return;
       }
-      this.showToast(`Loaded "${title || 'Custom Spec'}" as Custom Baseline -- edit or paste another snippet to diff`);
-      return;
-    }
-    if (isStandaloneSpec) {
-      // Subsequent standalone spec -> switch to Standalone Spec mode for immediate preview
+      // Standalone OpenAPI spec -> switch to Standalone Spec Mode for immediate preview
       this.baselineMode = 'none';
       this.customBaselineJson = '';
       this.baselineLabel = 'No Baseline (Standalone Spec)';
       this.patchJson = formattedPatch;
       this.targetHint = '';
+      this.viewMode = 'after';
       this.syncBaselineSelectUi();
       this.syncInputsFromState();
       if (!(await this.clearBaselineInWasm(opSeq))) {
@@ -1623,9 +1419,9 @@ class PlaygroundApp {
       );
       return;
     }
-    // Service bundle (x-public-prefix), partial OpenAPI, path item, operation, schema, or diff against custom baseline
-    if (this.baselineMode === 'cloudflare' && !this.currentResult?.baselineLoaded) {
-      const ok = await this.fetchAndLoadRemoteOrCloudflareBaseline(opSeq);
+    // Partial OpenAPI, path item, operation, schema, or diff against active custom baseline
+    if (this.baselineMode !== 'none' && !this.currentResult?.baselineLoaded) {
+      const ok = await this.fetchAndLoadRemoteBaseline(opSeq);
       if (!ok) {
         return;
       }
@@ -1641,7 +1437,16 @@ class PlaygroundApp {
     this.showToast(`Auto-detected & patched ${sourceLabel} into baseline`);
   }
 
-  private getPreparedCustomPlugin(): PretranspiledCustomPlugin {
+  private getPreparedCustomPlugin(): WorkerCustomPluginSpec | undefined {
+    if (this.customPluginMode === 'wasm') {
+      if (!this.loadedWasmPlugin) {
+        return undefined;
+      }
+      return {
+        kind: 'wasm',
+        wasmPluginId: this.loadedWasmPlugin.wasmPluginId,
+      };
+    }
     const usedTs = Boolean((globalThis as Record<string, unknown>).__forgeTs);
     if (
       this.cachedPreparedCustomPlugin &&
@@ -1657,6 +1462,186 @@ class PlaygroundApp {
       prepared,
     };
     return prepared;
+  }
+
+  private setCustomPluginMode(mode: 'ts' | 'wasm', rerun = true): void {
+    this.customPluginMode = mode;
+    this.syncCustomPluginModeUi();
+    if (
+      mode === 'ts' &&
+      this.activePluginId === PLUGIN_CUSTOM_JS &&
+      !(globalThis as Record<string, unknown>).__forgeTs
+    ) {
+      this.setStatus('Loading TypeScript compiler...', true);
+      void loadTypeScriptCompiler()
+        .catch(() => undefined)
+        .then(() => {
+          this.cachedPreparedCustomPlugin = null;
+          if (this.activePluginId === PLUGIN_CUSTOM_JS && this.customPluginMode === 'ts') {
+            this.runCurrentPatch(true);
+          }
+        });
+      return;
+    }
+    if (rerun && this.activePluginId === PLUGIN_CUSTOM_JS) {
+      this.runCurrentPatch(true);
+    }
+  }
+
+  private syncCustomPluginModeUi(): void {
+    const isWasm = this.customPluginMode === 'wasm';
+    const tsTab = document.getElementById('custom-plugin-mode-ts');
+    const wasmTab = document.getElementById('custom-plugin-mode-wasm');
+    tsTab?.classList.toggle('active', !isWasm);
+    tsTab?.setAttribute('aria-selected', String(!isWasm));
+    wasmTab?.classList.toggle('active', isWasm);
+    wasmTab?.setAttribute('aria-selected', String(isWasm));
+    document.getElementById('custom-plugin-ts-wrap')?.classList.toggle('hidden', isWasm);
+    document.getElementById('custom-plugin-wasm-wrap')?.classList.toggle('hidden', !isWasm);
+    document.getElementById('custom-plugin-preset')?.classList.toggle('hidden', isWasm);
+    if (!isWasm && this.activePluginId === PLUGIN_CUSTOM_JS) {
+      this.updateEditorLineNumbers('custom-plugin-editor', 'custom-plugin-gutter');
+    }
+    const dropzone = document.getElementById('wasm-plugin-dropzone');
+    const statusCard = document.getElementById('wasm-plugin-status-card');
+    const nameEl = document.getElementById('wasm-plugin-name');
+    const metaEl = document.getElementById('wasm-plugin-meta');
+    const errEl = document.getElementById('wasm-plugin-error');
+    if (this.loadedWasmPlugin) {
+      dropzone?.classList.add('hidden');
+      statusCard?.classList.remove('hidden');
+      if (nameEl) {
+        nameEl.textContent = this.loadedWasmPlugin.fileName;
+      }
+      if (metaEl) {
+        const kb = (this.loadedWasmPlugin.byteLength / 1024).toFixed(1);
+        const coreLabel =
+          this.loadedWasmPlugin.coreModuleCount === 1
+            ? '1 core module'
+            : `${this.loadedWasmPlugin.coreModuleCount} core modules`;
+        metaEl.textContent = `${kb} KB · ${coreLabel} · transpiled in ${this.loadedWasmPlugin.transpileMs} ms`;
+      }
+    } else {
+      dropzone?.classList.remove('hidden');
+      statusCard?.classList.add('hidden');
+    }
+    if (errEl) {
+      if (this.wasmPluginError) {
+        errEl.textContent = this.wasmPluginError;
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.textContent = '';
+        errEl.classList.add('hidden');
+      }
+    }
+  }
+
+  private async loadWasmPluginBytes(bytes: Uint8Array, fileName: string, ownBuffer = false): Promise<void> {
+    const loadSeq = ++this.wasmPluginSeq;
+    this.wasmPluginLoading = true;
+    this.wasmPluginError = null;
+    this.activePluginId = PLUGIN_CUSTOM_JS;
+    this.customPluginMode = 'wasm';
+    this.normalizeViewModeForPlugin();
+    document.getElementById('custom-plugin-section')?.classList.remove('hidden');
+    this.renderPluginTabsAndDiffBar();
+    this.syncCustomPluginModeUi();
+    this.setStatus(`Transpiling WIT Component ${fileName} in browser...`, true);
+    const previousId = this.loadedWasmPlugin?.wasmPluginId;
+    const nextId = `wasm-plugin-${loadSeq}-${Date.now()}`;
+    try {
+      const loaded = await this.wasmWorker.loadWasmPlugin({
+        wasmPluginId: nextId,
+        wasmBytes: bytes,
+        fileName,
+        ownBuffer,
+      });
+      if (this.lifecycleAbort.signal.aborted || loadSeq !== this.wasmPluginSeq) {
+        void this.wasmWorker.unloadWasmPlugin(nextId).catch(() => undefined);
+        return;
+      }
+      if (previousId) {
+        void this.wasmWorker.unloadWasmPlugin(previousId).catch(() => undefined);
+      }
+      this.loadedWasmPlugin = loaded;
+      this.wasmPluginError = null;
+      this.syncCustomPluginModeUi();
+      await this.runCurrentPatchAsync();
+      this.showToast(`Loaded .wasm plugin ${fileName} (${(loaded.byteLength / 1024).toFixed(1)} KB)`);
+    } catch (err) {
+      if (this.lifecycleAbort.signal.aborted || loadSeq !== this.wasmPluginSeq) {
+        return;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      this.wasmPluginError = msg;
+      this.syncCustomPluginModeUi();
+      this.setStatus('', false);
+      this.showToast(`Failed to load ${fileName}`, true);
+    } finally {
+      if (loadSeq === this.wasmPluginSeq) {
+        this.wasmPluginLoading = false;
+      }
+    }
+  }
+
+  private async handleUploadedWasmPluginFile(file: File): Promise<void> {
+    const buf = await file.arrayBuffer();
+    await this.loadWasmPluginBytes(new Uint8Array(buf), file.name, true);
+  }
+
+  private async loadWasmPluginFromUrl(rawUrl: string): Promise<void> {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) {
+      this.wasmPluginError = 'Enter a CORS-enabled .wasm component URL.';
+      this.syncCustomPluginModeUi();
+      return;
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed, window.location.href);
+    } catch {
+      this.wasmPluginError = `Invalid URL: ${trimmed}`;
+      this.syncCustomPluginModeUi();
+      return;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      this.wasmPluginError = 'Only http:// and https:// URLs are supported for .wasm plugins.';
+      this.syncCustomPluginModeUi();
+      return;
+    }
+    const nameFromPath = parsed.pathname.split('/').filter(Boolean).pop() || 'plugin.wasm';
+    this.wasmPluginError = null;
+    this.syncCustomPluginModeUi();
+    this.setStatus(`Fetching ${nameFromPath}...`, true);
+    try {
+      const resp = await fetch(parsed.href);
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status} (${resp.statusText || 'request failed'})`);
+      }
+      const buf = await resp.arrayBuffer();
+      await this.loadWasmPluginBytes(new Uint8Array(buf), nameFromPath, true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.wasmPluginError = `Could not fetch ${parsed.href}: ${msg}`;
+      this.syncCustomPluginModeUi();
+      this.setStatus('', false);
+      this.showToast(`Could not load .wasm URL`, true);
+    }
+  }
+
+  private async clearWasmPlugin(): Promise<void> {
+    const prevId = this.loadedWasmPlugin?.wasmPluginId;
+    this.wasmPluginSeq++;
+    this.loadedWasmPlugin = null;
+    this.wasmPluginError = null;
+    this.syncCustomPluginModeUi();
+    if (prevId) {
+      await this.wasmWorker.unloadWasmPlugin(prevId).catch(() => undefined);
+    }
+    if (this.activePluginId === PLUGIN_CUSTOM_JS) {
+      await this.runCurrentPatchAsync();
+    }
+    this.showToast('Cleared uploaded .wasm plugin');
   }
 
   private async loadBaselineBytes(
@@ -1679,8 +1664,6 @@ class PlaygroundApp {
       ownBuffer,
       pluginId: runPluginId,
       parseMs,
-      isCloudflare: false,
-      label: this.baselineLabel,
       customPlugin,
     });
     if (this.lifecycleAbort.signal.aborted || seq !== this.asyncLoadSeq) {
@@ -1710,7 +1693,6 @@ class PlaygroundApp {
     let result = this.normalizeBaselineTargetSummary(
       readResultArena(resultBuffer, 0, resultBuffer.byteLength, undefined, runPluginId, true),
     );
-    this.updateCliSandboxForResult(result);
     if (this.activePluginId === PLUGIN_CUSTOM_JS && result.okForge && customPayload) {
       result = applyCustomPluginPayload(result, customPayload);
     }
@@ -1729,12 +1711,7 @@ class PlaygroundApp {
     this.setStatus('', false);
   }
   private normalizeBaselineTargetSummary(result: PlaygroundResult): PlaygroundResult {
-    if (
-      !result.patchedIntoBaseline &&
-      result.baselineLoaded &&
-      this.baselineMode !== 'cloudflare' &&
-      result.targetSummary === 'Full Baseline Loaded (Cloudflare api-schemas)'
-    ) {
+    if (!result.patchedIntoBaseline && result.baselineLoaded && result.targetSummary === 'Full Baseline Loaded') {
       const label = this.baselineLabel.replace(/^Custom Baseline \((.+)\)$/, '$1');
       return { ...result, targetSummary: `Full Baseline Loaded (${label})` };
     }
@@ -1895,9 +1872,6 @@ class PlaygroundApp {
         ],
       };
     }
-
-    // Update CLI sandbox before hydrating custom plugin files
-    this.updateCliSandboxForResult(result);
     if (this.activePluginId === PLUGIN_CUSTOM_JS && result.okForge && workerRes.customPayload) {
       result = applyCustomPluginPayload(result, workerRes.customPayload);
     }
@@ -2002,18 +1976,25 @@ class PlaygroundApp {
     this.clearUndoState();
     this.patchJson = scenario.json;
     this.targetHint = scenario.hint;
-    this.cliSandbox.setCommandText('');
     this.syncInputsFromState();
-    if (this.baselineMode !== 'cloudflare') {
-      this.baselineMode = 'cloudflare';
-      this.customBaselineJson = '';
+    if (scenario.baselineJson) {
+      this.baselineMode = 'inline';
+      this.customBaselineJson = scenario.baselineJson;
+      this.viewMode = 'unified';
+      this.autoSwitchedToAfter = false;
       this.syncBaselineSelectUi();
       void this.loadConfiguredBaseline(false).catch((err) => {
         this.setStatus(err instanceof Error ? err.message : String(err), false, true);
       });
       return;
     }
-    this.runCurrentPatch(false);
+    this.baselineMode = 'none';
+    this.customBaselineJson = '';
+    this.viewMode = 'after';
+    this.syncBaselineSelectUi();
+    void this.loadConfiguredBaseline(false).catch((err) => {
+      this.setStatus(err instanceof Error ? err.message : String(err), false, true);
+    });
   }
   private syncInputsFromState(): void {
     const patchInput = document.getElementById('patch-editor') as HTMLTextAreaElement | null;
@@ -2034,10 +2015,8 @@ class PlaygroundApp {
     const customSection = document.getElementById('custom-plugin-section');
     if (customSection) {
       customSection.classList.toggle('hidden', this.activePluginId !== PLUGIN_CUSTOM_JS);
-      if (this.activePluginId === PLUGIN_CUSTOM_JS) {
-        this.updateEditorLineNumbers('custom-plugin-editor', 'custom-plugin-gutter');
-      }
     }
+    this.syncCustomPluginModeUi();
     this.syncBaselineSelectUi();
   }
 
@@ -2317,13 +2296,14 @@ class PlaygroundApp {
           e.stopPropagation();
           document.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'));
           try {
-            const text = await file.text();
-            await this.handleUploadedOrFetchedJsonText(text, file.name);
+            if (file.name.toLowerCase().endsWith('.wasm')) {
+              await this.handleUploadedWasmPluginFile(file);
+            } else {
+              const text = await file.text();
+              await this.handleUploadedOrFetchedJsonText(text, file.name);
+            }
           } catch (err) {
-            this.showToast(
-              `Invalid JSON or YAML in ${file.name}: ${err instanceof Error ? err.message : String(err)}`,
-              true,
-            );
+            this.showToast(`Invalid file ${file.name}: ${err instanceof Error ? err.message : String(err)}`, true);
           }
         });
       };
@@ -2592,43 +2572,7 @@ class PlaygroundApp {
     const baselineSelect = document.getElementById('baseline-mode-select') as HTMLSelectElement | null;
     baselineSelect?.addEventListener('change', async () => {
       const val = baselineSelect.value;
-      if (val === 'cloudflare') {
-        const opSeq = ++this.asyncLoadSeq;
-        this.clearUndoState();
-        const prevBaselineMode = this.baselineMode;
-        const prevBaselineLabel = this.baselineLabel;
-        const prevCustomBaselineJson = this.customBaselineJson;
-        const prevPatchJson = this.patchJson;
-        const prevTargetHint = this.targetHint;
-        this.baselineMode = 'cloudflare';
-        this.customBaselineJson = '';
-        if (prevBaselineMode === 'none' && this.patchJson.trim() === STANDALONE_STARTER_SPEC.trim()) {
-          this.patchJson = '';
-          this.targetHint = '';
-          this.syncInputsFromState();
-        }
-        try {
-          const ok = await this.loadConfiguredBaseline(false, false, opSeq);
-          if (ok && opSeq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
-            this.showToast('Switched to Cloudflare api-schemas baseline');
-          }
-        } catch (err) {
-          if (opSeq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
-            this.baselineMode = prevBaselineMode;
-            this.baselineLabel = prevBaselineLabel;
-            this.customBaselineJson = prevCustomBaselineJson;
-            this.patchJson = prevPatchJson;
-            this.targetHint = prevTargetHint;
-            this.syncBaselineSelectUi();
-            this.syncInputsFromState();
-            this.updateBaselineHeaderBadge();
-            this.showToast(
-              `Could not load Cloudflare baseline: ${err instanceof Error ? err.message : String(err)}`,
-              true,
-            );
-          }
-        }
-      } else if (val === 'none') {
+      if (val === 'none') {
         const opSeq = ++this.asyncLoadSeq;
         this.clearUndoState();
         this.baselineMode = 'none';
@@ -2654,7 +2598,7 @@ class PlaygroundApp {
         if (opSeq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
           this.showToast('Switched to Standalone Spec Mode (no baseline)');
         }
-      } else if (val === 'custom') {
+      } else if (val === 'custom-url') {
         const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
         const candidateUrl =
           window.prompt('Enter custom baseline OpenAPI JSON/YAML URL:', urlInput?.value.trim() ?? '')?.trim() ?? '';
@@ -2769,13 +2713,18 @@ class PlaygroundApp {
         this.updateEditorLineNumbers('custom-plugin-editor', 'custom-plugin-gutter');
       }
       this.renderPluginTabsAndDiffBar();
-      if (pid === PLUGIN_CUSTOM_JS && !(globalThis as Record<string, unknown>).__forgeTs) {
+      this.syncCustomPluginModeUi();
+      if (
+        pid === PLUGIN_CUSTOM_JS &&
+        this.customPluginMode === 'ts' &&
+        !(globalThis as Record<string, unknown>).__forgeTs
+      ) {
         this.setStatus('Loading TypeScript compiler...', true);
         void loadTypeScriptCompiler()
           .catch(() => undefined)
           .then(() => {
             this.cachedPreparedCustomPlugin = null;
-            if (this.activePluginId === PLUGIN_CUSTOM_JS) {
+            if (this.activePluginId === PLUGIN_CUSTOM_JS && this.customPluginMode === 'ts') {
               this.runCurrentPatch(true);
             }
           });
@@ -2788,13 +2737,6 @@ class PlaygroundApp {
         const pid = Number(tab.dataset.plugin ?? '0');
         activatePlugin(pid);
       });
-    });
-
-    const morePluginSelect = document.getElementById('more-plugin-select') as HTMLSelectElement | null;
-    morePluginSelect?.addEventListener('change', () => {
-      if (morePluginSelect.value !== '') {
-        activatePlugin(Number(morePluginSelect.value));
-      }
     });
 
     // Custom TS plugin editor & presets
@@ -2870,22 +2812,90 @@ class PlaygroundApp {
           : null);
       this.jumpFromCodeToOpenApi(row, clickedCell);
     });
+    document.getElementById('custom-plugin-mode-ts')?.addEventListener('click', () => {
+      this.setCustomPluginMode('ts');
+    });
+    document.getElementById('custom-plugin-mode-wasm')?.addEventListener('click', () => {
+      this.setCustomPluginMode('wasm');
+    });
     uploadPluginInput?.addEventListener('change', async () => {
       const f = uploadPluginInput.files?.[0];
       if (!f) {
         return;
       }
       try {
-        this.customPluginCode = await f.text();
-        this.activePluginId = PLUGIN_CUSTOM_JS;
-        document.getElementById('custom-plugin-section')?.classList.remove('hidden');
-        this.syncInputsFromState();
-        await loadTypeScriptCompiler().catch(() => undefined);
-        await this.runCurrentPatchAsync();
-        this.showToast(`Loaded custom plugin ${f.name}`);
+        if (f.name.toLowerCase().endsWith('.wasm')) {
+          await this.handleUploadedWasmPluginFile(f);
+        } else {
+          this.customPluginCode = await f.text();
+          this.activePluginId = PLUGIN_CUSTOM_JS;
+          this.customPluginMode = 'ts';
+          document.getElementById('custom-plugin-section')?.classList.remove('hidden');
+          this.renderPluginTabsAndDiffBar();
+          this.syncInputsFromState();
+          await loadTypeScriptCompiler().catch(() => undefined);
+          await this.runCurrentPatchAsync();
+          this.showToast(`Loaded custom plugin ${f.name}`);
+        }
       } finally {
         uploadPluginInput.value = '';
       }
+    });
+    const bindWasmInput = (id: string) => {
+      const input = document.getElementById(id) as HTMLInputElement | null;
+      input?.addEventListener('change', async () => {
+        const f = input.files?.[0];
+        if (!f) {
+          return;
+        }
+        try {
+          await this.handleUploadedWasmPluginFile(f);
+        } finally {
+          input.value = '';
+        }
+      });
+    };
+    bindWasmInput('upload-wasm-plugin-input');
+    bindWasmInput('replace-wasm-plugin-input');
+    const wasmDropzone = document.getElementById('wasm-plugin-dropzone');
+    if (wasmDropzone) {
+      wasmDropzone.addEventListener('dragover', (e) => {
+        if (e.dataTransfer && !Array.from(e.dataTransfer.types).includes('Files')) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        wasmDropzone.classList.add('drag-over');
+      });
+      wasmDropzone.addEventListener('dragleave', (e) => {
+        if (e.relatedTarget && wasmDropzone.contains(e.relatedTarget as Node)) {
+          return;
+        }
+        wasmDropzone.classList.remove('drag-over');
+      });
+      wasmDropzone.addEventListener('drop', async (e) => {
+        const file = e.dataTransfer?.files?.[0];
+        if (!file) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        wasmDropzone.classList.remove('drag-over');
+        await this.handleUploadedWasmPluginFile(file);
+      });
+    }
+    const wasmUrlInput = document.getElementById('wasm-plugin-url-input') as HTMLInputElement | null;
+    document.getElementById('btn-load-wasm-url')?.addEventListener('click', () => {
+      void this.loadWasmPluginFromUrl(wasmUrlInput?.value ?? '');
+    });
+    wasmUrlInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void this.loadWasmPluginFromUrl(wasmUrlInput.value);
+      }
+    });
+    document.getElementById('btn-clear-wasm-plugin')?.addEventListener('click', () => {
+      void this.clearWasmPlugin();
     });
 
     // Unified JSON/YAML upload (auto-detects full spec vs. service bundle / schema / path patch)
@@ -2981,7 +2991,7 @@ class PlaygroundApp {
     // Diff / Code view mode buttons
     document.querySelectorAll<HTMLButtonElement>('.view-mode-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const m = btn.dataset.mode as 'unified' | 'split' | 'after' | 'before' | 'try-ts' | 'try-cli' | undefined;
+        const m = btn.dataset.mode as 'unified' | 'split' | 'after' | 'before' | 'try-ts' | undefined;
         if (m) {
           this.viewMode = m;
           this.autoSwitchedToAfter = false;
@@ -3191,7 +3201,6 @@ class PlaygroundApp {
         f: this.selectedFilePath || undefined,
         v: this.viewMode,
         d: this.changedFilesOnly || undefined,
-        cmd: this.viewMode === 'try-cli' ? this.cliSandbox.getCommandText() || undefined : undefined,
       });
       candidateUrl.hash = hash;
       if (!keepBeforeAfter) {
@@ -3202,7 +3211,6 @@ class PlaygroundApp {
       }
       return candidateUrl.href;
     };
-
     let url: string;
     let omittedLargeBaseline = false;
     if (hasInlineBaseline) {
@@ -3232,7 +3240,7 @@ class PlaygroundApp {
         }
       }
     } else {
-      const encodedBaseline = this.baselineMode !== 'cloudflare' ? this.baselineMode : undefined;
+      const encodedBaseline = this.baselineMode !== 'none' ? this.baselineMode : undefined;
       url = await buildCandidateUrl(encodedBaseline, undefined, this.patchJson, false);
     }
     return {
@@ -3470,7 +3478,7 @@ class PlaygroundApp {
   }
 
   private jumpFromOpenApiLineToCode(line1Based: number): void {
-    if (!this.currentResult || this.viewMode === 'try-cli' || this.viewMode === 'try-ts') {
+    if (!this.currentResult || this.viewMode === 'try-ts') {
       return;
     }
     const lines = this.patchJson.split('\n');
@@ -4086,16 +4094,6 @@ class PlaygroundApp {
             detail: 'Mark field as a secret/token (boolean)',
           },
           {
-            key: 'x-forge-aliases',
-            kind: 'extension',
-            detail: 'Expose one operation under multiple SDK/CLI methods (array)',
-          },
-          {
-            key: 'x-public-prefix',
-            kind: 'extension',
-            detail: 'Service bundle schema prefix in info block',
-          },
-          {
             key: '$ref',
             kind: 'openapi',
             detail: 'Reference a schema in #/components/schemas/<Name>',
@@ -4275,39 +4273,18 @@ class PlaygroundApp {
   }
 
   private normalizeViewModeForPlugin(): void {
-    if (this.activePluginId === PLUGIN_CF_CLI) {
-      if (this.viewMode === 'try-ts') {
-        this.viewMode = 'try-cli';
-      }
-    } else if (this.activePluginId === 0) {
-      if (this.viewMode === 'try-cli') {
-        this.viewMode = 'try-ts';
-      }
-    } else if (this.viewMode === 'try-ts' || this.viewMode === 'try-cli') {
+    if (this.activePluginId !== 0 && this.viewMode === 'try-ts') {
       this.viewMode = this.currentResult && !this.currentResult.patchedIntoBaseline ? 'after' : 'unified';
     }
   }
-
   private renderPluginTabsAndDiffBar(): void {
     document.querySelectorAll<HTMLButtonElement>('.plugin-tab').forEach((tab) => {
       const pid = Number(tab.dataset.plugin ?? '0');
       tab.classList.toggle('active', pid === this.activePluginId);
     });
-    const morePluginSelect = document.getElementById('more-plugin-select') as HTMLSelectElement | null;
-    if (morePluginSelect) {
-      const isSecondary = this.activePluginId === 1 || this.activePluginId === 2 || this.activePluginId === 3;
-      morePluginSelect.value = isSecondary ? String(this.activePluginId) : '';
-      morePluginSelect.classList.toggle('active', isSecondary);
-    }
     const tryBtn = document.getElementById('btn-try-mode') as HTMLButtonElement | null;
     if (tryBtn) {
-      if (this.activePluginId === PLUGIN_CF_CLI) {
-        tryBtn.classList.remove('hidden');
-        tryBtn.dataset.mode = 'try-cli';
-        tryBtn.innerHTML = '&#9889; Try cf CLI';
-        tryBtn.title =
-          'Interactive dry-run simulator for cf CLI commands (flags, --help, and synthesized HTTP request)';
-      } else if (this.activePluginId === 0) {
+      if (this.activePluginId === 0) {
         tryBtn.classList.remove('hidden');
         tryBtn.dataset.mode = 'try-ts';
         tryBtn.innerHTML = '&#9889; Try in TS';
@@ -4475,61 +4452,44 @@ class PlaygroundApp {
     document.querySelectorAll<HTMLButtonElement>('.view-mode-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === this.viewMode);
     });
-
-    const file = this.currentResult.files.find((f) => f.path === this.selectedFilePath);
-    if (this.viewMode === 'try-cli') {
+    const file = this.currentResult.files.find((f) => f.path === this.selectedFilePath) ?? null;
+    if (this.viewMode === 'try-ts') {
       this.viewerLastFilePath = null;
-      pathEl.textContent = file ? file.path : 'cf CLI Dry-Run';
-      if (file) {
-        const isChanged = file.status !== 'unchanged';
-        metaEl.innerHTML = isChanged
-          ? `<span class="file-status-badge ${file.status === 'modified' ? 'mod' : file.status === 'added' ? 'add' : 'del'}">${file.status.toUpperCase()} (+${file.addedLines} / -${file.removedLines})</span>`
-          : `<span class="file-unchanged-label">Unchanged (${(file.contentByteLen / 1024).toFixed(1)} KB)</span>`;
-      } else {
-        metaEl.textContent = '';
-      }
+      pathEl.textContent = file ? `${file.path} · TypeScript Scratchpad` : 'TypeScript Scratchpad';
+      const isChanged = file && (file.status === 'modified' || file.status === 'added' || file.status === 'deleted');
+      metaEl.innerHTML = isChanged
+        ? `<span class="file-status-badge ${file.status === 'modified' ? 'mod' : file.status === 'added' ? 'add' : 'del'}">${file.status.toUpperCase()}</span>`
+        : '';
       document.getElementById('btn-expand-all-diff')?.classList.add('hidden');
-      this.renderCliSandboxView(bodyEl);
+      void this.renderTsScratchpadView(bodyEl);
       return;
     }
-
     if (!file) {
       this.viewerLastFilePath = null;
-      pathEl.textContent = 'No file selected';
+      pathEl.textContent = 'No generated files';
       metaEl.textContent = '';
-      bodyEl.innerHTML = '<div class="viewer-empty">Select a generated SDK file from the tree on the left.</div>';
+      bodyEl.innerHTML =
+        '<div class="viewer-empty">Select a generated file from the sidebar or paste an OpenAPI spec on the left.</div>';
       return;
     }
-
     if (this.viewerLastFilePath !== file.path) {
       this.viewerLastFilePath = file.path;
       bodyEl.scrollTop = 0;
     }
-
     pathEl.textContent = file.path;
     const isChanged = file.status !== 'unchanged';
     metaEl.innerHTML = isChanged
-      ? `<span class="file-status-badge ${file.status === 'modified' ? 'mod' : file.status === 'added' ? 'add' : 'del'}">${file.status.toUpperCase()} (+${file.addedLines} / -${file.removedLines})</span>`
+      ? `<span class="file-status-badge ${file.status === 'modified' ? 'mod' : file.status === 'added' ? 'add' : 'del'}">${file.status.toUpperCase()}</span> +${file.addedLines} / -${file.removedLines}`
       : `<span class="file-unchanged-label">Unchanged (${(file.contentByteLen / 1024).toFixed(1)} KB)</span>`;
-
     // Choose effective render mode
     const effectiveMode =
-      this.viewMode === 'try-ts'
-        ? 'try-ts'
-        : !isChanged && (this.viewMode === 'unified' || this.viewMode === 'split')
-          ? 'after'
-          : this.viewMode;
+      !isChanged && (this.viewMode === 'unified' || this.viewMode === 'split') ? 'after' : this.viewMode;
 
     const expandAllBtn = document.getElementById('btn-expand-all-diff');
     if (expandAllBtn) {
       expandAllBtn.classList.toggle('hidden', effectiveMode !== 'unified' && effectiveMode !== 'split');
       expandAllBtn.classList.toggle('active', this.fullContextDiff);
       expandAllBtn.textContent = this.fullContextDiff ? 'Collapse Context' : 'Expand All Lines';
-    }
-
-    if (effectiveMode === 'try-ts') {
-      void this.renderTsScratchpadView(bodyEl);
-      return;
     }
 
     const contextLines = this.fullContextDiff ? 999_999 : 4;
@@ -4926,8 +4886,7 @@ class PlaygroundApp {
     const cleanSel = this.selectedFilePath?.replace(/^\/?(?:src\/)?/, '') ?? '';
     const selSlash = cleanSel.lastIndexOf('/');
     const rawDir = selSlash > 0 ? cleanSel.slice(0, selSlash) : '';
-    const groupDirKey =
-      !cleanSel || rawDir === '_' || rawDir.startsWith('_/') || rawDir === 'commands' ? 'abuse_reports' : rawDir;
+    const groupDirKey = !cleanSel || rawDir === '' || rawDir.startsWith('_') || rawDir === 'commands' ? '' : rawDir;
     const existingCode = this.tsScratchpad.getCode();
     const isUntouchedStarter = !existingCode.trim() || existingCode === this.tsScratchpadLastAutoCode;
     if (isUntouchedStarter || this.tsScratchpadGroupKey !== groupDirKey) {
@@ -5227,681 +5186,6 @@ class PlaygroundApp {
       svc.setPlaygroundCode('');
       void this.renderTsScratchpadView(container);
     });
-  }
-
-  private extractPatchedApiPaths(): ReadonlySet<string> {
-    const out = new Set<string>();
-    if (this.targetHint.startsWith('/')) {
-      out.add(this.targetHint);
-    }
-    const trimmed = this.patchJson.trim();
-    if (!trimmed) {
-      return out;
-    }
-    try {
-      const parsed = this.parseJsonOrYamlObject(trimmed);
-      const paths = parsed['paths'];
-      if (paths && typeof paths === 'object' && !Array.isArray(paths)) {
-        for (const p of Object.keys(paths)) {
-          if (p.startsWith('/')) {
-            out.add(p);
-          }
-        }
-      }
-      const repPaths = parsed['x-forge-replace-paths'];
-      if (repPaths && typeof repPaths === 'object' && !Array.isArray(repPaths)) {
-        for (const [oldP, newP] of Object.entries(repPaths)) {
-          if (oldP.startsWith('/')) {
-            out.add(oldP);
-          }
-          if (typeof newP === 'string' && newP.startsWith('/')) {
-            out.add(newP);
-          }
-        }
-      }
-    } catch {
-      // Ignore partial OpenAPI edits mid-keystroke
-    }
-    return out;
-  }
-
-  private renderCliSandboxView(container: HTMLElement): void {
-    if (this.currentResult?.okForge) {
-      this.cliSandbox.updateFromArena(this.currentResult.view);
-    }
-    const changedPaths = new Set<string>();
-    for (const f of this.currentResult?.files ?? []) {
-      if (f.status === 'modified' || f.status === 'added') {
-        changedPaths.add(f.path);
-      }
-    }
-    const patchedApiPaths = this.extractPatchedApiPaths();
-    const initialCmd = this.cliSandbox.syncStarterForSelection(
-      this.selectedFilePath,
-      this.targetHint,
-      changedPaths,
-      patchedApiPaths,
-    );
-    const quickCommands = this.cliSandbox.getQuickCommandsForContext(
-      this.selectedFilePath,
-      this.targetHint,
-      patchedApiPaths,
-      changedPaths,
-    );
-    const quickBarHtml =
-      quickCommands.length > 0
-        ? `<div class="cli-quick-bar">
-            <div class="cli-quick-chips">
-              <span class="cli-quick-label">Quick Commands:</span>
-              ${quickCommands
-                .map((cmd, idx) => {
-                  const isPatched = patchedApiPaths.has(cmd.pathTemplate);
-                  const shortLabel =
-                    cmd.groupTokens.length > 0
-                      ? `${cmd.groupTokens[cmd.groupTokens.length - 1]} ${cmd.subCommand}`
-                      : cmd.subCommand;
-                  return `<button type="button" class="cli-quick-chip ${isPatched ? 'patched' : ''}" data-qcmd-idx="${idx}" title="${this.escapeHtml(`${cmd.fullCommand} (${cmd.httpMethod} ${cmd.pathTemplate})`)}">${this.escapeHtml(shortLabel)}</button>`;
-                })
-                .join('')}
-            </div>
-            <span class="cli-dryrun-note">Browser Dry-Run &middot; No network requests sent</span>
-          </div>`
-        : '';
-
-    container.innerHTML = `
-      <div class="cli-sandbox-wrap">
-        <div class="ts-scratchpad-toolbar">
-          <div class="ts-toolbar-left">
-            <strong>cf CLI Dry-Run</strong>
-            <span id="cli-status-pill" class="ts-status-pill ok">Ready</span>
-          </div>
-          <div class="ts-toolbar-right">
-            <button id="btn-cli-trigger-ac" class="btn small-btn primary-outline" type="button" title="Trigger CLI subcommand &amp; flag autocomplete (Tab or Ctrl+Space)">Autocomplete</button>
-            <button id="btn-cli-toggle-help" class="btn small-btn" type="button" title="Toggle --help output for the current command">--help</button>
-            <button id="btn-cli-copy-cmd" class="btn small-btn" type="button" title="Copy cf command to clipboard">Copy command</button>
-            <button id="btn-cli-reset-cmd" class="btn small-btn" type="button" title="Reset command for the selected service group">Reset</button>
-          </div>
-        </div>
-        ${quickBarHtml}
-        <div class="cli-prompt-stage">
-          <span class="cli-prompt-sigil">$</span>
-          <input
-            id="cli-sandbox-input"
-            class="cli-prompt-input"
-            type="text"
-            spellcheck="false"
-            autocomplete="off"
-            autocapitalize="off"
-            placeholder="Type a cf command (Tab / Ctrl+Space to autocomplete, --help for usage)..."
-            value="${this.escapeHtml(initialCmd)}"
-          />
-          <div id="cli-ac-popup" class="ts-autocomplete-popup cli-ac-popup hidden"></div>
-        </div>
-        <div id="cli-sandbox-output" class="cli-output-scroll"></div>
-      </div>
-    `;
-
-    const inputEl = document.getElementById('cli-sandbox-input') as HTMLInputElement | null;
-    const outEl = document.getElementById('cli-sandbox-output');
-    const pillEl = document.getElementById('cli-status-pill');
-    const acPopup = document.getElementById('cli-ac-popup');
-    const toggleHelpBtn = document.getElementById('btn-cli-toggle-help');
-    const copyCmdBtn = document.getElementById('btn-cli-copy-cmd') as HTMLButtonElement | null;
-    if (!inputEl || !outEl) {
-      return;
-    }
-
-    let activeAcItems: ReadonlyArray<CliCompletionItem> = [];
-    let activeAcIndex = 0;
-    let acUserNavigated = false;
-    const stripHelpFlags = (raw: string): { cleaned: string; hadHelp: boolean } => {
-      const cur = raw.trim();
-      const { tokens } = tokenizeCommandLine(cur);
-      const helpTokens: Array<{ start: number; end: number }> = [];
-      for (const tok of tokens) {
-        if (!tok.quotedStart && tok.value === '--') {
-          break;
-        }
-        if (!tok.quotedStart && (tok.value === '--help' || tok.value === '-h')) {
-          helpTokens.push({ start: tok.start, end: tok.end });
-        }
-      }
-      if (helpTokens.length === 0) {
-        return { cleaned: cur, hadHelp: false };
-      }
-      let out = cur;
-      for (let idx = helpTokens.length - 1; idx >= 0; idx--) {
-        const span = helpTokens[idx]!;
-        out = `${out.slice(0, span.start).trimEnd()} ${out.slice(span.end).trimStart()}`.trim();
-      }
-      return { cleaned: out, hadHelp: true };
-    };
-
-    const renderEval = (res: CliEvalResult) => {
-      const isExplicitHelp = res.kind === 'command-help' || (res.kind === 'group-help' && res.explicitHelp);
-      if (toggleHelpBtn) {
-        toggleHelpBtn.classList.toggle('active', isExplicitHelp);
-        toggleHelpBtn.setAttribute('aria-pressed', String(isExplicitHelp));
-      }
-      if (copyCmdBtn) {
-        const hasCommandText = inputEl.value.trim().length > 0;
-        copyCmdBtn.disabled = !hasCommandText;
-        copyCmdBtn.title = hasCommandText ? 'Copy cf command to clipboard' : 'Type a cf command to copy';
-      }
-      if (pillEl) {
-        if (res.kind === 'empty') {
-          pillEl.className = 'ts-status-pill err';
-          pillEl.textContent = 'No Linked Spec';
-        } else if (res.kind === 'unknown-command') {
-          pillEl.className = 'ts-status-pill err';
-          pillEl.textContent = '\u2717 Unknown Command';
-        } else if (res.kind === 'group-help' || res.kind === 'command-help') {
-          pillEl.className = 'ts-status-pill info';
-          pillEl.textContent = '--help Output';
-        } else if (res.errors.length > 0) {
-          pillEl.className = 'ts-status-pill err';
-          pillEl.textContent = `\u2717 ${res.errors.length} Argument Error${res.errors.length === 1 ? '' : 's'}`;
-        } else if (res.confirmationPrompt !== null && !res.forceBypassed) {
-          pillEl.className = 'ts-status-pill warn';
-          pillEl.textContent = `\u26A0 Confirmation Gate (${res.http.method})`;
-        } else {
-          pillEl.className = 'ts-status-pill ok';
-          pillEl.textContent = `\u2713 Valid Dry-Run (${res.http.method})`;
-        }
-      }
-
-      if (res.kind === 'empty') {
-        outEl.innerHTML = `<div class="cli-banner err"><strong>${this.escapeHtml(res.message)}</strong></div>`;
-        return;
-      }
-
-      if (res.kind === 'group-help') {
-        outEl.innerHTML = `
-          <div class="cli-card">
-            <div class="cli-card-header">
-              <span>Group Help (${this.escapeHtml(res.group.kebabName ? `cf ${res.group.groupTokens.join(' ')}` : 'cf')})</span>
-            </div>
-            <div class="cli-card-body">
-              <pre class="cli-code-pre cli-help-pre">${this.escapeHtml(res.helpText)}</pre>
-            </div>
-          </div>
-        `;
-        return;
-      }
-
-      if (res.kind === 'command-help') {
-        outEl.innerHTML = `
-          <div class="cli-card">
-            <div class="cli-card-header">
-              <span>Command Help (${this.escapeHtml(res.command.fullCommand)})</span>
-              <button id="btn-cli-run-sample" type="button" class="btn small-btn primary-outline">Run Sample Dry-Run</button>
-            </div>
-            <div class="cli-card-body">
-              <pre class="cli-code-pre cli-help-pre">${this.escapeHtml(res.helpText)}</pre>
-            </div>
-          </div>
-        `;
-        document.getElementById('btn-cli-run-sample')?.addEventListener('click', () => {
-          const sample = buildSampleCommandString(res.command);
-          this.cliSandbox.setCommandText(sample);
-          inputEl.value = sample;
-          renderEval(this.cliSandbox.evaluate(sample));
-        });
-        return;
-      }
-
-      if (res.kind === 'unknown-command') {
-        const prefix = res.group.groupTokens.length === 0 ? 'cf' : `cf ${res.group.groupTokens.join(' ')}`;
-        const suggestChips =
-          res.suggestions.length > 0
-            ? `<div class="cli-quick-chips">
-                <span class="cli-quick-label">Did you mean:</span>
-                ${res.suggestions
-                  .map((s, idx) => {
-                    const label = s.startsWith(`${prefix} `) ? s : `${prefix} ${s}`;
-                    return `<button type="button" class="cli-quick-chip" data-suggest-idx="${idx}">${this.escapeHtml(label)}</button>`;
-                  })
-                  .join('')}
-              </div>`
-            : '';
-        outEl.innerHTML = `
-          <div class="cli-banner err">
-            <strong>${this.escapeHtml(res.message)}</strong>
-            ${suggestChips}
-          </div>
-          <div class="cli-card">
-            <div class="cli-card-header">
-              <span>Available Commands in ${this.escapeHtml(prefix)}</span>
-            </div>
-            <div class="cli-card-body">
-              <pre class="cli-code-pre cli-help-pre">${this.escapeHtml(renderGroupHelpText(res.group))}</pre>
-            </div>
-          </div>
-        `;
-        outEl.querySelectorAll<HTMLButtonElement>('button[data-suggest-idx]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const idx = Number(btn.dataset.suggestIdx ?? '-1');
-            const sug = res.suggestions[idx];
-            if (!sug) {
-              return;
-            }
-            const nextCmd = sug.startsWith(`${prefix} `) ? sug : `${prefix} ${sug}`;
-            this.cliSandbox.setCommandText(nextCmd);
-            inputEl.value = nextCmd;
-            renderEval(this.cliSandbox.evaluate(nextCmd));
-            inputEl.focus();
-          });
-        });
-        return;
-      }
-
-      const banners: string[] = [];
-      if (res.errors.length > 0) {
-        banners.push(
-          `<div class="cli-banner err">${res.errors.map((e) => `<div>\u2717 ${this.escapeHtml(e)}</div>`).join('')}</div>`,
-        );
-      }
-      if (res.warnings.length > 0) {
-        banners.push(
-          `<div class="cli-banner warn">${res.warnings.map((w) => `<div>\u26A0 ${this.escapeHtml(w)}</div>`).join('')}</div>`,
-        );
-      }
-      if (res.confirmationPrompt !== null) {
-        if (!res.forceBypassed) {
-          banners.push(`
-            <div class="cli-banner warn">
-              <div class="cli-banner-row">
-                <span>\u26A0 Interactive Confirmation Gate: &ldquo;${this.escapeHtml(res.confirmationPrompt)}&rdquo; (CLI prompts before sending unless <code>--force</code> is passed)</span>
-                <button id="btn-cli-add-force" type="button" class="btn small-btn">Add --force</button>
-              </div>
-            </div>
-          `);
-        } else {
-          banners.push(`
-            <div class="cli-banner ok">
-              <span>\u2713 Confirmation gate (&ldquo;${this.escapeHtml(res.confirmationPrompt)}&rdquo;) bypassed via <code>--force</code></span>
-            </div>
-          `);
-        }
-      }
-
-      const posRows = res.boundPositionals
-        .map(
-          ({ spec, value }) => `
-            <div class="cli-kv-row">
-              <span class="cli-kv-key">&lt;${this.escapeHtml(spec.kebabName)}&gt;</span>
-              <span class="cli-kv-origin">path:${this.escapeHtml(spec.wireName)}</span>
-              <span>= ${value !== undefined ? `<code>${this.escapeHtml(JSON.stringify(value))}</code>` : '<strong style="color:var(--danger)">&lt;missing&gt;</strong>'}</span>
-            </div>
-          `,
-        )
-        .join('');
-
-      const optRows = res.boundOptions
-        .map(
-          ({ spec, value }) => `
-            <div class="cli-kv-row">
-              <span class="cli-kv-key">--${this.escapeHtml(spec.kebabName)}</span>
-              <span class="cli-kv-origin">${this.escapeHtml(spec.origin)}:${this.escapeHtml(spec.wireName)}</span>
-              <span>= <code>${spec.sensitive ? '&quot;&lt;redacted&gt;&quot;' : this.escapeHtml(JSON.stringify(value))}</code></span>
-            </div>
-          `,
-        )
-        .join('');
-
-      const builtinRows: string[] = [];
-      if (res.jsonFlag) {
-        builtinRows.push(`
-          <div class="cli-kv-row">
-            <span class="cli-kv-key">--json</span>
-            <span class="cli-kv-origin">output</span>
-            <span>= <code>true</code> (raw JSON stdout)</span>
-          </div>
-        `);
-      }
-      if (res.jqExpr !== null) {
-        builtinRows.push(`
-          <div class="cli-kv-row">
-            <span class="cli-kv-key">--jq</span>
-            <span class="cli-kv-origin">filter</span>
-            <span>= <code>${this.escapeHtml(JSON.stringify(res.jqExpr))}</code></span>
-          </div>
-        `);
-      }
-
-      const argsContent =
-        posRows || optRows || builtinRows.length > 0
-          ? `<div class="cli-kv-list">${posRows}${optRows}${builtinRows.join('')}</div>`
-          : `<div class="cli-terminal-hint">No positionals or flags passed${res.command.options.length > 0 ? ` (${res.command.options.length} optional flag${res.command.options.length === 1 ? '' : 's'} available -- press Ctrl+Space or click --help)` : ''}.</div>`;
-      const headersText = res.http.headers.map((h) => `${h.name}: ${h.value}`).join('\n');
-      const bodySection =
-        res.http.bodyJson !== null
-          ? `<div class="cli-sub-label">Request Body (${this.escapeHtml(res.command.bodyMediaType ?? 'application/json')})</div>
-             <pre class="cli-code-pre">${this.escapeHtml(res.http.bodyJson)}</pre>`
-          : '';
-      const availBadge = res.command.availability
-        ? `<span class="cli-kv-origin">${this.escapeHtml(res.command.availability)}</span>`
-        : '';
-
-      outEl.innerHTML = `
-        ${banners.join('')}
-        <div class="cli-card">
-          <div class="cli-card-header">
-            <span>Synthesized HTTP Request &middot; <code>${this.escapeHtml(res.command.fullCommand)}</code></span>
-            ${availBadge}
-          </div>
-          <div class="cli-card-body">
-            <div class="cli-http-line">
-              <span class="cli-method-badge cli-method-${this.escapeHtml(res.http.method)}">${this.escapeHtml(res.http.method)}</span>
-              <span>${this.escapeHtml(res.http.url)}</span>
-            </div>
-            <div class="cli-sub-label">Headers</div>
-            <pre class="cli-code-pre">${this.escapeHtml(headersText)}</pre>
-            ${bodySection}
-            <div class="cli-sub-label-row">
-              <span class="cli-sub-label">Equivalent curl</span>
-              <button id="btn-cli-copy-curl" type="button" class="btn btn-tiny" title="Copy equivalent curl command to clipboard">Copy curl</button>
-            </div>
-            <pre class="cli-code-pre">${this.escapeHtml(res.http.curlSnippet)}</pre>
-          </div>
-        </div>
-        <div class="cli-card">
-          <div class="cli-card-header">
-            <span>Parsed CLI Arguments</span>
-            <span class="cli-dryrun-note">${this.escapeHtml(res.command.pathTemplate)}</span>
-          </div>
-          <div class="cli-card-body">
-            ${argsContent}
-          </div>
-        </div>
-      `;
-
-      document.getElementById('btn-cli-copy-curl')?.addEventListener('click', () => {
-        void this.copyTextToClipboard(res.http.curlSnippet).then((copied) => {
-          if (copied) {
-            this.showToast('Copied curl snippet to clipboard');
-          }
-        });
-      });
-
-      document.getElementById('btn-cli-add-force')?.addEventListener('click', () => {
-        const raw = inputEl.value.trimEnd();
-        const { tokens } = tokenizeCommandLine(raw);
-        const dashDash = tokens.find((t) => !t.quotedStart && t.value === '--');
-        const nextCmd = dashDash
-          ? `${raw.slice(0, dashDash.start).trimEnd()} --force ${raw.slice(dashDash.start).trimStart()}`
-          : `${raw} --force`;
-        this.cliSandbox.setCommandText(nextCmd);
-        inputEl.value = nextCmd;
-        renderEval(this.cliSandbox.evaluate(nextCmd));
-      });
-    };
-
-    const renderAcMenu = () => {
-      if (!acPopup || activeAcItems.length === 0) {
-        acPopup?.classList.add('hidden');
-        return;
-      }
-      acPopup.innerHTML = activeAcItems
-        .map(
-          (item, idx) => `
-            <button class="ts-ac-item ${idx === activeAcIndex ? 'selected' : ''}" type="button" data-cli-ac-idx="${idx}">
-              <span><strong>${this.escapeHtml(item.label)}</strong> <small>(${this.escapeHtml(item.kind)})</small></span>
-              <span class="ts-ac-detail">${this.escapeHtml(item.detail)}</span>
-            </button>
-          `,
-        )
-        .join('');
-      acPopup.classList.remove('hidden');
-      acPopup.querySelector('.ts-ac-item.selected')?.scrollIntoView({ block: 'nearest' });
-
-      acPopup.querySelectorAll<HTMLButtonElement>('button.ts-ac-item').forEach((btn) => {
-        btn.addEventListener('mousedown', (e) => {
-          e.preventDefault();
-          const idx = Number(btn.dataset.cliAcIdx ?? '-1');
-          const chosen = activeAcItems[idx];
-          if (chosen) {
-            applyCompletion(chosen);
-          }
-        });
-      });
-    };
-
-    const applyCompletion = (chosen: CliCompletionItem) => {
-      const before = inputEl.value.slice(0, chosen.replaceStart);
-      const after = inputEl.value.slice(chosen.replaceEnd);
-      const needsSpace =
-        !chosen.insertText.endsWith('=') &&
-        !chosen.insertText.endsWith(' ') &&
-        (after.length === 0 || !/^\s/.test(after));
-      const inserted = `${chosen.insertText}${needsSpace ? ' ' : ''}`;
-      const nextVal = `${before}${inserted}${after}`;
-      const nextCursor = before.length + inserted.length;
-      inputEl.value = nextVal;
-      this.cliSandbox.setCommandText(nextVal);
-      inputEl.focus();
-      inputEl.setSelectionRange(nextCursor, nextCursor);
-      acPopup?.classList.add('hidden');
-      activeAcItems = [];
-      acUserNavigated = false;
-      renderEval(this.cliSandbox.evaluate(nextVal));
-    };
-
-    let acBlurTimer: number | undefined;
-    const showCompletions = (autoTriggered = false) => {
-      clearTimeout(acBlurTimer);
-      const pos = inputEl.selectionStart ?? inputEl.value.length;
-      const items = this.cliSandbox.getCompletions(inputEl.value, pos);
-      if (autoTriggered && items.length === 1) {
-        const only = items[0]!;
-        const currentToken = inputEl.value.slice(only.replaceStart, only.replaceEnd).trim();
-        if (currentToken === only.insertText.trim()) {
-          activeAcItems = [];
-          acUserNavigated = false;
-          acPopup?.classList.add('hidden');
-          return;
-        }
-      }
-      activeAcItems = items;
-      activeAcIndex = 0;
-      acUserNavigated = !autoTriggered;
-      renderAcMenu();
-    };
-
-    inputEl.addEventListener('input', (e) => {
-      const val = inputEl.value;
-      this.cliSandbox.setCommandText(val);
-      renderEval(this.cliSandbox.evaluate(val));
-      const ev = e as InputEvent;
-      const isDelete = ev.inputType?.startsWith('delete') ?? false;
-      if (!isDelete && val.trim() !== '') {
-        showCompletions(true);
-      } else {
-        activeAcItems = [];
-        acUserNavigated = false;
-        acPopup?.classList.add('hidden');
-      }
-    });
-
-    inputEl.addEventListener('keydown', (e) => {
-      const isPopupOpen = Boolean(acPopup && !acPopup.classList.contains('hidden') && activeAcItems.length > 0);
-      if (isPopupOpen) {
-        if (e.key === 'ArrowDown') {
-          e.preventDefault();
-          acUserNavigated = true;
-          activeAcIndex = (activeAcIndex + 1) % activeAcItems.length;
-          renderAcMenu();
-          return;
-        }
-        if (e.key === 'ArrowUp') {
-          e.preventDefault();
-          acUserNavigated = true;
-          activeAcIndex = (activeAcIndex - 1 + activeAcItems.length) % activeAcItems.length;
-          renderAcMenu();
-          return;
-        }
-        if (e.key === 'Tab' || (e.key === 'Enter' && acUserNavigated)) {
-          const chosen = activeAcItems[activeAcIndex];
-          if (chosen) {
-            e.preventDefault();
-            applyCompletion(chosen);
-          }
-          return;
-        }
-        if (e.key === 'Enter') {
-          acPopup?.classList.add('hidden');
-          activeAcItems = [];
-          acUserNavigated = false;
-        }
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          acPopup?.classList.add('hidden');
-          activeAcItems = [];
-          acUserNavigated = false;
-          return;
-        }
-      }
-      if ((e.ctrlKey || e.metaKey) && e.code === 'Space') {
-        e.preventDefault();
-        showCompletions();
-        return;
-      }
-      if (e.key === 'Tab' && !e.shiftKey) {
-        e.preventDefault();
-        showCompletions();
-        return;
-      }
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        this.cliSandbox.recordHistory(inputEl.value);
-        renderEval(this.cliSandbox.evaluate(inputEl.value));
-        return;
-      }
-      if (e.key === 'ArrowUp') {
-        const prev = this.cliSandbox.navigateHistory(-1, inputEl.value);
-        if (prev !== null) {
-          e.preventDefault();
-          inputEl.value = prev;
-          inputEl.setSelectionRange(prev.length, prev.length);
-          renderEval(this.cliSandbox.evaluate(prev));
-        }
-        return;
-      }
-      if (e.key === 'ArrowDown') {
-        const next = this.cliSandbox.navigateHistory(1, inputEl.value);
-        if (next !== null) {
-          e.preventDefault();
-          inputEl.value = next;
-          inputEl.setSelectionRange(next.length, next.length);
-          renderEval(this.cliSandbox.evaluate(next));
-        }
-      }
-    });
-
-    inputEl.addEventListener('focus', () => {
-      clearTimeout(acBlurTimer);
-    });
-
-    inputEl.addEventListener('blur', () => {
-      clearTimeout(acBlurTimer);
-      acBlurTimer = window.setTimeout(() => {
-        acPopup?.classList.add('hidden');
-      }, 120);
-    });
-
-    container.querySelectorAll<HTMLButtonElement>('button[data-qcmd-idx]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.qcmdIdx ?? '-1');
-        const cmd = quickCommands[idx];
-        if (!cmd) {
-          return;
-        }
-        const sample = buildSampleCommandString(cmd);
-        this.cliSandbox.setCommandText(sample);
-        this.cliSandbox.recordHistory(sample);
-        inputEl.value = sample;
-        acPopup?.classList.add('hidden');
-        renderEval(this.cliSandbox.evaluate(sample));
-      });
-    });
-
-    const triggerAcBtn = document.getElementById('btn-cli-trigger-ac');
-    triggerAcBtn?.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-    });
-    triggerAcBtn?.addEventListener('click', () => {
-      const wasFocused = document.activeElement === inputEl;
-      inputEl.focus();
-      if (!wasFocused) {
-        const end = inputEl.value.length;
-        inputEl.setSelectionRange(end, end);
-      }
-      const pos = inputEl.selectionStart ?? inputEl.value.length;
-      if (pos === inputEl.value.length && inputEl.value.length > 0 && !/\s$/.test(inputEl.value)) {
-        const currentItems = this.cliSandbox.getCompletions(inputEl.value, pos);
-        const onlyExact =
-          currentItems.length === 1 &&
-          inputEl.value.slice(currentItems[0]!.replaceStart, currentItems[0]!.replaceEnd).trim() ===
-            currentItems[0]!.insertText.trim();
-        if (currentItems.length === 0 || onlyExact) {
-          const withSpace = `${inputEl.value} `;
-          inputEl.value = withSpace;
-          this.cliSandbox.setCommandText(withSpace);
-          inputEl.setSelectionRange(withSpace.length, withSpace.length);
-        }
-      }
-      showCompletions();
-    });
-
-    toggleHelpBtn?.addEventListener('click', () => {
-      const cur = inputEl.value.trim();
-      const { cleaned, hadHelp } = stripHelpFlags(cur);
-      const { tokens } = tokenizeCommandLine(cur);
-      const dashDash = tokens.find((t) => !t.quotedStart && t.value === '--');
-      let nextCmd: string;
-      if (hadHelp) {
-        nextCmd = cleaned || 'cf';
-      } else if (!cur) {
-        nextCmd = 'cf --help';
-      } else if (dashDash) {
-        nextCmd = `${cur.slice(0, dashDash.start).trimEnd()} --help ${cur.slice(dashDash.start).trimStart()}`;
-      } else {
-        nextCmd = `${cur} --help`;
-      }
-      this.cliSandbox.setCommandText(nextCmd);
-      inputEl.value = nextCmd;
-      acPopup?.classList.add('hidden');
-      renderEval(this.cliSandbox.evaluate(nextCmd));
-      inputEl.focus();
-    });
-
-    copyCmdBtn?.addEventListener('click', () => {
-      const cmdText = inputEl.value.trim();
-      if (!cmdText) {
-        return;
-      }
-      void this.copyTextToClipboard(cmdText).then((copied) => {
-        if (copied) {
-          this.showToast('Copied cf command to clipboard');
-        }
-      });
-    });
-
-    document.getElementById('btn-cli-reset-cmd')?.addEventListener('click', () => {
-      const resetCmd = this.cliSandbox.syncStarterForSelection(
-        this.selectedFilePath,
-        this.targetHint,
-        changedPaths,
-        patchedApiPaths,
-        true,
-      );
-      inputEl.value = resetCmd;
-      acPopup?.classList.add('hidden');
-      renderEval(this.cliSandbox.evaluate(resetCmd));
-      inputEl.focus();
-    });
-
-    renderEval(this.cliSandbox.evaluate(inputEl.value));
   }
 
   private setStatus(msg: string, busy: boolean, isError = false): void {

@@ -4,24 +4,22 @@ import type { PlaygroundFileEntry, PlaygroundResult } from './arena.ts';
 import { formatUnifiedDiffText } from './diff.ts';
 
 export interface ShareableState {
-  /** Plugin ID: 0 = TypeScript, 1 = Cap'n Web, 2 = IR Inspector, 3 = Custom TS/JS, 4 = cf CLI */
+  /** Plugin ID: 0 = TypeScript, 1 = Cap'n Web, 2 = IR Inspector, 3 = Custom TS/JS or WASM */
   p: number;
-  /** Baseline mode: 'cloudflare' | 'none' | 'inline' | 'https://...' */
+  /** Baseline mode: 'none' | 'inline' | 'https://...' */
   b?: string | undefined;
   /** Inline custom baseline JSON when b === 'inline' */
   bj?: string | undefined;
   /** Replacement node / patch JSON (or standalone OpenAPI JSON when b === 'none') */
   j?: string | undefined;
-  /** Target hint (e.g. `aaa_audit_log_entry` or `/zones/{zone_id}`) */
+  /** Target hint (e.g. `Pet` or `/pets/{petId}`) */
   h?: string | undefined;
   /** Selected file path */
   f?: string | undefined;
-  /** Viewer mode: 'unified' | 'split' | 'after' | 'before' | 'try-ts' | 'try-cli' */
-  v?: 'unified' | 'split' | 'after' | 'before' | 'try-ts' | 'try-cli' | undefined;
+  /** Viewer mode: 'unified' | 'split' | 'after' | 'before' | 'try-ts' */
+  v?: 'unified' | 'split' | 'after' | 'before' | 'try-ts' | undefined;
   /** Changed files only filter */
   d?: boolean | undefined;
-  /** Optional `cf` CLI dry-run command when sharing `try-cli` view */
-  cmd?: string | undefined;
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -103,8 +101,7 @@ const PLUGIN_NAMES: Record<number, string> = {
   0: 'TypeScript SDK (`--target ts`)',
   1: "Cap'n Web RPC (`--target capnweb`)",
   2: 'Forge IR Inspector',
-  3: 'Custom TypeScript Plugin (`@cloudflare/forge/plugin`)',
-  4: '`cf` CLI Commands (`@cloudflare/forge`)',
+  3: 'Custom Plugin (`@cloudflare/forge/plugin`)',
 };
 function markdownFence(content: string): string {
   let maxRun = 0;

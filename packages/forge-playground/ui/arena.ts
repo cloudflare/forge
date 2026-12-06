@@ -452,6 +452,13 @@ export interface PretranspiledCustomPlugin {
   readonly syntaxError?: string;
 }
 
+export interface WasmCustomPluginRef {
+  readonly kind: 'wasm';
+  readonly wasmPluginId: string;
+}
+
+export type WorkerCustomPluginSpec = PretranspiledCustomPlugin | WasmCustomPluginRef;
+
 /**
  * Pre-transpiles a short custom TS plugin snippet on the main thread when `window.__forgeTs`
  * is available (~0.3ms), so `wasm-worker.js` can execute arbitrary TypeScript plugins off-thread
@@ -874,7 +881,7 @@ export function applyCustomPluginPayload(
     const diag: PlaygroundDiagnostic = {
       severity: 'error',
       code: 'CUSTOM_PLUGIN_ERROR',
-      message: `Custom TS Plugin threw an error: ${payload.error ?? 'Unknown error'}`,
+      message: `Custom Plugin threw an error: ${payload.error ?? 'Unknown error'}`,
       jsonPointer: '',
       relatedPointer: '',
     };
