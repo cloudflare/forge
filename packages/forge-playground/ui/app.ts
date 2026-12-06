@@ -39,7 +39,7 @@ import {
   type TsScratchpadContext,
   TsScratchpadService,
 } from './ts_scratchpad.ts';
-import { getSharedWasmWorkerClient, type WasmWorkerClient } from './wasm_client.ts';
+import { type CoalescedRunPatchResult, getSharedWasmWorkerClient, type WasmWorkerClient } from './wasm_client.ts';
 import type { WorkerEventMessage } from './wasm_worker.ts';
 const PLUGIN_CUSTOM_JS = 3;
 const PLUGIN_CF_CLI = 4;
@@ -217,7 +217,7 @@ class PlaygroundApp {
         return;
       }
       this.baselineLabel = ev.label;
-      if (!ev.changed) {
+      if (!ev.changed || !ev.baselineLoaded) {
         this.updateBaselineHeaderBadge();
         return;
       }
@@ -273,9 +273,10 @@ class PlaygroundApp {
       }
 
       if (initialHashState) {
-        this.applyShareableState(initialHashState);
+        this.applyShareableState(initialHashState, urlBaselineParam);
       } else if (urlBaselineParam) {
         this.baselineMode = urlBaselineParam === 'none' ? 'none' : urlBaselineParam;
+        this.syncBaselineSelectUi();
       }
 
       if (this.activePluginId === PLUGIN_CUSTOM_JS) {
@@ -289,16 +290,28 @@ class PlaygroundApp {
     }
   }
 
-  private applyShareableState(state: ShareableState): void {
-    this.activePluginId = state.p !== undefined ? state.p : state.v === 'try-ts' ? 0 : PLUGIN_CF_CLI;
-    this.baselineMode = state.b ?? 'cloudflare';
+  private clearUndoState(): void {
+    this.previousPatchState = null;
+    document.getElementById('btn-undo-load')?.classList.add('hidden');
+  }
+
+  private applyShareableState(state: ShareableState, urlBaselineFallback?: string | null): void {
+    this.nodeExtractSeq++;
+    this.clearUndoState();
+    this.activePluginId = state.p !== undefined ? state.p : state.v === 'try-ts' ? PLUGIN_CF_CLI : 3;
+    const fallbackBaseline =
+      urlBaselineFallback === 'none'
+        ? 'none'
+        : urlBaselineFallback && urlBaselineFallback.length > 0
+          ? urlBaselineFallback
+          : 'cloudflare';
+    this.baselineMode = state.b ?? fallbackBaseline;
     this.customBaselineJson = state.bj ?? '';
     this.patchJson = state.j ?? '';
     this.targetHint = state.h ?? '';
-    this.selectedFilePath = state.f ?? '';
+    this.selectedFilePath = state.f ?? null;
     this.viewMode = state.v ?? 'unified';
     this.autoSwitchedToAfter = false;
-    this.cliSandbox.setCommandText(state.cmd ?? '');
     this.changedFilesOnly = state.d ?? false;
     this.normalizeViewModeForPlugin();
     this.syncInputsFromState();
@@ -434,7 +447,7 @@ class PlaygroundApp {
       runPluginId,
       res.customPayload,
     );
-    return seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted && res.ok;
+    return seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted && res.baselineLoaded;
   }
 
   private shouldApplyQueryUrlParams(state: ShareableState | null): boolean {
@@ -443,75 +456,75 @@ class PlaygroundApp {
     }
     const urlParams = new URLSearchParams(window.location.search);
     const hasBeforeAfter = Boolean(urlParams.get('before') && (urlParams.get('after') ?? urlParams.get('url')));
-    if (state.j) {
-      // Only reload ?before=&after= when a shared URL explicitly had to omit a huge inline baseline
-      return Boolean(hasBeforeAfter && state.b === 'inline' && !state.bj);
-    }
-    if (hasBeforeAfter && !state.b && !state.bj) {
+    if (hasBeforeAfter && state.b === 'inline' && !state.bj) {
       return true;
     }
-    return !state.bj && Boolean(urlParams.get('url'));
+    if (state.j || state.bj) {
+      return false;
+    }
+    return Boolean(hasBeforeAfter || urlParams.get('after') || urlParams.get('url'));
   }
-  private async loadConfiguredBaseline(applyQueryUrlParams = false, preserveStatePatch = false): Promise<void> {
-    const seq = ++this.asyncLoadSeq;
+
+  private async loadConfiguredBaseline(
+    applyQueryUrlParams = false,
+    preserveStatePatch = false,
+    existingSeq?: number,
+  ): Promise<boolean> {
+    const seq = existingSeq ?? ++this.asyncLoadSeq;
     this.patchRunSeq++;
     this.nodeExtractSeq++;
     const urlParams = new URLSearchParams(window.location.search);
-    const beforeParam = applyQueryUrlParams ? urlParams.get('before') : null;
-    const afterParam = applyQueryUrlParams ? (urlParams.get('after') ?? urlParams.get('url')) : null;
+    const beforeParam = urlParams.get('before');
+    const afterParam = urlParams.get('after') ?? urlParams.get('url');
     const explicitBaselineParam = urlParams.get('baseline');
-
-    // When `?url=` or `?before=&after=` is passed without an explicit `?baseline=`,
-    // inspect the target spec(s) first so standalone OpenAPI specs never download
-    // the 13.7 MB Cloudflare `openapi.baseline.json.gz` bundle.
-    if (applyQueryUrlParams && !explicitBaselineParam && (beforeParam || afterParam)) {
+    // When ?url= or ?before=&after= is passed without an explicit ?baseline= (or with ?baseline=inline
+    // and no embedded customBaselineJson), inspect the target spec(s) first so standalone/train OpenAPI
+    // specs never download the 13.7 MB Cloudflare openapi.baseline.json.gz bundle.
+    if (
+      applyQueryUrlParams &&
+      (!explicitBaselineParam || (explicitBaselineParam === 'inline' && !this.customBaselineJson)) &&
+      (beforeParam || afterParam)
+    ) {
       const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
       if (urlInput && afterParam) {
         urlInput.value = afterParam;
       }
       if (beforeParam && afterParam) {
-        await this.loadBeforeAndAfterFromUrls(beforeParam, afterParam, preserveStatePatch);
+        return this.loadBeforeAndAfterFromUrls(beforeParam, afterParam, preserveStatePatch);
       } else if (afterParam) {
-        await this.loadFromUrl(afterParam, Boolean(this.cliSandbox.getCommandText()));
+        return this.loadFromUrl(afterParam, Boolean(this.cliSandbox.getCommandText()));
       }
-      return;
+      return false;
     }
 
-    if (this.baselineMode === 'inline' && !this.customBaselineJson) {
-      this.baselineMode = 'none';
-    }
-    this.syncBaselineSelectUi();
     if (this.baselineMode === 'none') {
       this.baselineLabel = 'No Baseline (Standalone Spec)';
       const cleared = await this.clearBaselineInWasm(seq);
       if (!cleared || seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
-        return;
+        return false;
       }
       if (applyQueryUrlParams && beforeParam && afterParam) {
         const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
         if (urlInput) {
           urlInput.value = afterParam;
         }
-        await this.loadBeforeAndAfterFromUrls(beforeParam, afterParam, preserveStatePatch);
-        return;
-      }
-      if (applyQueryUrlParams && afterParam) {
+        return this.loadBeforeAndAfterFromUrls(beforeParam, afterParam, preserveStatePatch);
+      } else if (applyQueryUrlParams && afterParam) {
         const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
         if (urlInput) {
           urlInput.value = afterParam;
         }
-        await this.loadFromUrl(afterParam, Boolean(this.cliSandbox.getCommandText()));
-        return;
-      }
-      if (!this.patchJson.trim()) {
+        return this.loadFromUrl(afterParam, Boolean(this.cliSandbox.getCommandText()));
+      } else if (!this.patchJson.trim()) {
         this.patchJson = STANDALONE_STARTER_SPEC;
         this.targetHint = '';
         this.syncInputsFromState();
+        await this.runCurrentPatchAsync(false);
+      } else {
+        await this.runCurrentPatchAsync(false);
       }
-      await this.runCurrentPatchAsync();
-      return;
-    }
-    if (this.baselineMode === 'inline' && this.customBaselineJson) {
+      return seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted;
+    } else if (this.baselineMode === 'inline' && this.customBaselineJson) {
       let inlineTitle = '';
       try {
         inlineTitle = this.extractSpecTitle(JSON.parse(this.customBaselineJson) as Record<string, unknown>);
@@ -521,33 +534,33 @@ class PlaygroundApp {
       this.baselineLabel = inlineTitle ? `Custom Baseline (${inlineTitle})` : 'Custom In-Memory Baseline';
       const loaded = await this.loadBaselineBytes(utf8Encoder.encode(this.customBaselineJson), 0, true, seq);
       if (!loaded || seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
-        return;
+        return false;
       }
       if (this.patchJson.trim()) {
-        await this.runCurrentPatchAsync();
+        await this.runCurrentPatchAsync(false);
       }
-      return;
-    }
-
-    const ok = await this.fetchAndLoadRemoteOrCloudflareBaseline(seq);
-    if (!ok || seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
-      return;
-    }
-
-    if (applyQueryUrlParams && beforeParam && afterParam) {
-      const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
-      if (urlInput) {
-        urlInput.value = afterParam;
+      return seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted;
+    } else {
+      const ok = await this.fetchAndLoadRemoteOrCloudflareBaseline(seq);
+      if (!ok || seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+        return false;
       }
-      await this.loadBeforeAndAfterFromUrls(beforeParam, afterParam, preserveStatePatch);
-    } else if (applyQueryUrlParams && afterParam) {
-      const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
-      if (urlInput) {
-        urlInput.value = afterParam;
+      if (applyQueryUrlParams && beforeParam && afterParam) {
+        const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
+        if (urlInput) {
+          urlInput.value = afterParam;
+        }
+        return this.loadBeforeAndAfterFromUrls(beforeParam, afterParam, preserveStatePatch);
+      } else if (applyQueryUrlParams && afterParam) {
+        const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
+        if (urlInput) {
+          urlInput.value = afterParam;
+        }
+        return this.loadFromUrl(afterParam, Boolean(this.cliSandbox.getCommandText()));
+      } else if (this.patchJson.trim()) {
+        await this.runCurrentPatchAsync(false);
       }
-      await this.loadFromUrl(afterParam, Boolean(this.cliSandbox.getCommandText()));
-    } else if (this.patchJson.trim()) {
-      await this.runCurrentPatchAsync();
+      return seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted;
     }
   }
 
@@ -598,13 +611,13 @@ class PlaygroundApp {
     beforeUrl: string,
     afterUrl: string,
     preserveExistingPatch = false,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const seq = ++this.asyncLoadSeq;
     this.setStatus(`Fetching before (${beforeUrl}) and after (${afterUrl})...`, true);
     try {
       const [bResp, aResp] = await Promise.all([fetch(beforeUrl.trim()), fetch(afterUrl.trim())]);
-      if (seq !== this.asyncLoadSeq) {
-        return;
+      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+        return false;
       }
       if (!bResp.ok) {
         throw new Error(`Before URL HTTP ${bResp.status} ${bResp.statusText}`);
@@ -613,27 +626,31 @@ class PlaygroundApp {
         throw new Error(`After URL HTTP ${aResp.status} ${aResp.statusText}`);
       }
       const [bText, aText] = await Promise.all([bResp.text(), aResp.text()]);
-      if (seq !== this.asyncLoadSeq) {
-        return;
+      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+        return false;
       }
       const beforeObj = this.parseJsonOrYamlObject(bText);
       const afterObj = this.parseJsonOrYamlObject(aText);
       const deltaRes = this.computeDeltaPatch(beforeObj, afterObj);
-      const { patch: delta, budgetExceeded, unsupportedSectionChanged } = deltaRes;
+      const { patch: delta, budgetExceeded, infoFieldRemoved, unsupportedSectionChanged } = deltaRes;
       const explicitBaseline = new URLSearchParams(window.location.search).get('baseline');
       const useInlineBeforeBaseline =
+        explicitBaseline === 'inline' ||
         (!explicitBaseline &&
           ((this.isStandaloneOpenApiSpec(beforeObj) && this.isStandaloneOpenApiSpec(afterObj)) ||
             budgetExceeded ||
+            infoFieldRemoved ||
             unsupportedSectionChanged)) ||
         (preserveExistingPatch && this.baselineMode === 'inline' && !this.customBaselineJson);
       const hasDelta = !budgetExceeded && this.hasPatchDelta(delta);
       const isIdentical =
         !budgetExceeded &&
         !hasDelta &&
+        !infoFieldRemoved &&
         !unsupportedSectionChanged &&
         JSON.stringify(this.canonicalizeJson(beforeObj)) === JSON.stringify(this.canonicalizeJson(afterObj));
       if (!preserveExistingPatch) {
+        this.clearUndoState();
         const repSchemas = delta['x-forge-replace-schemas'] as Record<string, string> | undefined;
         const repPaths = delta['x-forge-replace-paths'] as Record<string, string> | undefined;
         const pfx = (delta.info as Record<string, unknown> | undefined)?.['x-public-prefix'];
@@ -646,10 +663,10 @@ class PlaygroundApp {
         for (const [o, n] of Object.entries(repPaths ?? {})) {
           hintParts.push(`${o}->${n}`);
         }
-        const needsFullFallback = budgetExceeded || unsupportedSectionChanged;
+        const needsFullFallback = budgetExceeded || infoFieldRemoved || unsupportedSectionChanged;
         const fullFallback = this.attachServiceBundleDeleteDirectives(beforeObj, afterObj);
         if (needsFullFallback) {
-          this.patchJson = JSON.stringify(fullFallback, null, 2);
+          this.patchJson = JSON.stringify(useInlineBeforeBaseline ? afterObj : fullFallback, null, 2);
         } else if (hasDelta) {
           this.patchJson = JSON.stringify(delta, null, 2);
         } else if (isIdentical || !useInlineBeforeBaseline) {
@@ -664,47 +681,42 @@ class PlaygroundApp {
         this.customBaselineJson = JSON.stringify(beforeObj);
         const title = this.extractSpecTitle(beforeObj);
         this.baselineLabel = title ? `Custom Baseline (${title})` : 'Custom In-Memory Baseline';
+        this.syncBaselineSelectUi();
+        this.syncInputsFromState();
         if (this.patchJson && this.viewMode === 'after' && this.autoSwitchedToAfter) {
           this.viewMode = 'unified';
           this.autoSwitchedToAfter = false;
         }
-        this.syncBaselineSelectUi();
-        this.syncInputsFromState();
         const loaded = await this.loadBaselineBytes(utf8Encoder.encode(this.customBaselineJson), 0, true, seq);
         if (!loaded || seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
-          return;
+          return false;
         }
         if (this.patchJson) {
-          await this.runCurrentPatchAsync();
+          await this.runCurrentPatchAsync(false);
         }
       } else {
         if (this.baselineMode === 'cloudflare' && !this.currentResult?.baselineLoaded) {
           const ok = await this.fetchAndLoadRemoteOrCloudflareBaseline(seq);
           if (!ok) {
-            return;
+            return false;
           }
         }
         this.syncInputsFromState();
-        await this.runCurrentPatchAsync();
+        await this.runCurrentPatchAsync(false);
       }
-
       this.setStatus('', false);
-      this.showToast(`Loaded Before vs. After diff from ${afterUrl}`);
+      this.showToast(`Loaded Before vs After diff from ${afterUrl}`);
+      return true;
     } catch (err) {
-      if (seq !== this.asyncLoadSeq) {
-        return;
+      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+        return false;
       }
       const msg = this.formatRemoteFetchError(err);
       this.setStatus(`Could not load Before/After URLs: ${msg}`, false, true);
-      if (!this.catalog) {
-        if (this.baselineMode === 'cloudflare') {
-          this.baselineMode = 'none';
-          this.baselineLabel = 'No Baseline (Standalone Spec)';
-          this.syncBaselineSelectUi();
-        }
-        this.updateBaselineHeaderBadge();
-      }
+      this.syncBaselineSelectUi();
+      this.updateBaselineHeaderBadge();
       this.showToast(`Could not load Before/After URLs: ${msg}`, true);
+      return false;
     }
   }
   private setOwnProp<T>(obj: Record<string, T>, key: string, value: T): void {
@@ -1218,8 +1230,11 @@ class PlaygroundApp {
     }
     return merged;
   }
-
-  private hasUnsupportedPatchSections(beforeDoc: Record<string, unknown>, afterDoc: Record<string, unknown>): boolean {
+  private hasUnsupportedPatchSections(
+    beforeDoc: Record<string, unknown>,
+    afterDoc: Record<string, unknown>,
+    hasExtractedDelta = true,
+  ): boolean {
     const supportedTop = new Set(['openapi', 'info', 'paths', 'components', 'x-public-prefix', 'x-forge-commands']);
     const ignoredTop = new Set(['security', 'tags', 'externalDocs', 'webhooks']);
     for (const k of new Set([...Object.keys(beforeDoc), ...Object.keys(afterDoc)])) {
@@ -1232,7 +1247,14 @@ class PlaygroundApp {
     }
     const bInfo = (beforeDoc.info as Record<string, unknown> | undefined) ?? {};
     const aInfo = (afterDoc.info as Record<string, unknown> | undefined) ?? {};
-    const supportedInfo = new Set(['title', 'version', 'summary', 'description', 'x-public-prefix']);
+    const bRawPrefix = bInfo['x-public-prefix'] ?? beforeDoc['x-public-prefix'];
+    const aRawPrefix = aInfo['x-public-prefix'] ?? afterDoc['x-public-prefix'];
+    const bPrefix = typeof bRawPrefix === 'string' ? bRawPrefix.trim() : bRawPrefix;
+    const aPrefix = typeof aRawPrefix === 'string' ? aRawPrefix.trim() : aRawPrefix;
+    if (JSON.stringify(this.canonicalizeJson(bPrefix)) !== JSON.stringify(this.canonicalizeJson(aPrefix))) {
+      return true;
+    }
+    const copiedInfo = new Set(['title', 'version', 'summary', 'description']);
     const ignoredInfo = new Set([
       'contact',
       'license',
@@ -1243,8 +1265,16 @@ class PlaygroundApp {
       'x-revision',
     ]);
     for (const k of new Set([...Object.keys(bInfo), ...Object.keys(aInfo)])) {
-      if (supportedInfo.has(k) || ignoredInfo.has(k)) {
+      if (ignoredInfo.has(k) || k === 'x-public-prefix') {
         continue;
+      }
+      if (copiedInfo.has(k) && hasExtractedDelta) {
+        if (bInfo[k] !== undefined && typeof aInfo[k] !== 'string') {
+          return true;
+        }
+        if (typeof aInfo[k] === 'string') {
+          continue;
+        }
       }
       if (JSON.stringify(this.canonicalizeJson(bInfo[k])) !== JSON.stringify(this.canonicalizeJson(aInfo[k]))) {
         return true;
@@ -1260,6 +1290,13 @@ class PlaygroundApp {
       }
       if (JSON.stringify(this.canonicalizeJson(bComp[k])) !== JSON.stringify(this.canonicalizeJson(aComp[k]))) {
         return true;
+      }
+    }
+    if (!hasExtractedDelta) {
+      for (const k of ['parameters', 'responses', 'requestBodies', 'headers', 'pathItems']) {
+        if (JSON.stringify(this.canonicalizeJson(bComp[k])) !== JSON.stringify(this.canonicalizeJson(aComp[k]))) {
+          return true;
+        }
       }
     }
     return false;
@@ -1424,10 +1461,14 @@ class PlaygroundApp {
     const infoChanged = (['title', 'version', 'summary', 'description'] as const).some(
       (k) => JSON.stringify(this.canonicalizeJson(bInfo[k])) !== JSON.stringify(this.canonicalizeJson(aInfo[k])),
     );
-    const infoFieldRemoved = (['summary', 'description'] as const).some(
-      (k) => typeof bInfo[k] === 'string' && typeof aInfo[k] !== 'string',
+    const infoFieldRemoved = (['title', 'version', 'summary', 'description'] as const).some(
+      (k) => bInfo[k] !== undefined && typeof aInfo[k] !== 'string',
     );
-    const unsupportedSectionChanged = this.hasUnsupportedPatchSections(beforeDoc, afterDoc);
+    const unsupportedSectionChanged = this.hasUnsupportedPatchSections(
+      beforeDoc,
+      afterDoc,
+      hasBodyChanges || infoChanged,
+    );
     if (prefix) {
       if (hasBodyChanges || infoChanged) {
         patch.openapi = typeof afterDoc.openapi === 'string' ? afterDoc.openapi : '3.0.3';
@@ -1512,14 +1553,8 @@ class PlaygroundApp {
       }
       const msg = this.formatRemoteFetchError(err);
       this.setStatus(`Could not load URL (${trimmed}): ${msg}`, false, true);
-      if (!this.catalog) {
-        if (this.baselineMode === 'cloudflare') {
-          this.baselineMode = 'none';
-          this.baselineLabel = 'No Baseline (Standalone Spec)';
-          this.syncBaselineSelectUi();
-        }
-        this.updateBaselineHeaderBadge();
-      }
+      this.syncBaselineSelectUi();
+      this.updateBaselineHeaderBadge();
       this.showToast(`Could not load URL: ${msg}`, true);
       return false;
     }
@@ -1527,7 +1562,7 @@ class PlaygroundApp {
 
   private formatRemoteFetchError(err: unknown): string {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+    if (/failed to fetch|networkerror|load failed/i.test(msg)) {
       return `${msg} (browser blocked cross-origin request due to CORS or private-repo auth; upload/paste the OpenAPI spec directly or use an inline #s= link)`;
     }
     return msg;
@@ -1538,32 +1573,35 @@ class PlaygroundApp {
     sourceLabel: string,
     preserveCliCommand = false,
   ): Promise<void> {
+    const opSeq = ++this.asyncLoadSeq;
+    this.nodeExtractSeq++;
+    this.clearUndoState();
     const parsed = this.parseJsonOrYamlObject(text);
     const isStandaloneSpec = this.isStandaloneOpenApiSpec(parsed);
     const pathCount = isStandaloneSpec ? Object.keys(parsed.paths as object).length : 0;
     const title = this.extractSpecTitle(parsed);
     const explicitBaselineParam = new URLSearchParams(window.location.search).get('baseline');
     const hasExplicitRemoteBaseline = Boolean(explicitBaselineParam && explicitBaselineParam !== 'none');
-    const formattedPatch = text.trimStart().startsWith('{') ? JSON.stringify(parsed, null, 2) : text.trimEnd();
+    const formattedPatch = text.trim().startsWith('{') ? JSON.stringify(parsed, null, 2) : text.trim();
     if (!preserveCliCommand) {
       this.cliSandbox.setCommandText('');
     }
-    if (isStandaloneSpec && !hasExplicitRemoteBaseline) {
-      if (pathCount > 50 && explicitBaselineParam !== 'none') {
-        // Large standalone OpenAPI spec -> load into WASM as the active inline baseline
-        this.baselineMode = 'inline';
-        this.customBaselineJson = JSON.stringify(parsed);
-        this.baselineLabel = title ? `Custom Baseline (${title})` : 'Custom In-Memory Baseline';
-        this.patchJson = '';
-        this.targetHint = '';
-        this.syncBaselineSelectUi();
-        this.syncInputsFromState();
-        if (!(await this.loadBaselineBytes(utf8Encoder.encode(this.customBaselineJson), 0, true))) {
-          return;
-        }
-        this.showToast(`Loaded "${title}" as Custom Baseline -- edit or paste another snippet to diff`);
+    if (isStandaloneSpec && text.length > 250_000 && (!hasExplicitRemoteBaseline || explicitBaselineParam === 'none')) {
+      // Large standalone OpenAPI spec -> load into WASM as the active inline baseline
+      this.baselineMode = 'inline';
+      this.customBaselineJson = JSON.stringify(parsed);
+      this.baselineLabel = title ? `Custom Baseline (${title})` : 'Custom In-Memory Baseline';
+      this.patchJson = '';
+      this.targetHint = '';
+      this.syncBaselineSelectUi();
+      this.syncInputsFromState();
+      if (!(await this.loadBaselineBytes(utf8Encoder.encode(this.customBaselineJson), 0, true, opSeq))) {
         return;
       }
+      this.showToast(`Loaded "${title || 'Custom Spec'}" as Custom Baseline -- edit or paste another snippet to diff`);
+      return;
+    }
+    if (isStandaloneSpec) {
       // Subsequent standalone spec -> switch to Standalone Spec mode for immediate preview
       this.baselineMode = 'none';
       this.customBaselineJson = '';
@@ -1572,28 +1610,33 @@ class PlaygroundApp {
       this.targetHint = '';
       this.syncBaselineSelectUi();
       this.syncInputsFromState();
-      if (!(await this.clearBaselineInWasm())) {
+      if (!(await this.clearBaselineInWasm(opSeq))) {
         return;
       }
-      await this.runCurrentPatchAsync();
+      if (opSeq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+        return;
+      }
+      await this.runCurrentPatchAsync(false);
       this.setStatus('', false);
       this.showToast(
         `Loaded standalone OpenAPI spec (${pathCount.toLocaleString()} path${pathCount === 1 ? '' : 's'}) from ${sourceLabel}`,
       );
       return;
     }
-
     // Service bundle (x-public-prefix), partial OpenAPI, path item, operation, schema, or diff against custom baseline
     if (this.baselineMode === 'cloudflare' && !this.currentResult?.baselineLoaded) {
-      const ok = await this.fetchAndLoadRemoteOrCloudflareBaseline(this.asyncLoadSeq);
+      const ok = await this.fetchAndLoadRemoteOrCloudflareBaseline(opSeq);
       if (!ok) {
         return;
       }
     }
+    if (opSeq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+      return;
+    }
     this.patchJson = formattedPatch;
     this.targetHint = '';
     this.syncInputsFromState();
-    await this.runCurrentPatchAsync();
+    await this.runCurrentPatchAsync(false);
     this.setStatus('', false);
     this.showToast(`Auto-detected & patched ${sourceLabel} into baseline`);
   }
@@ -1650,7 +1693,7 @@ class PlaygroundApp {
       runPluginId,
       res.customPayload,
     );
-    return !this.lifecycleAbort.signal.aborted && seq === this.asyncLoadSeq;
+    return !this.lifecycleAbort.signal.aborted && seq === this.asyncLoadSeq && res.baselineLoaded;
   }
   private async applyLoadedBaselineBuffers(
     nodesBuffer: ArrayBuffer,
@@ -1704,27 +1747,36 @@ class PlaygroundApp {
 
   private async extractBaselineNodeAsync(key: string): Promise<void> {
     const extractSeq = ++this.nodeExtractSeq;
-    const extracted = await this.wasmWorker.extractNode(key);
-    if (this.lifecycleAbort.signal.aborted || extractSeq !== this.nodeExtractSeq) {
-      return;
-    }
-    if (extracted !== null) {
-      if (this.patchJson !== extracted) {
-        this.previousPatchState = { patchJson: this.patchJson, targetHint: this.targetHint };
-        document.getElementById('btn-undo-load')?.classList.remove('hidden');
-      }
-      this.patchJson = extracted;
-      this.targetHint = key;
-      this.syncInputsFromState();
-      this.closeNodeModal();
-      document.getElementById('quick-search-dropdown')?.classList.add('hidden');
-      await this.runCurrentPatchAsync();
+    try {
+      const extracted = await this.wasmWorker.extractNode(key);
       if (this.lifecycleAbort.signal.aborted || extractSeq !== this.nodeExtractSeq) {
         return;
       }
-      this.showToast(`Loaded ${key.replace(/^(?:group|file):/, '')} -- click "Undo Load" to cancel`);
-    } else {
-      this.showToast(`Could not find node "${key}" in baseline`, true);
+      if (extracted) {
+        if (this.patchJson !== extracted) {
+          this.previousPatchState = { patchJson: this.patchJson, targetHint: this.targetHint };
+          document.getElementById('btn-undo-load')?.classList.remove('hidden');
+        }
+        this.patchJson = extracted;
+        this.targetHint = key;
+        this.syncInputsFromState();
+        this.closeNodeModal();
+        document.getElementById('quick-search-dropdown')?.classList.add('hidden');
+        await this.runCurrentPatchAsync(false);
+        if (this.lifecycleAbort.signal.aborted || extractSeq !== this.nodeExtractSeq) {
+          return;
+        }
+        this.showToast(`Loaded ${key.replace(/^(?:group|file):/, '')} -- click "Undo Load" to cancel`);
+      } else {
+        this.showToast(`Could not find "${key}" in baseline`, true);
+      }
+    } catch (err) {
+      if (this.lifecycleAbort.signal.aborted || extractSeq !== this.nodeExtractSeq) {
+        return;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      this.setStatus(`Could not extract node: ${msg}`, false, true);
+      this.showToast(`Could not extract node: ${msg}`, true);
     }
   }
 
@@ -1795,13 +1847,24 @@ class PlaygroundApp {
     }
     const runPluginId = this.activePluginId === PLUGIN_CUSTOM_JS ? PLUGIN_CUSTOM_JS : this.activePluginId;
     const customPlugin = runPluginId === PLUGIN_CUSTOM_JS ? this.getPreparedCustomPlugin() : undefined;
-    const workerRes = await this.wasmWorker.runPatch({
-      patchJson: effectivePatchJson,
-      targetHint: this.targetHint,
-      pluginId: runPluginId,
-      coalesce,
-      customPlugin,
-    });
+    let workerRes: CoalescedRunPatchResult;
+    try {
+      workerRes = await this.wasmWorker.runPatch({
+        patchJson: effectivePatchJson,
+        targetHint: this.targetHint,
+        pluginId: runPluginId,
+        coalesce,
+        customPlugin,
+      });
+    } catch (err) {
+      if (this.lifecycleAbort.signal.aborted || seq !== this.patchRunSeq) {
+        return;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      this.setStatus(`WASM execution error: ${msg}`, false, true);
+      this.showToast(`WASM execution error: ${msg}`, true);
+      return;
+    }
     if (this.lifecycleAbort.signal.aborted || workerRes.superseded || seq !== this.patchRunSeq) {
       return;
     }
@@ -1933,8 +1996,10 @@ class PlaygroundApp {
       pool[0]!;
     this.selectedFilePath = preferredFile.path;
   }
-
   private applyScenario(scenario: (typeof PATCH_SCENARIOS)[number]): void {
+    this.asyncLoadSeq++;
+    this.nodeExtractSeq++;
+    this.clearUndoState();
     this.patchJson = scenario.json;
     this.targetHint = scenario.hint;
     this.cliSandbox.setCommandText('');
@@ -1943,12 +2008,13 @@ class PlaygroundApp {
       this.baselineMode = 'cloudflare';
       this.customBaselineJson = '';
       this.syncBaselineSelectUi();
-      void this.loadConfiguredBaseline();
+      void this.loadConfiguredBaseline(false).catch((err) => {
+        this.setStatus(err instanceof Error ? err.message : String(err), false, true);
+      });
       return;
     }
-    this.runCurrentPatch();
+    this.runCurrentPatch(false);
   }
-
   private syncInputsFromState(): void {
     const patchInput = document.getElementById('patch-editor') as HTMLTextAreaElement | null;
     if (patchInput && patchInput.value !== this.patchJson) {
@@ -1972,6 +2038,7 @@ class PlaygroundApp {
         this.updateEditorLineNumbers('custom-plugin-editor', 'custom-plugin-gutter');
       }
     }
+    this.syncBaselineSelectUi();
   }
 
   private updateEditorFormatLabels(): void {
@@ -2178,6 +2245,7 @@ class PlaygroundApp {
     if (patchEditor) {
       patchEditor.addEventListener('input', (e) => {
         const inputEv = e as InputEvent;
+        this.nodeExtractSeq++;
         this.patchJson = patchEditor.value;
         this.updateEditorLineNumbers('patch-editor', 'patch-gutter');
         this.updatePatchAutocomplete(patchEditor, inputEv.data ?? '');
@@ -2273,6 +2341,8 @@ class PlaygroundApp {
           if (this.lifecycleAbort.signal.aborted) {
             return;
           }
+          const urlParams = new URLSearchParams(window.location.search);
+          const urlBaselineParam = urlParams.get('baseline');
           const hadShareHash = hasShareHash(window.location.hash);
           const hashState = await decodeShareHash(window.location.hash);
           if (!hashState) {
@@ -2281,7 +2351,7 @@ class PlaygroundApp {
             }
             return;
           }
-          this.applyShareableState(hashState);
+          this.applyShareableState(hashState, urlBaselineParam);
           if (this.activePluginId === PLUGIN_CUSTOM_JS) {
             await loadTypeScriptCompiler().catch(() => undefined);
           }
@@ -2404,17 +2474,14 @@ class PlaygroundApp {
     // Undo loading a baseline node and restore the previous patch
     document.getElementById('btn-undo-load')?.addEventListener('click', () => {
       if (this.previousPatchState) {
+        this.nodeExtractSeq++;
         this.patchJson = this.previousPatchState.patchJson;
         this.targetHint = this.previousPatchState.targetHint;
-        this.previousPatchState = null;
-      } else {
-        this.patchJson = '';
-        this.targetHint = '';
+        this.clearUndoState();
+        this.syncInputsFromState();
+        this.runCurrentPatch(false);
+        this.showToast('Restored previous patch in editor');
       }
-      document.getElementById('btn-undo-load')?.classList.add('hidden');
-      this.syncInputsFromState();
-      this.runCurrentPatch();
-      this.showToast('Restored previous patch in editor');
     });
 
     // Jump to next changed line in OpenAPI JSON editor
@@ -2505,21 +2572,16 @@ class PlaygroundApp {
         }
         const normalizedJson = JSON.stringify(parsed);
         this.baselineMode = 'inline';
-        this.customBaselineJson = normalizedJson;
-        this.targetHint = '';
-        this.previousPatchState = null;
-        this.lastAutoScrolledPatchHash = '';
-        document.getElementById('btn-undo-load')?.classList.add('hidden');
-        const infoObj =
-          typeof parsed.info === 'object' && parsed.info !== null ? (parsed.info as Record<string, unknown>) : null;
-        const title = typeof infoObj?.title === 'string' ? infoObj.title : 'Custom Spec';
+        this.customBaselineJson = JSON.stringify(parsed);
+        this.clearUndoState();
+        const title = this.extractSpecTitle(parsed) ?? 'Custom Spec';
         this.baselineLabel = `Custom Baseline (${title})`;
         this.syncBaselineSelectUi();
         this.syncInputsFromState();
         if (!(await this.loadBaselineBytes(utf8Encoder.encode(normalizedJson), 0, true))) {
           return;
         }
-        await this.runCurrentPatchAsync();
+        await this.runCurrentPatchAsync(false);
         this.showToast(`Set "${title}" as the active baseline -- edit the spec to see Before/After diffs`);
       } catch (err) {
         this.showToast(`Invalid OpenAPI spec: ${err instanceof Error ? err.message : String(err)}`, true);
@@ -2531,6 +2593,8 @@ class PlaygroundApp {
     baselineSelect?.addEventListener('change', async () => {
       const val = baselineSelect.value;
       if (val === 'cloudflare') {
+        const opSeq = ++this.asyncLoadSeq;
+        this.clearUndoState();
         const prevBaselineMode = this.baselineMode;
         const prevBaselineLabel = this.baselineLabel;
         const prevCustomBaselineJson = this.customBaselineJson;
@@ -2544,24 +2608,29 @@ class PlaygroundApp {
           this.syncInputsFromState();
         }
         try {
-          await this.loadConfiguredBaseline();
-          this.showToast('Switched to Cloudflare api-schemas baseline');
+          const ok = await this.loadConfiguredBaseline(false, false, opSeq);
+          if (ok && opSeq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
+            this.showToast('Switched to Cloudflare api-schemas baseline');
+          }
         } catch (err) {
-          this.baselineMode = prevBaselineMode;
-          this.baselineLabel = prevBaselineLabel;
-          this.customBaselineJson = prevCustomBaselineJson;
-          this.patchJson = prevPatchJson;
-          this.targetHint = prevTargetHint;
-          this.setStatus('', false);
-          this.syncInputsFromState();
-          this.syncBaselineSelectUi();
-          this.updateBaselineHeaderBadge();
-          this.showToast(
-            `Could not load Cloudflare baseline: ${err instanceof Error ? err.message : String(err)}`,
-            true,
-          );
+          if (opSeq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
+            this.baselineMode = prevBaselineMode;
+            this.baselineLabel = prevBaselineLabel;
+            this.customBaselineJson = prevCustomBaselineJson;
+            this.patchJson = prevPatchJson;
+            this.targetHint = prevTargetHint;
+            this.syncBaselineSelectUi();
+            this.syncInputsFromState();
+            this.updateBaselineHeaderBadge();
+            this.showToast(
+              `Could not load Cloudflare baseline: ${err instanceof Error ? err.message : String(err)}`,
+              true,
+            );
+          }
         }
       } else if (val === 'none') {
+        const opSeq = ++this.asyncLoadSeq;
+        this.clearUndoState();
         this.baselineMode = 'none';
         this.customBaselineJson = '';
         let hasStandaloneDoc = false;
@@ -2574,36 +2643,53 @@ class PlaygroundApp {
         if (!hasStandaloneDoc) {
           this.patchJson = STANDALONE_STARTER_SPEC;
           this.targetHint = '';
-          this.syncInputsFromState();
         }
-        await this.loadConfiguredBaseline();
-        this.showToast('Switched to Standalone Spec Mode (No Baseline)');
-      } else if (val === 'custom-url') {
+        this.syncInputsFromState();
+        this.baselineLabel = 'No Baseline (Standalone Spec)';
+        const cleared = await this.clearBaselineInWasm(opSeq);
+        if (!cleared || opSeq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+          return;
+        }
+        await this.runCurrentPatchAsync(false);
+        if (opSeq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
+          this.showToast('Switched to Standalone Spec Mode (no baseline)');
+        }
+      } else if (val === 'custom') {
         const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
         const candidateUrl =
-          window.prompt('Enter custom baseline OpenAPI JSON/YAML URL:', urlInput?.value.trim() || '')?.trim() ?? '';
+          window.prompt('Enter custom baseline OpenAPI JSON/YAML URL:', urlInput?.value.trim() ?? '')?.trim() ?? '';
         if (!candidateUrl) {
           this.syncBaselineSelectUi();
           return;
         }
+        const opSeq = ++this.asyncLoadSeq;
+        this.clearUndoState();
         const prevBaselineMode = this.baselineMode;
         const prevBaselineLabel = this.baselineLabel;
         const prevCustomBaselineJson = this.customBaselineJson;
         this.baselineMode = candidateUrl;
         try {
-          await this.loadConfiguredBaseline();
-          this.showToast(`Loaded custom baseline from ${candidateUrl}`);
+          const ok = await this.loadConfiguredBaseline(false, false, opSeq);
+          if (ok && opSeq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
+            this.showToast(`Loaded custom baseline from ${candidateUrl}`);
+          }
         } catch (err) {
-          this.baselineMode = prevBaselineMode;
-          this.baselineLabel = prevBaselineLabel;
-          this.customBaselineJson = prevCustomBaselineJson;
-          this.setStatus('', false);
-          this.syncBaselineSelectUi();
-          this.updateBaselineHeaderBadge();
-          this.showToast(`Could not load baseline URL: ${err instanceof Error ? err.message : String(err)}`, true);
+          if (opSeq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
+            this.baselineMode = prevBaselineMode;
+            this.baselineLabel = prevBaselineLabel;
+            this.customBaselineJson = prevCustomBaselineJson;
+            this.setStatus('', false);
+            this.syncBaselineSelectUi();
+            this.updateBaselineHeaderBadge();
+            this.showToast(
+              `Could not load custom baseline URL: ${err instanceof Error ? err.message : String(err)}`,
+              true,
+            );
+          }
         }
       }
     });
+
     // Toggle YAML <-> JSON & Format & Clear Patch buttons
     document.getElementById('btn-toggle-yaml-json')?.addEventListener('click', () => {
       const raw = this.patchJson.trim();
@@ -2614,18 +2700,19 @@ class PlaygroundApp {
       try {
         const parsed = this.parseJsonOrYamlObject(raw);
         const isCurrentlyJson = raw.startsWith('{');
+        this.nodeExtractSeq++;
         this.patchJson = isCurrentlyJson
           ? stringifyYaml(parsed, { indent: 2, lineWidth: 0 }).trimEnd()
           : JSON.stringify(parsed, null, 2);
         this.syncInputsFromState();
-        this.runCurrentPatch();
+        this.runCurrentPatch(false);
         this.showToast(isCurrentlyJson ? 'Converted OpenAPI editor to YAML' : 'Converted OpenAPI editor to JSON');
       } catch (err) {
         this.showToast(`Could not convert: ${err instanceof Error ? err.message : String(err)}`, true);
       }
     });
 
-    document.getElementById('btn-format-json')?.addEventListener('click', () => {
+    document.getElementById('btn-format-patch')?.addEventListener('click', () => {
       const raw = this.patchJson.trim();
       if (!raw) {
         return;
@@ -2633,24 +2720,26 @@ class PlaygroundApp {
       try {
         const parsed = this.parseJsonOrYamlObject(raw);
         const isCurrentlyYaml = !raw.startsWith('{');
+        this.nodeExtractSeq++;
         this.patchJson = isCurrentlyYaml
           ? stringifyYaml(parsed, { indent: 2, lineWidth: 0 }).trimEnd()
           : JSON.stringify(parsed, null, 2);
         this.syncInputsFromState();
-        this.runCurrentPatch();
+        this.runCurrentPatch(false);
       } catch (err) {
         this.showToast(`Invalid syntax: ${err instanceof Error ? err.message : String(err)}`, true);
       }
     });
+
     document.getElementById('btn-clear-patch')?.addEventListener('click', () => {
+      this.asyncLoadSeq++;
+      this.nodeExtractSeq++;
       this.patchJson = '';
       this.targetHint = '';
-      this.previousPatchState = null;
-      document.getElementById('btn-undo-load')?.classList.add('hidden');
+      this.clearUndoState();
       this.syncInputsFromState();
-      this.runCurrentPatch();
+      this.runCurrentPatch(false);
     });
-
     // Examples dropdown (Swagger Editor / TS Playground pattern)
     const exampleSelect = document.getElementById('example-select') as HTMLSelectElement | null;
     if (exampleSelect) {
@@ -2948,21 +3037,23 @@ class PlaygroundApp {
     // Share URL & Copy GitHub Markdown buttons
     document.getElementById('btn-share-url')?.addEventListener('click', async () => {
       const { url, omittedLargeBaseline, omittedCustomPluginCode } = await this.buildShareUrl();
-      window.history.replaceState(null, '', url);
+      if (!omittedLargeBaseline) {
+        window.history.replaceState(null, '', url);
+      }
       if (!(await this.copyTextToClipboard(url))) {
         return;
       }
       const notes: string[] = [];
       if (omittedLargeBaseline) {
         notes.push(
-          'custom baseline >250 KB omitted; use ?baseline=<url> or encode-link.mjs --embed-out to share large baselines',
+          'custom baseline exceeds 48 KB compressed limit and was omitted; use ?baseline=<url> or encode-link.mjs --embed-out to share large baselines',
         );
       }
       if (omittedCustomPluginCode) {
         notes.push('custom plugin code is kept local and omitted from shared URLs');
       }
       if (notes.length > 0) {
-        this.showToast(`Copied Share URL (${url.length.toLocaleString()} chars) — ${notes.join('; ')}`, true);
+        this.showToast(`Copied Share URL (${url.length.toLocaleString()} chars) -- ${notes.join('; ')}`, true);
       } else {
         this.showToast(`Copied compressed Share URL (${url.length.toLocaleString()} chars)`);
       }
@@ -2972,7 +3063,9 @@ class PlaygroundApp {
         return;
       }
       const { url, omittedLargeBaseline, omittedCustomPluginCode } = await this.buildShareUrl();
-      window.history.replaceState(null, '', url);
+      if (!omittedLargeBaseline) {
+        window.history.replaceState(null, '', url);
+      }
       const selectedFile = this.currentResult.files.find((f) => f.path === this.selectedFilePath) ?? null;
       const md = formatGitHubMarkdown({
         shareUrl: url,
@@ -2985,13 +3078,13 @@ class PlaygroundApp {
       }
       const notes: string[] = [];
       if (omittedLargeBaseline) {
-        notes.push('custom baseline >250 KB omitted from share link');
+        notes.push('custom baseline exceeds 48 KB compressed limit and was omitted from share link');
       }
       if (omittedCustomPluginCode) {
         notes.push('custom plugin code omitted from share link');
       }
       if (notes.length > 0) {
-        this.showToast(`Copied Markdown (${md.length.toLocaleString()} chars) — ${notes.join('; ')}`, true);
+        this.showToast(`Copied Markdown (${md.length.toLocaleString()} chars) -- ${notes.join('; ')}`, true);
       } else {
         this.showToast(`Copied GitHub PR/Issue Markdown (${md.length.toLocaleString()} chars)`);
       }
@@ -3071,49 +3164,79 @@ class PlaygroundApp {
     this.showToast('Clipboard write blocked by browser — copy manually from the address bar or editor', true);
     return false;
   }
-
   private async buildShareUrl(): Promise<{
     url: string;
     omittedLargeBaseline: boolean;
     omittedCustomPluginCode: boolean;
   }> {
+    const MAX_SHARE_URL_LENGTH = 48_000;
     const hasInlineBaseline = this.baselineMode === 'inline' && Boolean(this.customBaselineJson);
-    const includeInlineBaseline = hasInlineBaseline && this.customBaselineJson.length < 250_000;
     const shareUrl = new URL(window.location.href);
-    const hasQueryBeforeAfter =
-      shareUrl.searchParams.has('before') && (shareUrl.searchParams.has('after') || shareUrl.searchParams.has('url'));
-    const omittedLargeBaseline = hasInlineBaseline && !includeInlineBaseline && !hasQueryBeforeAfter;
-    const keepQueryBeforeAfterForLargeBaseline = hasInlineBaseline && !includeInlineBaseline && hasQueryBeforeAfter;
-    const encodedBaseline =
-      this.baselineMode === 'inline'
-        ? includeInlineBaseline || keepQueryBeforeAfterForLargeBaseline
-          ? 'inline'
-          : 'none'
-        : this.baselineMode !== 'cloudflare'
-          ? this.baselineMode
-          : undefined;
-    const hash = await encodeShareHash({
-      p: this.activePluginId,
-      b: encodedBaseline,
-      bj: includeInlineBaseline ? this.customBaselineJson : undefined,
-      j: this.patchJson,
-      h: this.targetHint || undefined,
-      f: this.selectedFilePath || undefined,
-      v: this.viewMode,
-      d: this.changedFilesOnly || undefined,
-      cmd: this.viewMode === 'try-cli' ? this.cliSandbox.getCommandText() || undefined : undefined,
-    });
-    shareUrl.hash = hash;
-    if (keepQueryBeforeAfterForLargeBaseline) {
-      shareUrl.searchParams.delete('baseline');
+    const hasQueryBeforeAfter = Boolean(
+      shareUrl.searchParams.get('before') && (shareUrl.searchParams.get('after') ?? shareUrl.searchParams.get('url')),
+    );
+    const buildCandidateUrl = async (
+      encodedBaseline: ShareableState['b'],
+      bj: string | undefined,
+      j: string | undefined,
+      keepBeforeAfter: boolean,
+    ): Promise<string> => {
+      const candidateUrl = new URL(window.location.href);
+      const hash = await encodeShareHash({
+        p: this.activePluginId,
+        b: encodedBaseline,
+        bj,
+        j,
+        h: this.targetHint || undefined,
+        f: this.selectedFilePath || undefined,
+        v: this.viewMode,
+        d: this.changedFilesOnly || undefined,
+        cmd: this.viewMode === 'try-cli' ? this.cliSandbox.getCommandText() || undefined : undefined,
+      });
+      candidateUrl.hash = hash;
+      if (!keepBeforeAfter) {
+        candidateUrl.searchParams.delete('baseline');
+        candidateUrl.searchParams.delete('before');
+        candidateUrl.searchParams.delete('after');
+        candidateUrl.searchParams.delete('url');
+      }
+      return candidateUrl.href;
+    };
+
+    let url: string;
+    let omittedLargeBaseline = false;
+    if (hasInlineBaseline) {
+      const withInline = await buildCandidateUrl('inline', this.customBaselineJson, this.patchJson, false);
+      if (withInline.length <= MAX_SHARE_URL_LENGTH) {
+        url = withInline;
+      } else {
+        omittedLargeBaseline = true;
+        if (hasQueryBeforeAfter) {
+          url = await buildCandidateUrl('inline', undefined, '', true);
+        } else {
+          let patchIsStandalone = false;
+          try {
+            const trimmed = this.patchJson.trim();
+            if (trimmed) {
+              patchIsStandalone = this.isStandaloneOpenApiSpec(this.parseJsonOrYamlObject(trimmed));
+            }
+          } catch {
+            patchIsStandalone = false;
+          }
+          url = await buildCandidateUrl(
+            patchIsStandalone ? 'none' : undefined,
+            undefined,
+            patchIsStandalone ? this.patchJson : undefined,
+            false,
+          );
+        }
+      }
     } else {
-      shareUrl.searchParams.delete('url');
-      shareUrl.searchParams.delete('before');
-      shareUrl.searchParams.delete('after');
-      shareUrl.searchParams.delete('baseline');
+      const encodedBaseline = this.baselineMode !== 'cloudflare' ? this.baselineMode : undefined;
+      url = await buildCandidateUrl(encodedBaseline, undefined, this.patchJson, false);
     }
     return {
-      url: shareUrl.toString() + (hash ? '' : ''),
+      url,
       omittedLargeBaseline,
       omittedCustomPluginCode: this.activePluginId === PLUGIN_CUSTOM_JS,
     };
@@ -4781,11 +4904,19 @@ class PlaygroundApp {
         }
         return;
       }
-      if (this.viewMode !== 'try-ts') {
+      if (this.viewMode !== 'try-ts' || this.lifecycleAbort.signal.aborted) {
         return;
       }
     }
-    const tsCtx = await this.collectTsSdkFilesForScratchpad();
+    let tsCtx: TsScratchpadContext;
+    try {
+      tsCtx = await this.collectTsSdkFilesForScratchpad();
+    } catch (err) {
+      if (this.viewMode === 'try-ts') {
+        container.innerHTML = `<div class="viewer-empty">Failed to load TypeScript SDK files: ${this.escapeHtml(err instanceof Error ? err.message : String(err))}</div>`;
+      }
+      return;
+    }
     if (this.viewMode !== 'try-ts' || this.lifecycleAbort.signal.aborted) {
       return;
     }

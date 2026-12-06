@@ -456,7 +456,7 @@ function attachServiceBundleDeleteDirectives(beforeDoc, afterDoc) {
   return merged;
 }
 
-function hasUnsupportedPatchSections(beforeDoc, afterDoc) {
+function hasUnsupportedPatchSections(beforeDoc, afterDoc, hasExtractedDelta = true) {
   const supportedTop = new Set(['openapi', 'info', 'paths', 'components', 'x-public-prefix', 'x-forge-commands']);
   const ignoredTop = new Set(['security', 'tags', 'externalDocs', 'webhooks']);
   for (const k of new Set([...Object.keys(beforeDoc ?? {}), ...Object.keys(afterDoc ?? {})])) {
@@ -471,7 +471,14 @@ function hasUnsupportedPatchSections(beforeDoc, afterDoc) {
     beforeDoc?.info && typeof beforeDoc.info === 'object' && !Array.isArray(beforeDoc.info) ? beforeDoc.info : {};
   const aInfo =
     afterDoc?.info && typeof afterDoc.info === 'object' && !Array.isArray(afterDoc.info) ? afterDoc.info : {};
-  const supportedInfo = new Set(['title', 'version', 'summary', 'description', 'x-public-prefix']);
+  const bRawPrefix = bInfo['x-public-prefix'] ?? beforeDoc?.['x-public-prefix'];
+  const aRawPrefix = aInfo['x-public-prefix'] ?? afterDoc?.['x-public-prefix'];
+  const bPrefix = typeof bRawPrefix === 'string' ? bRawPrefix.trim() : bRawPrefix;
+  const aPrefix = typeof aRawPrefix === 'string' ? aRawPrefix.trim() : aRawPrefix;
+  if (JSON.stringify(canonicalizeJson(bPrefix)) !== JSON.stringify(canonicalizeJson(aPrefix))) {
+    return true;
+  }
+  const copiedInfo = new Set(['title', 'version', 'summary', 'description']);
   const ignoredInfo = new Set([
     'contact',
     'license',
@@ -482,8 +489,16 @@ function hasUnsupportedPatchSections(beforeDoc, afterDoc) {
     'x-revision',
   ]);
   for (const k of new Set([...Object.keys(bInfo), ...Object.keys(aInfo)])) {
-    if (supportedInfo.has(k) || ignoredInfo.has(k)) {
+    if (ignoredInfo.has(k) || k === 'x-public-prefix') {
       continue;
+    }
+    if (copiedInfo.has(k) && hasExtractedDelta) {
+      if (bInfo[k] !== undefined && typeof aInfo[k] !== 'string') {
+        return true;
+      }
+      if (typeof aInfo[k] === 'string') {
+        continue;
+      }
     }
     if (JSON.stringify(canonicalizeJson(bInfo[k])) !== JSON.stringify(canonicalizeJson(aInfo[k]))) {
       return true;
@@ -505,6 +520,13 @@ function hasUnsupportedPatchSections(beforeDoc, afterDoc) {
     }
     if (JSON.stringify(canonicalizeJson(bComp[k])) !== JSON.stringify(canonicalizeJson(aComp[k]))) {
       return true;
+    }
+  }
+  if (!hasExtractedDelta) {
+    for (const k of ['parameters', 'responses', 'requestBodies', 'headers', 'pathItems']) {
+      if (JSON.stringify(canonicalizeJson(bComp[k])) !== JSON.stringify(canonicalizeJson(aComp[k]))) {
+        return true;
+      }
     }
   }
   return false;
@@ -713,9 +735,10 @@ export function computeMinimalPatchWithBudget(beforeDoc, afterDoc, maxInlineNode
   const infoChanged = ['title', 'version', 'summary', 'description'].some(
     (k) => JSON.stringify(canonicalizeJson(beforeInfo?.[k])) !== JSON.stringify(canonicalizeJson(afterInfo?.[k])),
   );
-  const infoFieldRemoved = ['summary', 'description'].some(
-    (k) => typeof beforeInfo?.[k] === 'string' && typeof afterInfo?.[k] !== 'string',
+  const infoFieldRemoved = ['title', 'version', 'summary', 'description'].some(
+    (k) => beforeInfo?.[k] !== undefined && typeof afterInfo?.[k] !== 'string',
   );
+  const unsupportedSectionChanged = hasUnsupportedPatchSections(beforeDoc, afterDoc, hasBodyChanges || infoChanged);
   if (typeof publicPrefix === 'string' && publicPrefix !== '') {
     if (hasBodyChanges || infoChanged) {
       patch.openapi = typeof afterDoc?.openapi === 'string' ? afterDoc.openapi : '3.0.3';
@@ -767,7 +790,6 @@ export function computeMinimalPatchWithBudget(beforeDoc, afterDoc, maxInlineNode
   if (deletedCmds.length > 0) {
     patch['x-forge-delete-commands'] = deletedCmds;
   }
-  const unsupportedSectionChanged = hasUnsupportedPatchSections(beforeDoc, afterDoc);
   return { patch, budgetExceeded: false, infoFieldRemoved, unsupportedSectionChanged };
 }
 
@@ -1221,7 +1243,7 @@ if (isMainModule()) {
       infoFieldRemoved,
       unsupportedSectionChanged,
     } = computeMinimalPatchWithBudget(beforeDoc, afterDoc);
-    const needsFullBaseline = budgetExceeded || unsupportedSectionChanged;
+    const needsFullBaseline = budgetExceeded || infoFieldRemoved || unsupportedSectionChanged;
     if (needsFullBaseline && !embedOutDir && beforeUrl && (afterUrl || specUrl)) {
       forceUrlFallback = true;
       targetPatch = attachServiceBundleDeleteDirectives(beforeDoc, afterDoc);

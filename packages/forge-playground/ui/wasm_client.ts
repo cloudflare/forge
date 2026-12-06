@@ -9,6 +9,7 @@ import { resolvePlaygroundAssetUrl } from './ts_scratchpad.ts';
 import type { WorkerEventMessage, WorkerRequest, WorkerResponseMessage } from './wasm_worker.ts';
 export interface EnsureCloudflareBaselineResponse {
   ok: boolean;
+  baselineLoaded: boolean;
   source: 'live' | 'cached' | 'bundled';
   label: string;
   fetchMs: number;
@@ -20,6 +21,7 @@ export interface EnsureCloudflareBaselineResponse {
 
 export interface LoadBaselineResponse {
   ok: boolean;
+  baselineLoaded: boolean;
   wasmMs: number;
   nodesBuffer: ArrayBuffer;
   resultBuffer: ArrayBuffer;

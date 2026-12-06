@@ -78,10 +78,10 @@ export type WorkerEventMessage =
       label: string;
     }
   | {
-      type: 'event';
       kind: 'cloudflareRevalidated';
       changed: true;
       ok: boolean;
+      baselineLoaded: boolean;
       label: string;
       wasmMs: number;
       nodesBuffer: ArrayBuffer;
@@ -107,12 +107,14 @@ const utf8Decoder = new TextDecoder();
 
 let wasm: WasmExports | null = null;
 let wasmInitPromise: Promise<WasmExports> | null = null;
+let lastWasmUrl = '';
+let lastWasmModule: WebAssembly.Module | null = null;
 let resolveWasmSignal: ((p: Promise<WasmExports>) => void) | null = null;
 let wasmSignalPromise: Promise<WasmExports> = new Promise<WasmExports>((resolve) => {
   resolveWasmSignal = resolve;
 });
 let cloudflareLabel = 'Cloudflare api-schemas';
-let cloudflareSource: 'live' | 'cached' | 'bundled' = 'live';
+let cloudflareSource: 'live' | 'cached' | 'bundled' = 'bundled';
 let cloudflareHash = 0;
 let cloudflareByteLen = 0;
 let activeBaselineIsCloudflare = false;
@@ -308,6 +310,12 @@ async function idbPutBaseline(key: string, record: CachedBaselineRecord): Promis
 }
 
 function ensureWasmInitialized(wasmUrl: string, wasmModule?: WebAssembly.Module | null): Promise<WasmExports> {
+  if (wasmUrl) {
+    lastWasmUrl = wasmUrl;
+  }
+  if (wasmModule !== undefined) {
+    lastWasmModule = wasmModule;
+  }
   if (wasm) {
     return Promise.resolve(wasm);
   }
@@ -358,6 +366,21 @@ function ensureWasmInitialized(wasmUrl: string, wasmModule?: WebAssembly.Module 
   return wasmInitPromise;
 }
 
+function resetWasmAfterTrap(err: unknown): void {
+  if (
+    err instanceof WebAssembly.RuntimeError ||
+    (err instanceof Error && /unreachable|memory access out of bounds/i.test(err.message))
+  ) {
+    wasm = null;
+    wasmInitPromise = null;
+    activeBaselineIsCloudflare = false;
+    invalidateWorkerCustomCache();
+    wasmSignalPromise = new Promise<WasmExports>((resolve) => {
+      resolveWasmSignal = resolve;
+    });
+  }
+}
+
 async function requireWasmAsync(): Promise<WasmExports> {
   if (wasm) {
     return wasm;
@@ -365,8 +388,12 @@ async function requireWasmAsync(): Promise<WasmExports> {
   if (wasmInitPromise) {
     return wasmInitPromise;
   }
+  if (lastWasmUrl) {
+    return ensureWasmInitialized(lastWasmUrl, lastWasmModule);
+  }
   return wasmSignalPromise;
 }
+
 function writeUtf8(w: WasmExports, str: string): { ptr: number; len: number } {
   if (!str) {
     return { ptr: 0, len: 0 };
@@ -392,13 +419,21 @@ function copyArenaSlice(w: WasmExports, ptr: number, len: number): ArrayBuffer {
   return out.buffer;
 }
 
+function hasBaselineLoadedFlag(resultBuffer: ArrayBuffer): boolean {
+  if (resultBuffer.byteLength < 16) {
+    return false;
+  }
+  const flags = new Uint32Array(resultBuffer, 0, 4)[2]! & 0xff;
+  return (flags & FLAG_BASELINE_LOADED) !== 0;
+}
+
 function runLoadBaselineInWasm(
   w: WasmExports,
   specBytes: Uint8Array,
   pluginId: number,
   parseMs: number,
   markCloudflare: boolean,
-): { ok: boolean; wasmMs: number; nodesBuffer: ArrayBuffer; resultBuffer: ArrayBuffer } {
+): { ok: boolean; baselineLoaded: boolean; wasmMs: number; nodesBuffer: ArrayBuffer; resultBuffer: ArrayBuffer } {
   const t0 = performance.now();
   const len = specBytes.byteLength;
   const ptr = len > 0 ? w.forge_alloc(len) : 0;
@@ -406,13 +441,19 @@ function runLoadBaselineInWasm(
     throw new Error(`Forge WASM allocation failed (${len} bytes)`);
   }
   let rc = 0;
+  let nodesBuffer = new ArrayBuffer(0);
+  let resultBuffer = new ArrayBuffer(0);
+  let baselineLoaded = false;
   try {
     if (len > 0) {
       new Uint8Array(w.memory.buffer, ptr, len).set(specBytes);
     }
     invalidateWorkerCustomCache();
     rc = w.forge_load_baseline(ptr, len, pluginId, parseMs);
-    if (markCloudflare && rc === 1) {
+    nodesBuffer = copyArenaSlice(w, w.forge_nodes_ptr(), w.forge_nodes_len());
+    resultBuffer = copyArenaSlice(w, w.forge_result_ptr(), w.forge_result_len());
+    baselineLoaded = rc === 1 || hasBaselineLoadedFlag(resultBuffer);
+    if (markCloudflare && baselineLoaded) {
       w.forge_mark_cloudflare_baseline();
     }
   } finally {
@@ -421,9 +462,7 @@ function runLoadBaselineInWasm(
     }
   }
   const wasmMs = Math.round(performance.now() - t0);
-  const nodesBuffer = copyArenaSlice(w, w.forge_nodes_ptr(), w.forge_nodes_len());
-  const resultBuffer = copyArenaSlice(w, w.forge_result_ptr(), w.forge_result_len());
-  return { ok: rc === 1, wasmMs, nodesBuffer, resultBuffer };
+  return { ok: rc === 1, baselineLoaded, wasmMs, nodesBuffer, resultBuffer };
 }
 
 async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Uint8Array | null> {
@@ -490,38 +529,48 @@ function scheduleBackgroundRevalidation(liveUrl: string, cacheKey: string, timeo
 
       // Upstream api-schemas/main changed: refresh WASM if active, then persist to IndexedDB without copying.
       workerChain = workerChain.then(() => {
-        if (wasm && activeBaselineIsCloudflare) {
-          const loaded = runLoadBaselineInWasm(wasm, liveBytes, activePluginIdHint, 0, true);
-          if (loaded.ok) {
-            cloudflareLabel = 'Cloudflare api-schemas (live)';
-            cloudflareSource = 'live';
-            cloudflareHash = newHash;
-            cloudflareByteLen = liveBytes.byteLength;
-            emitEvent(
-              {
-                type: 'event',
-                kind: 'cloudflareRevalidated',
-                changed: true,
-                ok: loaded.ok,
-                label: cloudflareLabel,
-                wasmMs: loaded.wasmMs,
-                nodesBuffer: loaded.nodesBuffer,
-                resultBuffer: loaded.resultBuffer,
-              },
-              [loaded.nodesBuffer, loaded.resultBuffer],
-            );
+        let shouldPersist = true;
+        try {
+          if (wasm && activeBaselineIsCloudflare) {
+            const loaded = runLoadBaselineInWasm(wasm, liveBytes, activePluginIdHint, 0, true);
+            if (loaded.baselineLoaded) {
+              cloudflareLabel = 'Cloudflare api-schemas (live)';
+              cloudflareSource = 'live';
+              cloudflareHash = newHash;
+              cloudflareByteLen = liveBytes.byteLength;
+              emitEvent(
+                {
+                  kind: 'cloudflareRevalidated',
+                  changed: true,
+                  ok: loaded.ok,
+                  baselineLoaded: loaded.baselineLoaded,
+                  label: cloudflareLabel,
+                  wasmMs: loaded.wasmMs,
+                  nodesBuffer: loaded.nodesBuffer,
+                  resultBuffer: loaded.resultBuffer,
+                },
+                [loaded.nodesBuffer, loaded.resultBuffer],
+              );
+            } else {
+              shouldPersist = false;
+            }
           }
+        } catch (err) {
+          shouldPersist = false;
+          resetWasmAfterTrap(err);
         }
-        const savedBuf = (
-          liveBytes.byteOffset === 0 && liveBytes.byteLength === liveBytes.buffer.byteLength
-            ? liveBytes.buffer
-            : liveBytes.slice().buffer
-        ) as ArrayBuffer;
-        void idbPutBaseline(cacheKey, {
-          bytes: savedBuf,
-          hash: newHash,
-          savedAt: Date.now(),
-        });
+        if (shouldPersist) {
+          const savedBuf = (
+            liveBytes.byteOffset === 0 && liveBytes.byteLength === liveBytes.buffer.byteLength
+              ? liveBytes.buffer
+              : liveBytes.slice().buffer
+          ) as ArrayBuffer;
+          void idbPutBaseline(cacheKey, {
+            bytes: savedBuf,
+            hash: newHash,
+            savedAt: Date.now(),
+          });
+        }
       });
     } catch {
       // Offline or transient failure during background SWR check: keep cached snapshot silently.
@@ -547,14 +596,16 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
         const restoredRc = wasm.forge_restore_cloudflare_baseline(msg.pluginId);
         if (restoredRc >= 0) {
           invalidateWorkerCustomCache();
-          activeBaselineIsCloudflare = true;
           const wasmMs = Math.round(performance.now() - tRestore);
           const nodesBuffer = copyArenaSlice(wasm, wasm.forge_nodes_ptr(), wasm.forge_nodes_len());
           const resultBuffer = copyArenaSlice(wasm, wasm.forge_result_ptr(), wasm.forge_result_len());
+          const baselineLoaded = restoredRc === 1 || hasBaselineLoadedFlag(resultBuffer);
+          activeBaselineIsCloudflare = baselineLoaded;
           const customPayload = computeCustomPayloadForResult(wasm, resultBuffer, msg.customPlugin);
           return {
             payload: {
               ok: restoredRc === 1,
+              baselineLoaded,
               source: cloudflareSource,
               label: cloudflareLabel,
               fetchMs: 0,
@@ -582,7 +633,7 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
           const cachedBytes = new Uint8Array(cached.bytes);
           const w = await requireWasmAsync();
           const loaded = runLoadBaselineInWasm(w, cachedBytes, msg.pluginId, fetchMs, true);
-          if (loaded.ok) {
+          if (loaded.baselineLoaded) {
             activeBaselineIsCloudflare = true;
             cloudflareLabel = 'Cloudflare api-schemas (cached)';
             cloudflareSource = 'cached';
@@ -592,7 +643,8 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
             const customPayload = computeCustomPayloadForResult(w, loaded.resultBuffer, msg.customPlugin);
             return {
               payload: {
-                ok: true,
+                ok: loaded.ok,
+                baselineLoaded: true,
                 source: 'cached',
                 label: cloudflareLabel,
                 fetchMs,
@@ -622,7 +674,7 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
             const hash = fastBytesHash(liveBytes);
             const w = await requireWasmAsync();
             const loaded = runLoadBaselineInWasm(w, liveBytes, msg.pluginId, fetchMs, true);
-            if (loaded.ok) {
+            if (loaded.baselineLoaded) {
               activeBaselineIsCloudflare = true;
               cloudflareLabel = 'Cloudflare api-schemas (live)';
               cloudflareSource = 'live';
@@ -643,7 +695,8 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
               const customPayload = computeCustomPayloadForResult(w, loaded.resultBuffer, msg.customPlugin);
               return {
                 payload: {
-                  ok: true,
+                  ok: loaded.ok,
+                  baselineLoaded: true,
                   source: 'live',
                   label: cloudflareLabel,
                   fetchMs,
@@ -684,13 +737,14 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
       const fetchMs = Math.round(performance.now() - tBundled);
       const w = await requireWasmAsync();
       const loaded = runLoadBaselineInWasm(w, bundledBytes, msg.pluginId, fetchMs, true);
-      activeBaselineIsCloudflare = true;
+      activeBaselineIsCloudflare = loaded.baselineLoaded;
       cloudflareLabel = msg.liveUrl ? 'Cloudflare api-schemas (bundled)' : 'Cloudflare api-schemas Baseline';
       cloudflareSource = 'bundled';
       const customPayload = computeCustomPayloadForResult(w, loaded.resultBuffer, msg.customPlugin);
       return {
         payload: {
           ok: loaded.ok,
+          baselineLoaded: loaded.baselineLoaded,
           source: 'bundled',
           label: cloudflareLabel,
           fetchMs,
@@ -708,7 +762,7 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
       activePluginIdHint = msg.pluginId;
       const specBytes = new Uint8Array(msg.specBuffer);
       const loaded = runLoadBaselineInWasm(w, specBytes, msg.pluginId, msg.parseMs, msg.isCloudflare);
-      activeBaselineIsCloudflare = msg.isCloudflare && loaded.ok;
+      activeBaselineIsCloudflare = msg.isCloudflare && loaded.baselineLoaded;
       if (msg.isCloudflare && msg.label) {
         cloudflareLabel = msg.label;
       }
@@ -716,6 +770,7 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
       return {
         payload: {
           ok: loaded.ok,
+          baselineLoaded: loaded.baselineLoaded,
           wasmMs: loaded.wasmMs,
           nodesBuffer: loaded.nodesBuffer,
           resultBuffer: loaded.resultBuffer,
@@ -724,7 +779,6 @@ async function handleRequest(msg: WorkerRequest): Promise<{ payload: unknown; tr
         transfer: withOptionalCustomTransfer([loaded.nodesBuffer, loaded.resultBuffer], customPayload),
       };
     }
-
     case 'clearBaseline': {
       const w = await requireWasmAsync();
       activePluginIdHint = msg.pluginId;
@@ -855,6 +909,7 @@ workerScope.onmessage = (ev: MessageEvent<WorkerRequest>) => {
         workerScope.postMessage(reply);
       }
     } catch (err) {
+      resetWasmAfterTrap(err);
       const reply: WorkerResponseMessage = {
         id: msg.id,
         ok: false,
