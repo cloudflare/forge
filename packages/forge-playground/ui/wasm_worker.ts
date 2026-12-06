@@ -239,7 +239,6 @@ async function compileAndStoreWasmPlugin(
     );
   }
 
-  compiledWasmPlugins.clear();
   compiledWasmPlugins.set(wasmPluginId, {
     id: wasmPluginId,
     fileName,

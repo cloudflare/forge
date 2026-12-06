@@ -4,59 +4,40 @@ In-browser OpenAPI 3.x compiler, SDK/Cap'n Web diff explorer, Custom Plugin runn
 
 Live compilation, full-picture conflict checking, TypeScript LanguageService typecheck ("Try in TS"), and custom plugin execution run locally in the browser with no server execution or live API calls.
 
-## Generating Shareable Playground Links
+## URL Query Parameters
 
-You can link to any OpenAPI 3.x spec, Before vs. After PR diff, or partial patch using either query URLs or compressed `#s=` hash links — no build step or script required:
+You can link to any CORS-enabled OpenAPI 3.X spec, Before vs. After diff, or compiled `.wasm` Forge plugin using query parameters:
 
-- **Open a standalone OpenAPI spec:** `https://docs-host/playground/?url=https://raw.githubusercontent.com/<org>/<repo>/main/openapi.yaml`
-- **Open a Before vs. After PR diff between two OpenAPI specs:** `https://docs-host/playground/?before=https://raw.githubusercontent.com/<org>/<repo>/main/openapi.yaml&after=https://raw.githubusercontent.com/<org>/<repo>/<pr-sha>/openapi.yaml`
+- **Open a standalone OpenAPI spec:**
+  `https://docs-host/playground/?url=https://raw.githubusercontent.com/<org>/<repo>/main/openapi.yaml`
+- **Open a Before vs. After diff between two OpenAPI specs:**
+  `https://docs-host/playground/?before=https://raw.githubusercontent.com/<org>/<repo>/main/openapi.yaml&after=https://raw.githubusercontent.com/<org>/<repo>/pr-branch/openapi.yaml`
+- **Open against a custom baseline URL:**
+  `https://docs-host/playground/?baseline=https://raw.githubusercontent.com/<org>/<repo>/main/baseline.yaml`
+- **Auto-load and activate a compiled `.wasm` WIT Forge plugin on startup:**
+  `https://docs-host/playground/?plugin=/plugins/my-plugin.wasm`
+  (Same-origin paths and configured plugin IDs auto-load immediately; cross-origin `http(s)://` URLs show an explicit confirmation prompt before fetching or executing. Combines with `?url=`, `?before=&after=`, or `?baseline=`.)
 
-Or run `encode-link.mjs` from CI or locally to generate a compact PR comment link (embedding minimal semantic OpenAPI deltas directly in the `#s=` URL fragment, with automatic fallback to `?before=&after=` for large specs):
+## Host Configuration (`playground.config.json`)
 
-```bash
-# Standalone OpenAPI spec -> #s= link
-pnpm --filter forge-playground encode-link -- --spec ./openapi.yaml
+Self-hosted deployments can serve an optional same-origin `playground.config.json` alongside the playground assets to register trusted same-origin `.wasm` WIT plugins as first-class generator tabs without modifying the playground codebase:
 
-# Before vs. After PR diff -> #s= link (embeds baseline + minimal delta)
-pnpm --filter forge-playground encode-link -- --before ./main-openapi.yaml --after ./pr-openapi.yaml
-
-# Open directly in the interactive TypeScript SDK sandbox
-pnpm --filter forge-playground encode-link -- --spec ./openapi.yaml --plugin 0 --view try-ts
-
-# Automatic fallback to ?before=&after= when compressed #s= exceeds 48,000 chars
-pnpm --filter forge-playground encode-link -- \
-  --before ./main-openapi.yaml --after ./pr-openapi.yaml \
-  --before-url "https://raw.githubusercontent.com/org/repo/main/openapi.yaml" \
-  --after-url "https://raw.githubusercontent.com/org/repo/pr-branch/openapi.yaml"
+```json
+{
+  "plugins": [
+    {
+      "id": "my-cli",
+      "label": "My CLI Plugin",
+      "url": "/plugins/my-cli.wasm",
+      "default": true
+    }
+  ]
+}
 ```
 
-By default `encode-link.mjs` targets the local standalone dev server (`http://127.0.0.1:8787/`). Set `--base-url https://docs-host/playground/` (or `FORGE_PLAYGROUND_URL`) to target a deployed Playground instance.
+Only same-origin `http(s)` URLs are accepted. When a plugin sets `"default": true` and no `?plugin=` parameter overrides it, that plugin is selected on load. Configured plugins can also be referenced directly via `?plugin=<id>`.
 
-### Self-Contained Static Preview Bundle (`--embed-out`)
-
-When a spec or diff is private and too large to fit inside a URL fragment (~48 KB cap), generate a static directory containing the WASM engine, UI assets, and pre-baked `embedded-state.json`:
-
-```bash
-pnpm --filter forge-playground encode-link -- \
-  --before ./main-openapi.yaml \
-  --after ./pr-openapi.yaml \
-  --embed-out ./preview-dist
-# Deploy ./preview-dist to any static host (Cloudflare Workers Assets, GitHub Pages, S3, or any static file server)
-```
-
-### GitHub Actions PR Comment Example
-
-```yaml
-- name: Comment Forge Playground diff link
-  if: github.event_name == 'pull_request'
-  env:
-    GH_TOKEN: ${{ github.token }}
-    FORGE_PLAYGROUND_URL: https://your-docs-host/playground/
-  run: |
-    url=$(pnpm --filter forge-playground encode-link -- --before main-openapi.yaml --after pr-openapi.yaml)
-    gh pr comment "${{ github.event.pull_request.number }}" --edit-last --create-if-none \
-      --body "OpenAPI SDK diff: [Open in Forge Playground](${url})"
-```
+Remote URLs are fetched directly by the browser, so the target host must allow cross-origin requests (CORS) or be served from the same origin. For private specs or local files, upload or drag-and-drop the OpenAPI JSON/YAML or `.wasm` component directly in the UI.
 
 ## Local Development & Self-Hosting
 

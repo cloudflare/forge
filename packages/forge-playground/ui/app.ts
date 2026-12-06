@@ -21,7 +21,14 @@ import {
 } from './arena.ts';
 import { computeUnifiedDiff, toSplitDiffRows } from './diff.ts';
 import { CUSTOM_PLUGIN_PRESETS, PATCH_SCENARIOS } from './presets.ts';
-import { decodeShareHash, encodeShareHash, formatGitHubMarkdown, hasShareHash, type ShareableState } from './share.ts';
+import { formatGitHubMarkdown } from './share.ts';
+import {
+  EMPTY_PLAYGROUND_CONFIG,
+  fetchPlaygroundConfig,
+  resolvePluginQueryParam,
+  type PlaygroundConfig,
+  type PlaygroundPluginConfig,
+} from './config.ts';
 import {
   buildDefaultScratchpadCode,
   highlightCodeLine,
@@ -143,6 +150,11 @@ class PlaygroundApp {
   private wasmPluginError: string | null = null;
   private wasmPluginLoading = false;
   private wasmPluginSeq = 0;
+  private playgroundConfig: PlaygroundConfig = EMPTY_PLAYGROUND_CONFIG;
+  private activeConfigPluginId: string | null = null;
+  private readonly loadedConfigPlugins = new Map<string, LoadWasmPluginResponse>();
+  private readonly loadingConfigPlugins = new Map<string, Promise<LoadWasmPluginResponse | null>>();
+  private pendingExternalWasmUrl: { url: string; origin: string } | null = null;
   private currentResult: PlaygroundResult | null = null;
   private selectedFilePath: string | null = null;
   private viewMode: 'unified' | 'split' | 'after' | 'before' | 'try-ts' = 'after';
@@ -214,32 +226,15 @@ class PlaygroundApp {
     this.bindDomEvents();
     this.wasmWorker.setEventHandler((ev) => this.handleWorkerEvent(ev));
     // Start WASM streaming compilation in the background Worker immediately at t=0
-    // so it overlaps with URL hash decoding and IndexedDB/network baseline fetching.
+    // so it overlaps with remote spec/plugin fetching.
     void this.wasmWorker.ensureReady().catch(() => undefined);
     this.setStatus('Loading Forge WASM engine...', true);
 
     try {
-      const hasEmbeddedMarker = Boolean(
-        (window as unknown as { __FORGE_INITIAL_STATE__?: unknown }).__FORGE_INITIAL_STATE__ ||
-        document.querySelector('meta[name="forge-embedded-state"]'),
-      );
-      document.querySelector('.forge-playground-root')?.classList.toggle('embedded-preview', hasEmbeddedMarker);
-
       const urlParams = new URLSearchParams(window.location.search);
       const urlBaselineParam = urlParams.get('baseline');
-      const hasUrlOverride = Boolean(urlParams.get('url') || urlParams.get('before') || urlParams.get('after'));
-      const hadShareHash = hasShareHash(window.location.hash);
-      const decodedHashState = await decodeShareHash(window.location.hash);
-      if (hadShareHash && !decodedHashState) {
-        this.showToast('Could not load shared state from URL hash (link may be truncated or corrupted)', true);
-      }
-      const initialHashState = decodedHashState ?? (!hasUrlOverride ? await this.resolveEmbeddedInitialState() : null);
-      if (this.lifecycleAbort.signal.aborted) {
-        return;
-      }
-      if (initialHashState) {
-        this.applyShareableState(initialHashState, urlBaselineParam);
-      } else if (urlBaselineParam) {
+      const urlPluginParam = urlParams.get('plugin')?.trim() ?? '';
+      if (urlBaselineParam) {
         this.baselineMode = urlBaselineParam === 'none' ? 'none' : urlBaselineParam;
         this.syncBaselineSelectUi();
       } else {
@@ -247,83 +242,57 @@ class PlaygroundApp {
         this.viewMode = 'after';
         this.syncBaselineSelectUi();
       }
-      if (this.activePluginId === PLUGIN_CUSTOM_JS) {
-        void loadTypeScriptCompiler().catch(() => {});
+      this.playgroundConfig = await fetchPlaygroundConfig(
+        resolvePlaygroundAssetUrl('playground.config.json'),
+        window.location.href,
+        this.lifecycleAbort.signal,
+      );
+      this.renderConfigPluginTabs();
+
+      if (urlPluginParam) {
+        const resolution = resolvePluginQueryParam(urlPluginParam, window.location.href, this.playgroundConfig);
+        if (resolution.kind === 'config') {
+          await this.activateConfigPlugin(resolution.plugin.id, { skipRun: true });
+        } else if (resolution.kind === 'same-origin') {
+          this.activeConfigPluginId = null;
+          this.activePluginId = PLUGIN_CUSTOM_JS;
+          this.customPluginMode = 'wasm';
+          const wasmUrlInput = document.getElementById('wasm-plugin-url-input') as HTMLInputElement | null;
+          if (wasmUrlInput) {
+            wasmUrlInput.value = urlPluginParam;
+          }
+          await this.loadWasmPluginFromUrl(urlPluginParam, true);
+        } else if (resolution.kind === 'cross-origin') {
+          this.showExternalWasmConfirmation(resolution.url, resolution.origin);
+        } else {
+          this.activeConfigPluginId = null;
+          this.activePluginId = PLUGIN_CUSTOM_JS;
+          this.customPluginMode = 'wasm';
+          const wasmUrlInput = document.getElementById('wasm-plugin-url-input') as HTMLInputElement | null;
+          if (wasmUrlInput) {
+            wasmUrlInput.value = urlPluginParam;
+          }
+          this.wasmPluginError = resolution.message;
+          document.getElementById('custom-plugin-section')?.classList.remove('hidden');
+          this.syncCustomPluginModeUi();
+          this.renderPluginTabsAndDiffBar();
+        }
+      } else {
+        const defaultConfigPlugin = this.playgroundConfig.plugins.find((p) => p.default);
+        if (defaultConfigPlugin) {
+          await this.activateConfigPlugin(defaultConfigPlugin.id, { skipRun: true });
+        }
       }
 
-      await this.loadConfiguredBaseline(this.shouldApplyQueryUrlParams(initialHashState), Boolean(initialHashState?.j));
+      await this.loadConfiguredBaseline(true, false);
     } catch (err) {
       this.setStatus(`Initialization error: ${err instanceof Error ? err.message : String(err)}`, false, true);
       this.updateBaselineHeaderBadge();
     }
   }
-
   private clearUndoState(): void {
     this.previousPatchState = null;
     document.getElementById('btn-undo-load')?.classList.add('hidden');
-  }
-
-  private applyShareableState(state: ShareableState, urlBaselineFallback?: string | null): void {
-    this.nodeExtractSeq++;
-    this.clearUndoState();
-    this.activePluginId = state.p !== undefined ? state.p : 0;
-    this.baselineMode =
-      state.b ?? (urlBaselineFallback && urlBaselineFallback.length > 0 ? urlBaselineFallback : 'none');
-    this.customBaselineJson = state.bj ?? '';
-    this.patchJson = state.j ?? (this.baselineMode === 'none' ? STANDALONE_STARTER_SPEC : '');
-    this.targetHint = state.h ?? '';
-    this.selectedFilePath = state.f ?? null;
-    this.viewMode = state.v ?? (this.baselineMode === 'none' ? 'after' : 'unified');
-    this.autoSwitchedToAfter = false;
-    this.normalizeViewModeForPlugin();
-    this.changedFilesOnly = state.d ?? this.baselineMode !== 'none';
-    this.syncInputsFromState();
-  }
-
-  private async resolveEmbeddedInitialState(): Promise<ShareableState | null> {
-    const winState = (window as unknown as { __FORGE_INITIAL_STATE__?: Record<string, unknown> })
-      .__FORGE_INITIAL_STATE__;
-    let raw: Record<string, unknown> | null = winState && typeof winState === 'object' ? winState : null;
-    if (!raw && document.querySelector('meta[name="forge-embedded-state"]')) {
-      try {
-        const resp = await fetch(resolvePlaygroundAssetUrl('embedded-state.json'));
-        if (resp.ok) {
-          const parsed = (await resp.json()) as unknown;
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            raw = parsed as Record<string, unknown>;
-          }
-        }
-      } catch {
-        return null;
-      }
-    }
-    if (!raw) {
-      return null;
-    }
-    const patchVal = raw.patchJson ?? raw.j;
-    const patchJson =
-      typeof patchVal === 'string'
-        ? patchVal
-        : patchVal && typeof patchVal === 'object'
-          ? JSON.stringify(patchVal, null, 2)
-          : '';
-    if (!patchJson.trim()) {
-      return null;
-    }
-    const hintVal = raw.hint ?? raw.h;
-    return {
-      p: typeof raw.p === 'number' ? raw.p : 0,
-      b: typeof raw.b === 'string' ? raw.b : undefined,
-      bj: typeof raw.bj === 'string' ? raw.bj : undefined,
-      j: patchJson,
-      h: typeof hintVal === 'string' ? hintVal : undefined,
-      f: typeof raw.f === 'string' ? raw.f : undefined,
-      v:
-        raw.v === 'unified' || raw.v === 'split' || raw.v === 'after' || raw.v === 'before' || raw.v === 'try-ts'
-          ? raw.v
-          : 'unified',
-      d: typeof raw.d === 'boolean' ? raw.d : undefined,
-    };
   }
 
   private extractSpecTitle(doc: Record<string, unknown>): string {
@@ -371,21 +340,6 @@ class PlaygroundApp {
     this.baselineLabel = title ? `Custom Baseline (${title})` : `Custom Baseline (${this.baselineMode})`;
     const fetchMs = Math.round(performance.now() - t0);
     return this.loadBaselineBytes(utf8Encoder.encode(normalized), fetchMs, true, seq);
-  }
-
-  private shouldApplyQueryUrlParams(state: ShareableState | null): boolean {
-    if (!state) {
-      return true;
-    }
-    const urlParams = new URLSearchParams(window.location.search);
-    const hasBeforeAfter = Boolean(urlParams.get('before') && (urlParams.get('after') ?? urlParams.get('url')));
-    if (hasBeforeAfter && state.b === 'inline' && !state.bj) {
-      return true;
-    }
-    if (state.j || state.bj) {
-      return false;
-    }
-    return Boolean(hasBeforeAfter || urlParams.get('after') || urlParams.get('url'));
   }
 
   private async loadConfiguredBaseline(
@@ -1362,7 +1316,7 @@ class PlaygroundApp {
   private formatRemoteFetchError(err: unknown): string {
     const msg = err instanceof Error ? err.message : String(err);
     if (/failed to fetch|networkerror|load failed|cors/i.test(msg)) {
-      return `${msg} (browser blocked cross-origin request due to CORS or private-repo auth; upload/paste the OpenAPI spec directly or use an inline #s= link)`;
+      return `${msg} (browser blocked cross-origin request due to CORS or private-repo auth; upload or paste the OpenAPI spec directly)`;
     }
     return msg;
   }
@@ -1437,7 +1391,188 @@ class PlaygroundApp {
     this.showToast(`Auto-detected & patched ${sourceLabel} into baseline`);
   }
 
+  private getActiveConfigPlugin(): PlaygroundPluginConfig | null {
+    if (!this.activeConfigPluginId) {
+      return null;
+    }
+    return this.playgroundConfig.plugins.find((p) => p.id === this.activeConfigPluginId) ?? null;
+  }
+
+  private isCustomPanelActive(): boolean {
+    return this.activePluginId === PLUGIN_CUSTOM_JS && this.activeConfigPluginId === null;
+  }
+
+  private renderConfigPluginTabs(): void {
+    const tabsBar = document.querySelector<HTMLElement>('.plugin-tabs');
+    if (!tabsBar) {
+      return;
+    }
+    tabsBar.querySelectorAll<HTMLButtonElement>('.plugin-tab[data-config-plugin-id]').forEach((el) => {
+      el.remove();
+    });
+    const customTab = tabsBar.querySelector<HTMLButtonElement>(`.plugin-tab[data-plugin="${PLUGIN_CUSTOM_JS}"]`);
+    for (const plugin of this.playgroundConfig.plugins) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'plugin-tab';
+      btn.dataset.configPluginId = plugin.id;
+      btn.textContent = plugin.label;
+      btn.addEventListener('click', () => {
+        void this.activateConfigPlugin(plugin.id);
+      });
+      if (customTab) {
+        tabsBar.insertBefore(btn, customTab);
+      } else {
+        tabsBar.appendChild(btn);
+      }
+    }
+    this.renderPluginTabsAndDiffBar();
+  }
+
+  private async ensureConfigPluginLoaded(plugin: PlaygroundPluginConfig): Promise<LoadWasmPluginResponse | null> {
+    const existing = this.loadedConfigPlugins.get(plugin.id);
+    if (existing) {
+      return existing;
+    }
+    const inflight = this.loadingConfigPlugins.get(plugin.id);
+    if (inflight) {
+      return await inflight;
+    }
+    const promise = (async (): Promise<LoadWasmPluginResponse | null> => {
+      const parsed = new URL(plugin.url, window.location.href);
+      const fileName = parsed.pathname.split('/').filter(Boolean).pop() || `${plugin.id}.wasm`;
+      this.setStatus(`Loading ${plugin.label} plugin...`, true);
+      try {
+        const resp = await fetch(parsed.href, {
+          signal: this.lifecycleAbort.signal,
+          credentials: 'same-origin',
+        });
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status} (${resp.statusText || 'Fetch failed'})`);
+        }
+        const buf = await resp.arrayBuffer();
+        if (this.lifecycleAbort.signal.aborted) {
+          return null;
+        }
+        this.setStatus(`Transpiling ${plugin.label} plugin...`, true);
+        const loaded = await this.wasmWorker.loadWasmPlugin({
+          wasmPluginId: `config-${plugin.id}`,
+          wasmBytes: new Uint8Array(buf),
+          fileName,
+        });
+        if (this.lifecycleAbort.signal.aborted) {
+          return null;
+        }
+        this.loadedConfigPlugins.set(plugin.id, loaded);
+        return loaded;
+      } catch (err) {
+        if (this.lifecycleAbort.signal.aborted) {
+          return null;
+        }
+        const msg = err instanceof Error ? err.message : String(err);
+        this.setStatus(`Failed to load ${plugin.label}`, false);
+        this.showToast(`Failed to load ${plugin.label} plugin: ${msg}`);
+        return null;
+      } finally {
+        this.loadingConfigPlugins.delete(plugin.id);
+      }
+    })();
+    this.loadingConfigPlugins.set(plugin.id, promise);
+    return await promise;
+  }
+
+  private async activateConfigPlugin(pluginId: string, opts?: { skipRun?: boolean }): Promise<void> {
+    const plugin = this.playgroundConfig.plugins.find((p) => p.id === pluginId);
+    if (!plugin) {
+      return;
+    }
+    this.clearExternalWasmConfirmation();
+    this.activeConfigPluginId = plugin.id;
+    this.activePluginId = PLUGIN_CUSTOM_JS;
+    this.normalizeViewModeForPlugin();
+    document.getElementById('custom-plugin-section')?.classList.add('hidden');
+    this.renderPluginTabsAndDiffBar();
+
+    const loaded = await this.ensureConfigPluginLoaded(plugin);
+    if (!loaded || this.activeConfigPluginId !== plugin.id || this.lifecycleAbort.signal.aborted) {
+      return;
+    }
+    if (!opts?.skipRun) {
+      await this.runCurrentPatchAsync(false);
+    }
+  }
+
+  private showExternalWasmConfirmation(url: string, origin: string): void {
+    this.activeConfigPluginId = null;
+    this.activePluginId = PLUGIN_CUSTOM_JS;
+    this.customPluginMode = 'wasm';
+    this.pendingExternalWasmUrl = { url, origin };
+    this.wasmPluginError = null;
+    this.normalizeViewModeForPlugin();
+    const wasmUrlInput = document.getElementById('wasm-plugin-url-input') as HTMLInputElement | null;
+    if (wasmUrlInput) {
+      wasmUrlInput.value = url;
+    }
+    document.getElementById('custom-plugin-section')?.classList.remove('hidden');
+    this.syncCustomPluginModeUi();
+    this.renderPluginTabsAndDiffBar();
+  }
+
+  private clearExternalWasmConfirmation(): void {
+    if (!this.pendingExternalWasmUrl) {
+      return;
+    }
+    this.pendingExternalWasmUrl = null;
+    this.syncCustomPluginModeUi();
+  }
+
+  private async confirmExternalWasmUrl(): Promise<void> {
+    const pending = this.pendingExternalWasmUrl;
+    if (!pending) {
+      return;
+    }
+    this.pendingExternalWasmUrl = null;
+    this.syncCustomPluginModeUi();
+    await this.loadWasmPluginFromUrl(pending.url, false);
+  }
+
+  private async cancelExternalWasmUrl(): Promise<void> {
+    this.pendingExternalWasmUrl = null;
+    this.wasmPluginError = null;
+    const wasmUrlInput = document.getElementById('wasm-plugin-url-input') as HTMLInputElement | null;
+    if (wasmUrlInput) {
+      wasmUrlInput.value = '';
+    }
+    const nextUrl = new URL(window.location.href);
+    if (nextUrl.searchParams.has('plugin')) {
+      nextUrl.searchParams.delete('plugin');
+      window.history.replaceState(null, '', nextUrl.toString());
+    }
+    this.syncCustomPluginModeUi();
+    const defaultConfigPlugin = this.playgroundConfig.plugins.find((p) => p.default);
+    if (defaultConfigPlugin) {
+      await this.activateConfigPlugin(defaultConfigPlugin.id);
+      return;
+    }
+    this.activeConfigPluginId = null;
+    this.activePluginId = 0;
+    this.normalizeViewModeForPlugin();
+    document.getElementById('custom-plugin-section')?.classList.add('hidden');
+    this.renderPluginTabsAndDiffBar();
+    await this.runCurrentPatchAsync(false);
+  }
+
   private getPreparedCustomPlugin(): WorkerCustomPluginSpec | undefined {
+    if (this.activeConfigPluginId !== null) {
+      const loaded = this.loadedConfigPlugins.get(this.activeConfigPluginId);
+      if (!loaded) {
+        return undefined;
+      }
+      return {
+        kind: 'wasm',
+        wasmPluginId: loaded.wasmPluginId,
+      };
+    }
     if (this.customPluginMode === 'wasm') {
       if (!this.loadedWasmPlugin) {
         return undefined;
@@ -1447,18 +1582,19 @@ class PlaygroundApp {
         wasmPluginId: this.loadedWasmPlugin.wasmPluginId,
       };
     }
-    const usedTs = Boolean((globalThis as Record<string, unknown>).__forgeTs);
+    const forgeTs = (globalThis as Record<string, unknown>).__forgeTs;
+    const hasTs = Boolean(forgeTs);
     if (
       this.cachedPreparedCustomPlugin &&
       this.cachedPreparedCustomPlugin.code === this.customPluginCode &&
-      this.cachedPreparedCustomPlugin.usedTs === usedTs
+      this.cachedPreparedCustomPlugin.usedTs === hasTs
     ) {
       return this.cachedPreparedCustomPlugin.prepared;
     }
     const prepared = prepareCustomPluginForWorker(this.customPluginCode);
     this.cachedPreparedCustomPlugin = {
       code: this.customPluginCode,
-      usedTs,
+      usedTs: hasTs,
       prepared,
     };
     return prepared;
@@ -1534,18 +1670,35 @@ class PlaygroundApp {
         errEl.classList.add('hidden');
       }
     }
+    const confirmEl = document.getElementById('wasm-plugin-confirm');
+    const confirmOriginEl = document.getElementById('wasm-plugin-confirm-origin');
+    const confirmUrlEl = document.getElementById('wasm-plugin-confirm-url');
+    if (confirmEl) {
+      confirmEl.classList.toggle('hidden', !this.pendingExternalWasmUrl);
+    }
+    if (confirmOriginEl) {
+      confirmOriginEl.textContent = this.pendingExternalWasmUrl?.origin ?? '';
+    }
+    if (confirmUrlEl) {
+      confirmUrlEl.textContent = this.pendingExternalWasmUrl?.url ?? '';
+    }
   }
 
-  private async loadWasmPluginBytes(bytes: Uint8Array, fileName: string, ownBuffer = false): Promise<void> {
+  private async loadWasmPluginBytes(
+    bytes: Uint8Array,
+    fileName: string,
+    ownBuffer = false,
+    skipRun = false,
+  ): Promise<boolean> {
     const loadSeq = ++this.wasmPluginSeq;
+    this.pendingExternalWasmUrl = null;
+    this.activeConfigPluginId = null;
     this.wasmPluginLoading = true;
     this.wasmPluginError = null;
     this.activePluginId = PLUGIN_CUSTOM_JS;
     this.customPluginMode = 'wasm';
     this.normalizeViewModeForPlugin();
     document.getElementById('custom-plugin-section')?.classList.remove('hidden');
-    this.renderPluginTabsAndDiffBar();
-    this.syncCustomPluginModeUi();
     this.setStatus(`Transpiling WIT Component ${fileName} in browser...`, true);
     const previousId = this.loadedWasmPlugin?.wasmPluginId;
     const nextId = `wasm-plugin-${loadSeq}-${Date.now()}`;
@@ -1558,7 +1711,7 @@ class PlaygroundApp {
       });
       if (this.lifecycleAbort.signal.aborted || loadSeq !== this.wasmPluginSeq) {
         void this.wasmWorker.unloadWasmPlugin(nextId).catch(() => undefined);
-        return;
+        return false;
       }
       if (previousId) {
         void this.wasmWorker.unloadWasmPlugin(previousId).catch(() => undefined);
@@ -1566,17 +1719,21 @@ class PlaygroundApp {
       this.loadedWasmPlugin = loaded;
       this.wasmPluginError = null;
       this.syncCustomPluginModeUi();
-      await this.runCurrentPatchAsync();
+      if (!skipRun) {
+        await this.runCurrentPatchAsync();
+      }
       this.showToast(`Loaded .wasm plugin ${fileName} (${(loaded.byteLength / 1024).toFixed(1)} KB)`);
+      return true;
     } catch (err) {
       if (this.lifecycleAbort.signal.aborted || loadSeq !== this.wasmPluginSeq) {
-        return;
+        return false;
       }
       const msg = err instanceof Error ? err.message : String(err);
       this.wasmPluginError = msg;
       this.syncCustomPluginModeUi();
       this.setStatus('', false);
       this.showToast(`Failed to load ${fileName}`, true);
+      return false;
     } finally {
       if (loadSeq === this.wasmPluginSeq) {
         this.wasmPluginLoading = false;
@@ -1588,13 +1745,18 @@ class PlaygroundApp {
     const buf = await file.arrayBuffer();
     await this.loadWasmPluginBytes(new Uint8Array(buf), file.name, true);
   }
-
-  private async loadWasmPluginFromUrl(rawUrl: string): Promise<void> {
+  private async loadWasmPluginFromUrl(rawUrl: string, skipRun = false): Promise<boolean> {
     const trimmed = rawUrl.trim();
+    this.pendingExternalWasmUrl = null;
+    this.activeConfigPluginId = null;
+    this.activePluginId = PLUGIN_CUSTOM_JS;
+    this.customPluginMode = 'wasm';
+    this.normalizeViewModeForPlugin();
+    document.getElementById('custom-plugin-section')?.classList.remove('hidden');
     if (!trimmed) {
-      this.wasmPluginError = 'Enter a CORS-enabled .wasm component URL.';
+      this.wasmPluginError = 'Enter a CORS-enabled .wasm component URL or relative path.';
       this.syncCustomPluginModeUi();
-      return;
+      return false;
     }
     let parsed: URL;
     try {
@@ -1602,30 +1764,46 @@ class PlaygroundApp {
     } catch {
       this.wasmPluginError = `Invalid URL: ${trimmed}`;
       this.syncCustomPluginModeUi();
-      return;
+      return false;
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      this.wasmPluginError = 'Only http:// and https:// URLs are supported for .wasm plugins.';
+      this.wasmPluginError = 'Only http:// and https:// URLs or relative paths are supported for .wasm plugins.';
       this.syncCustomPluginModeUi();
-      return;
+      return false;
     }
     const nameFromPath = parsed.pathname.split('/').filter(Boolean).pop() || 'plugin.wasm';
     this.wasmPluginError = null;
     this.syncCustomPluginModeUi();
     this.setStatus(`Fetching ${nameFromPath}...`, true);
     try {
-      const resp = await fetch(parsed.href);
+      const resp = await fetch(parsed.href, { signal: this.lifecycleAbort.signal });
+      if (this.lifecycleAbort.signal.aborted) {
+        return false;
+      }
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status} (${resp.statusText || 'request failed'})`);
       }
       const buf = await resp.arrayBuffer();
-      await this.loadWasmPluginBytes(new Uint8Array(buf), nameFromPath, true);
+      if (this.lifecycleAbort.signal.aborted) {
+        return false;
+      }
+      const ok = await this.loadWasmPluginBytes(new Uint8Array(buf), nameFromPath, true, skipRun);
+      if (ok && !skipRun) {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set('plugin', trimmed);
+        window.history.replaceState(null, '', nextUrl.toString());
+      }
+      return ok;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      if (this.lifecycleAbort.signal.aborted) {
+        return false;
+      }
+      const msg = this.formatRemoteFetchError(err);
       this.wasmPluginError = `Could not fetch ${parsed.href}: ${msg}`;
       this.syncCustomPluginModeUi();
       this.setStatus('', false);
       this.showToast(`Could not load .wasm URL`, true);
+      return false;
     }
   }
 
@@ -1635,6 +1813,11 @@ class PlaygroundApp {
     this.loadedWasmPlugin = null;
     this.wasmPluginError = null;
     this.syncCustomPluginModeUi();
+    const nextUrl = new URL(window.location.href);
+    if (nextUrl.searchParams.has('plugin')) {
+      nextUrl.searchParams.delete('plugin');
+      window.history.replaceState(null, '', nextUrl.toString());
+    }
     if (prevId) {
       await this.wasmWorker.unloadWasmPlugin(prevId).catch(() => undefined);
     }
@@ -2014,7 +2197,7 @@ class PlaygroundApp {
     }
     const customSection = document.getElementById('custom-plugin-section');
     if (customSection) {
-      customSection.classList.toggle('hidden', this.activePluginId !== PLUGIN_CUSTOM_JS);
+      customSection.classList.toggle('hidden', !this.isCustomPanelActive());
     }
     this.syncCustomPluginModeUi();
     this.syncBaselineSelectUi();
@@ -2312,39 +2495,6 @@ class PlaygroundApp {
       bindFileDropTarget(document.getElementById('upload-json-label'));
       bindFileDropTarget(document.querySelector<HTMLElement>('.left-pane'), patchEditor);
     }
-
-    // Support in-tab hash changes (pasting a new #s=... URL or browser Back/Forward across share links)
-    window.addEventListener(
-      'hashchange',
-      () => {
-        void (async () => {
-          if (this.lifecycleAbort.signal.aborted) {
-            return;
-          }
-          const urlParams = new URLSearchParams(window.location.search);
-          const urlBaselineParam = urlParams.get('baseline');
-          const hadShareHash = hasShareHash(window.location.hash);
-          const hashState = await decodeShareHash(window.location.hash);
-          if (!hashState) {
-            if (hadShareHash) {
-              this.showToast('Could not load shared state from URL hash (link may be truncated or corrupted)', true);
-            }
-            return;
-          }
-          this.applyShareableState(hashState, urlBaselineParam);
-          if (this.activePluginId === PLUGIN_CUSTOM_JS) {
-            await loadTypeScriptCompiler().catch(() => undefined);
-          }
-          try {
-            await this.loadConfiguredBaseline(this.shouldApplyQueryUrlParams(hashState), Boolean(hashState.j));
-          } catch (err) {
-            this.showToast(`Could not load shared state: ${err instanceof Error ? err.message : String(err)}`, true);
-            this.updateBaselineHeaderBadge();
-          }
-        })();
-      },
-      { signal: this.lifecycleAbort.signal },
-    );
 
     // Inline Quick-Search / Jump Bar in the OpenAPI JSON editor header
     const quickSearchInput = document.getElementById('quick-node-search') as HTMLInputElement | null;
@@ -2703,17 +2853,22 @@ class PlaygroundApp {
       });
     }
 
-    // Primary plugin tabs (`cf` CLI & TypeScript SDK) + More Targets select
-    const activatePlugin = (pid: number) => {
+    // Primary plugin tabs
+    const activatePlugin = (pid: number): void => {
+      this.activeConfigPluginId = null;
       this.activePluginId = pid;
+      if (pid !== PLUGIN_CUSTOM_JS) {
+        this.clearExternalWasmConfirmation();
+      }
       this.normalizeViewModeForPlugin();
       const customSection = document.getElementById('custom-plugin-section');
       if (customSection) {
-        customSection.classList.toggle('hidden', pid !== PLUGIN_CUSTOM_JS);
-        this.updateEditorLineNumbers('custom-plugin-editor', 'custom-plugin-gutter');
+        customSection.classList.toggle('hidden', !this.isCustomPanelActive());
+        if (this.isCustomPanelActive()) {
+          this.updateEditorLineNumbers('custom-plugin-editor', 'custom-plugin-gutter');
+          this.syncCustomPluginModeUi();
+        }
       }
-      this.renderPluginTabsAndDiffBar();
-      this.syncCustomPluginModeUi();
       if (
         pid === PLUGIN_CUSTOM_JS &&
         this.customPluginMode === 'ts' &&
@@ -2897,6 +3052,12 @@ class PlaygroundApp {
     document.getElementById('btn-clear-wasm-plugin')?.addEventListener('click', () => {
       void this.clearWasmPlugin();
     });
+    document.getElementById('btn-confirm-wasm-url')?.addEventListener('click', () => {
+      void this.confirmExternalWasmUrl();
+    });
+    document.getElementById('btn-cancel-wasm-url')?.addEventListener('click', () => {
+      void this.cancelExternalWasmUrl();
+    });
 
     // Unified JSON/YAML upload (auto-detects full spec vs. service bundle / schema / path patch)
     const uploadJsonInput = document.getElementById('upload-json-input') as HTMLInputElement | null;
@@ -3044,60 +3205,25 @@ class PlaygroundApp {
       }
     });
 
-    // Share URL & Copy GitHub Markdown buttons
-    document.getElementById('btn-share-url')?.addEventListener('click', async () => {
-      const { url, omittedLargeBaseline, omittedCustomPluginCode } = await this.buildShareUrl();
-      if (!omittedLargeBaseline) {
-        window.history.replaceState(null, '', url);
-      }
-      if (!(await this.copyTextToClipboard(url))) {
-        return;
-      }
-      const notes: string[] = [];
-      if (omittedLargeBaseline) {
-        notes.push(
-          'custom baseline exceeds 48 KB compressed limit and was omitted; use ?baseline=<url> or encode-link.mjs --embed-out to share large baselines',
-        );
-      }
-      if (omittedCustomPluginCode) {
-        notes.push('custom plugin code is kept local and omitted from shared URLs');
-      }
-      if (notes.length > 0) {
-        this.showToast(`Copied Share URL (${url.length.toLocaleString()} chars) -- ${notes.join('; ')}`, true);
-      } else {
-        this.showToast(`Copied compressed Share URL (${url.length.toLocaleString()} chars)`);
-      }
-    });
+    // Copy GitHub Markdown summary button
     document.getElementById('btn-copy-markdown')?.addEventListener('click', async () => {
       if (!this.currentResult) {
         return;
       }
-      const { url, omittedLargeBaseline, omittedCustomPluginCode } = await this.buildShareUrl();
-      if (!omittedLargeBaseline) {
-        window.history.replaceState(null, '', url);
-      }
+      const shareUrl = new URL(window.location.href);
+      shareUrl.hash = '';
       const selectedFile = this.currentResult.files.find((f) => f.path === this.selectedFilePath) ?? null;
       const md = formatGitHubMarkdown({
-        shareUrl: url,
+        shareUrl: shareUrl.href,
         pluginId: this.activePluginId,
+        pluginLabel: this.getActiveConfigPlugin()?.label,
         result: this.currentResult,
         selectedFile,
       });
       if (!(await this.copyTextToClipboard(md))) {
         return;
       }
-      const notes: string[] = [];
-      if (omittedLargeBaseline) {
-        notes.push('custom baseline exceeds 48 KB compressed limit and was omitted from share link');
-      }
-      if (omittedCustomPluginCode) {
-        notes.push('custom plugin code omitted from share link');
-      }
-      if (notes.length > 0) {
-        this.showToast(`Copied Markdown (${md.length.toLocaleString()} chars) -- ${notes.join('; ')}`, true);
-      } else {
-        this.showToast(`Copied GitHub PR/Issue Markdown (${md.length.toLocaleString()} chars)`);
-      }
+      this.showToast(`Copied Markdown summary (${md.length.toLocaleString()} chars)`);
     });
 
     // Baseline Node / Service Bundle Explorer Modal
@@ -3173,81 +3299,6 @@ class PlaygroundApp {
     }
     this.showToast('Clipboard write blocked by browser — copy manually from the address bar or editor', true);
     return false;
-  }
-  private async buildShareUrl(): Promise<{
-    url: string;
-    omittedLargeBaseline: boolean;
-    omittedCustomPluginCode: boolean;
-  }> {
-    const MAX_SHARE_URL_LENGTH = 48_000;
-    const hasInlineBaseline = this.baselineMode === 'inline' && Boolean(this.customBaselineJson);
-    const shareUrl = new URL(window.location.href);
-    const hasQueryBeforeAfter = Boolean(
-      shareUrl.searchParams.get('before') && (shareUrl.searchParams.get('after') ?? shareUrl.searchParams.get('url')),
-    );
-    const buildCandidateUrl = async (
-      encodedBaseline: ShareableState['b'],
-      bj: string | undefined,
-      j: string | undefined,
-      keepBeforeAfter: boolean,
-    ): Promise<string> => {
-      const candidateUrl = new URL(window.location.href);
-      const hash = await encodeShareHash({
-        p: this.activePluginId,
-        b: encodedBaseline,
-        bj,
-        j,
-        h: this.targetHint || undefined,
-        f: this.selectedFilePath || undefined,
-        v: this.viewMode,
-        d: this.changedFilesOnly || undefined,
-      });
-      candidateUrl.hash = hash;
-      if (!keepBeforeAfter) {
-        candidateUrl.searchParams.delete('baseline');
-        candidateUrl.searchParams.delete('before');
-        candidateUrl.searchParams.delete('after');
-        candidateUrl.searchParams.delete('url');
-      }
-      return candidateUrl.href;
-    };
-    let url: string;
-    let omittedLargeBaseline = false;
-    if (hasInlineBaseline) {
-      const withInline = await buildCandidateUrl('inline', this.customBaselineJson, this.patchJson, false);
-      if (withInline.length <= MAX_SHARE_URL_LENGTH) {
-        url = withInline;
-      } else {
-        omittedLargeBaseline = true;
-        if (hasQueryBeforeAfter) {
-          url = await buildCandidateUrl('inline', undefined, '', true);
-        } else {
-          let patchIsStandalone = false;
-          try {
-            const trimmed = this.patchJson.trim();
-            if (trimmed) {
-              patchIsStandalone = this.isStandaloneOpenApiSpec(this.parseJsonOrYamlObject(trimmed));
-            }
-          } catch {
-            patchIsStandalone = false;
-          }
-          url = await buildCandidateUrl(
-            patchIsStandalone ? 'none' : undefined,
-            undefined,
-            patchIsStandalone ? this.patchJson : undefined,
-            false,
-          );
-        }
-      }
-    } else {
-      const encodedBaseline = this.baselineMode !== 'none' ? this.baselineMode : undefined;
-      url = await buildCandidateUrl(encodedBaseline, undefined, this.patchJson, false);
-    }
-    return {
-      url,
-      omittedLargeBaseline,
-      omittedCustomPluginCode: this.activePluginId === PLUGIN_CUSTOM_JS,
-    };
   }
   private openNodeModal(): void {
     const modal = document.getElementById('node-modal-backdrop');
@@ -4277,14 +4328,20 @@ class PlaygroundApp {
       this.viewMode = this.currentResult && !this.currentResult.patchedIntoBaseline ? 'after' : 'unified';
     }
   }
+
   private renderPluginTabsAndDiffBar(): void {
     document.querySelectorAll<HTMLButtonElement>('.plugin-tab').forEach((tab) => {
-      const pid = Number(tab.dataset.plugin ?? '0');
-      tab.classList.toggle('active', pid === this.activePluginId);
+      if (tab.dataset.configPluginId) {
+        tab.classList.toggle('active', this.activeConfigPluginId === tab.dataset.configPluginId);
+      } else {
+        const pid = Number(tab.dataset.plugin ?? '0');
+        tab.classList.toggle('active', this.activeConfigPluginId === null && pid === this.activePluginId);
+      }
     });
+
     const tryBtn = document.getElementById('btn-try-mode') as HTMLButtonElement | null;
     if (tryBtn) {
-      if (this.activePluginId === 0) {
+      if (this.activeConfigPluginId === null && this.activePluginId === 0) {
         tryBtn.classList.remove('hidden');
         tryBtn.dataset.mode = 'try-ts';
         tryBtn.innerHTML = '&#9889; Try in TS';
@@ -4419,7 +4476,7 @@ class PlaygroundApp {
     }
 
     const files = this.getFilteredFiles();
-    const contextKey = `${this.activePluginId}|${this.changedFilesOnly}|${this.fileFilterQuery.trim().toLowerCase()}|${files.length}`;
+    const contextKey = `${this.activePluginId}|${this.activeConfigPluginId ?? ''}|${this.changedFilesOnly}|${this.fileFilterQuery.trim().toLowerCase()}|${files.length}`;
     if (contextKey !== this.fileTreeLastContextKey) {
       this.fileTreeLastContextKey = contextKey;
       this.fileTreeVisibleLimit = 300;

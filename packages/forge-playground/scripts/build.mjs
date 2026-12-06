@@ -4,7 +4,17 @@
 // 2. Bundles `packages/forge-playground/ui/app.ts` with esbuild (wiring `forge:plugin/forge@0.6.0` to `arena_host.ts`)
 // 3. Emits static playground assets (+ optional Cloudflare Worker bundle) into `dist/` and syncs to `packages/docs/public/playground/`
 import { execFileSync, execSync } from 'node:child_process';
-import { copyFileSync, createReadStream, existsSync, mkdirSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  watch,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, extname, join, resolve, sep } from 'node:path';
@@ -211,11 +221,8 @@ async function buildUi() {
     sourcemap: false,
     outfile: join(distDir, 'style.css'),
   });
+  writeFileSync(join(distDir, 'playground.config.json'), '{\n  "plugins": []\n}\n');
   rmSync(join(distDir, 'openapi.baseline.json.gz'), { force: true });
-  const embeddedStatePath = join(distDir, 'embedded-state.json');
-  if (existsSync(embeddedStatePath) && process.env.FORGE_KEEP_EMBED !== '1') {
-    rmSync(embeddedStatePath, { force: true });
-  }
 }
 
 function writeCloudflareBuildOutput() {
@@ -264,7 +271,7 @@ function writeCloudflareBuildOutput() {
     'js-component-bindgen-component.core2.wasm',
     'style.css',
     'forge_web_wasm.wasm',
-    'embedded-state.json',
+    'playground.config.json',
   ]) {
     const src = join(distDir, name);
     if (existsSync(src)) {
@@ -277,7 +284,6 @@ function syncDocsPublicAssets() {
   mkdirSync(docsPlaygroundDir, { recursive: true });
   rmSync(join(docsPlaygroundDir, 'index.html'), { force: true });
   rmSync(join(docsPlaygroundDir, 'openapi.baseline.json.gz'), { force: true });
-  rmSync(join(docsPlaygroundDir, 'openapi_baseline.json.gz'), { force: true });
   for (const name of [
     'app.js',
     'wasm-worker.js',
@@ -287,6 +293,7 @@ function syncDocsPublicAssets() {
     'js-component-bindgen-component.core2.wasm',
     'style.css',
     'forge_web_wasm.wasm',
+    'playground.config.json',
   ]) {
     const src = join(distDir, name);
     if (existsSync(src)) {

@@ -14,16 +14,13 @@
         <div class="brand">
           <span class="brand-logo">forge</span>
           <span class="brand-sub">playground</span>
+          <span class="brand-title">Forge Playground</span>
         </div>
-        <span class="embedded-preview-pill" title="Viewing an embedded pull/merge request OpenAPI preview"
-          >PR Preview</span
-        >
         <select
           id="baseline-mode-select"
-          class="preset-select standalone-only"
+          class="preset-select"
           title="Choose the active OpenAPI baseline (Standalone / No Baseline, Custom URL, or Inline Before/After)"
         >
-          <option value="none">Baseline: None (Standalone Spec)</option>
           <option value="custom-url">Baseline: Custom URL...</option>
           <option value="inline" hidden>Baseline: Inline Before/After</option>
         </select>
@@ -37,8 +34,8 @@
         </button>
         <label
           id="upload-json-label"
-          class="btn standalone-only"
-          title="Upload or drop any OpenAPI 3.x JSON or YAML spec or partial patch"
+          class="btn"
+          title="Upload or drop any OpenAPI 3.X JSON/YAML spec, service bundle, or schema/path patch"
         >
           Upload Spec
           <input
@@ -48,11 +45,10 @@
             hidden
           />
         </label>
-        <form id="load-url-form" class="url-load-form standalone-only">
+        <form id="load-url-form" class="url-load-form">
           <input
             id="load-url-input"
             class="url-load-input"
-            type="url"
             placeholder="https://example.com/openapi.json"
             title="Load any OpenAPI spec or service bundle / patch JSON from a URL (?url=...)"
           />
@@ -60,28 +56,17 @@
         </form>
         <select
           id="example-select"
-          class="preset-select standalone-only"
+          class="preset-select"
           aria-label="Load an example patch or bundle"
-          title="Load a sample schema patch, service bundle, conflict check, or model-hoisting example"
-        >
-          <option value="">Examples...</option>
-        </select>
+          title="Load a sample schema patch, service bundle, conflict check, or model-hoist scenario"
+        ></select>
       </div>
       <div class="topbar-right">
-        <div id="status-banner" class="status-banner hidden"></div>
-        <button
-          id="btn-share-url"
-          class="btn ghost-btn"
-          type="button"
-          title="Compress current patch, plugin, and selected file into a shareable URL (#s=...)"
-        >
-          Share URL
-        </button>
         <button
           id="btn-copy-markdown"
           class="btn accent-btn"
           type="button"
-          title="Copy formatted GitHub PR/Issue Markdown comment with diff excerpt and deep link"
+          title="Copy formatted GitHub PR/Issue Markdown summary with diff excerpt"
         >
           Copy Markdown
         </button>
@@ -256,6 +241,28 @@
               <div id="wasm-plugin-meta" class="wasm-plugin-meta"></div>
             </div>
             <div id="wasm-plugin-error" class="wasm-plugin-error hidden" role="alert"></div>
+            <div
+              id="wasm-plugin-confirm"
+              class="wasm-plugin-confirm hidden"
+              role="alertdialog"
+              aria-labelledby="wasm-plugin-confirm-title"
+            >
+              <div id="wasm-plugin-confirm-title" class="wasm-plugin-confirm-title">
+                External <code>.wasm</code> plugin requires confirmation
+              </div>
+              <div class="wasm-plugin-confirm-body">
+                This link requests a third-party WebAssembly plugin from
+                <code id="wasm-plugin-confirm-origin"></code>:
+                <div id="wasm-plugin-confirm-url" class="wasm-plugin-confirm-url"></div>
+                Only load plugins from origins you trust. It runs inside a sandboxed Web Worker on your OpenAPI spec.
+              </div>
+              <div class="wasm-plugin-confirm-actions">
+                <button id="btn-confirm-wasm-url" class="btn small-btn accent-btn" type="button">
+                  Trust &amp; Load Plugin
+                </button>
+                <button id="btn-cancel-wasm-url" class="btn small-btn" type="button">Cancel</button>
+              </div>
+            </div>
           </div>
         </div>
 

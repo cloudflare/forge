@@ -1,101 +1,7 @@
-// URL state compression (`#s=<deflate-raw+base64url>`) and GitHub PR/Issue Markdown export.
+// GitHub PR/Issue Markdown summary export for Forge Playground.
 
 import type { PlaygroundFileEntry, PlaygroundResult } from './arena.ts';
 import { formatUnifiedDiffText } from './diff.ts';
-
-export interface ShareableState {
-  /** Plugin ID: 0 = TypeScript, 1 = Cap'n Web, 2 = IR Inspector, 3 = Custom TS/JS or WASM */
-  p: number;
-  /** Baseline mode: 'none' | 'inline' | 'https://...' */
-  b?: string | undefined;
-  /** Inline custom baseline JSON when b === 'inline' */
-  bj?: string | undefined;
-  /** Replacement node / patch JSON (or standalone OpenAPI JSON when b === 'none') */
-  j?: string | undefined;
-  /** Target hint (e.g. `Pet` or `/pets/{petId}`) */
-  h?: string | undefined;
-  /** Selected file path */
-  f?: string | undefined;
-  /** Viewer mode: 'unified' | 'split' | 'after' | 'before' | 'try-ts' */
-  v?: 'unified' | 'split' | 'after' | 'before' | 'try-ts' | undefined;
-  /** Changed files only filter */
-  d?: boolean | undefined;
-}
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]!);
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function base64UrlToBytes(b64url: string): Uint8Array {
-  const b64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
-  const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
-  const binary = atob(b64 + pad);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    out[i] = binary.charCodeAt(i);
-  }
-  return out;
-}
-
-export async function encodeShareHash(state: ShareableState): Promise<string> {
-  const jsonBytes = new TextEncoder().encode(JSON.stringify(state));
-  if (typeof CompressionStream !== 'undefined') {
-    const stream = new Blob([jsonBytes as unknown as BlobPart])
-      .stream()
-      .pipeThrough(new CompressionStream('deflate-raw'));
-    const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
-    return `s=${bytesToBase64Url(compressed)}`;
-  }
-  return `u=${bytesToBase64Url(jsonBytes)}`;
-}
-
-export function hasShareHash(hash: string): boolean {
-  const clean = hash.replace(/^#/, '').trim();
-  if (!clean) {
-    return false;
-  }
-  const params = new URLSearchParams(clean);
-  return Boolean(params.get('s') || params.get('u'));
-}
-
-export async function decodeShareHash(hash: string): Promise<ShareableState | null> {
-  const clean = hash.replace(/^#/, '').trim();
-  if (!clean) {
-    return null;
-  }
-  const params = new URLSearchParams(clean);
-  const s = params.get('s');
-  if (s) {
-    try {
-      const compressed = base64UrlToBytes(s);
-      if (typeof DecompressionStream !== 'undefined') {
-        const stream = new Blob([compressed as unknown as BlobPart])
-          .stream()
-          .pipeThrough(new DecompressionStream('deflate-raw'));
-        const decompressed = await new Response(stream).text();
-        const parsed: unknown = JSON.parse(decompressed);
-        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as ShareableState) : null;
-      }
-    } catch {
-      return null;
-    }
-  }
-  const u = params.get('u');
-  if (u) {
-    try {
-      const raw = new TextDecoder().decode(base64UrlToBytes(u));
-      const parsed: unknown = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as ShareableState) : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
 
 const PLUGIN_NAMES: Record<number, string> = {
   0: 'TypeScript SDK (`--target ts`)',
@@ -116,11 +22,12 @@ function markdownFence(content: string): string {
 export function formatGitHubMarkdown(opts: {
   shareUrl: string;
   pluginId: number;
+  pluginLabel?: string | undefined;
   result: PlaygroundResult;
   selectedFile: PlaygroundFileEntry | null;
 }): string {
-  const { shareUrl, pluginId, result, selectedFile } = opts;
-  const pluginLabel = PLUGIN_NAMES[pluginId] ?? 'Forge Plugin';
+  const { shareUrl, pluginId, pluginLabel: customLabel, result, selectedFile } = opts;
+  const pluginLabel = customLabel ?? PLUGIN_NAMES[pluginId] ?? 'Forge Plugin';
   const lines: string[] = [];
 
   lines.push(`### [Forge Playground: ${result.targetSummary}](${shareUrl})`);

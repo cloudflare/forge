@@ -6,11 +6,10 @@
   "scripts": {
     "dev": "node scripts/build.mjs --serve",
     "build": "node scripts/build.mjs",
-    "encode-link": "node scripts/encode-link.mjs",
     "deploy": "pnpm run build && cf deploy --prebuilt",
     "deploy:preview": "CLOUDFLARE_PREVIEW_BUILD=true pnpm run build && cf previews deploy --prebuilt",
     "typecheck": "tsc --noEmit",
-    "test": "cargo test --manifest-path Cargo.toml"
+    "test": "node --test tests/config.test.ts && cargo test --manifest-path Cargo.toml"
   },
   "devDependencies": {
     "cf": "1.0.0-beta.27",
