@@ -23,11 +23,15 @@ import { computeUnifiedDiff, toSplitDiffRows } from './diff.ts';
 import { CUSTOM_PLUGIN_PRESETS, PATCH_SCENARIOS } from './presets.ts';
 import { formatGitHubMarkdown } from './share.ts';
 import {
+  buildAuthLoginHref,
   EMPTY_PLAYGROUND_CONFIG,
+  fetchPlaygroundAuthStatus,
   fetchPlaygroundConfig,
-  resolvePluginQueryParam,
+  isProtectedAuthUrl,
+  type PlaygroundAuthStatus,
   type PlaygroundConfig,
   type PlaygroundPluginConfig,
+  resolvePluginQueryParam,
 } from './config.ts';
 import {
   buildDefaultScratchpadCode,
@@ -151,6 +155,7 @@ class PlaygroundApp {
   private wasmPluginLoading = false;
   private wasmPluginSeq = 0;
   private playgroundConfig: PlaygroundConfig = EMPTY_PLAYGROUND_CONFIG;
+  private authStatus: PlaygroundAuthStatus = { authenticated: false };
   private activeConfigPluginId: string | null = null;
   private readonly loadedConfigPlugins = new Map<string, LoadWasmPluginResponse>();
   private readonly loadingConfigPlugins = new Map<string, Promise<LoadWasmPluginResponse | null>>();
@@ -247,8 +252,13 @@ class PlaygroundApp {
         window.location.href,
         this.lifecycleAbort.signal,
       );
+      if (this.playgroundConfig.auth) {
+        this.authStatus = await fetchPlaygroundAuthStatus(this.playgroundConfig.auth, this.lifecycleAbort.signal);
+      } else {
+        this.authStatus = { authenticated: false };
+      }
+      this.syncAuthUi();
       this.renderConfigPluginTabs();
-
       if (urlPluginParam) {
         const resolution = resolvePluginQueryParam(urlPluginParam, window.location.href, this.playgroundConfig);
         if (resolution.kind === 'config') {
@@ -325,15 +335,20 @@ class PlaygroundApp {
   private async fetchAndLoadRemoteBaseline(seq: number): Promise<boolean> {
     this.setStatus(`Loading custom baseline (${this.baselineMode})...`, true);
     const t0 = performance.now();
-    this.baselineLabel = `Custom Baseline (${this.baselineMode})`;
-    const resp = await fetch(this.baselineMode, { signal: this.lifecycleAbort.signal });
-    if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+    const resp = await fetch(this.baselineMode, {
+      signal: this.lifecycleAbort.signal,
+      credentials: 'same-origin',
+    });
+    if (resp.status === 401 && this.handleAuthRequired('Sign in to load this private baseline artifact.')) {
       return false;
     }
     if (!resp.ok) {
       throw new Error(`Could not fetch baseline from ${this.baselineMode} (${resp.status})`);
     }
     const text = await resp.text();
+    if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+      return false;
+    }
     const parsed = this.parseJsonOrYamlObject(text);
     const normalized = JSON.stringify(parsed);
     const title = this.extractSpecTitle(parsed);
@@ -354,6 +369,22 @@ class PlaygroundApp {
     const beforeParam = urlParams.get('before');
     const afterParam = urlParams.get('after') ?? urlParams.get('url');
     const explicitBaselineParam = urlParams.get('baseline');
+    const protectedStartupUrls = [
+      explicitBaselineParam && explicitBaselineParam !== 'none' && explicitBaselineParam !== 'inline'
+        ? explicitBaselineParam
+        : '',
+      beforeParam ?? '',
+      afterParam ?? '',
+    ].filter(Boolean);
+    if (
+      applyQueryUrlParams &&
+      this.playgroundConfig.auth &&
+      !this.authStatus.authenticated &&
+      protectedStartupUrls.some((u) => isProtectedAuthUrl(u, window.location.href, this.playgroundConfig.auth))
+    ) {
+      this.handleAuthRequired('Sign in to load the private OpenAPI artifacts linked in this URL.');
+      return false;
+    }
     if (
       applyQueryUrlParams &&
       (!explicitBaselineParam || (explicitBaselineParam === 'inline' && !this.customBaselineJson))
@@ -491,8 +522,14 @@ class PlaygroundApp {
     const seq = ++this.asyncLoadSeq;
     this.setStatus(`Fetching before (${beforeUrl}) and after (${afterUrl})...`, true);
     try {
-      const [bResp, aResp] = await Promise.all([fetch(beforeUrl.trim()), fetch(afterUrl.trim())]);
-      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+      const [bResp, aResp] = await Promise.all([
+        fetch(beforeUrl.trim(), { signal: this.lifecycleAbort.signal, credentials: 'same-origin' }),
+        fetch(afterUrl.trim(), { signal: this.lifecycleAbort.signal, credentials: 'same-origin' }),
+      ]);
+      if (
+        (bResp.status === 401 || aResp.status === 401) &&
+        this.handleAuthRequired('Sign in to load these private OpenAPI artifacts.')
+      ) {
         return false;
       }
       if (!bResp.ok) {
@@ -1289,12 +1326,18 @@ class PlaygroundApp {
     const seq = ++this.asyncLoadSeq;
     this.setStatus(`Fetching ${trimmed}...`, true);
     try {
-      const resp = await fetch(trimmed, { signal: this.lifecycleAbort.signal });
-      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+      const resp = await fetch(trimmed, {
+        signal: this.lifecycleAbort.signal,
+        credentials: 'same-origin',
+      });
+      if (this.lifecycleAbort.signal.aborted) {
+        return false;
+      }
+      if (resp.status === 401 && this.handleAuthRequired('Sign in to load this private OpenAPI artifact.')) {
         return false;
       }
       if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status} (${resp.statusText})`);
+        throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
       }
       const text = await resp.text();
       if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
@@ -1560,6 +1603,93 @@ class PlaygroundApp {
     document.getElementById('custom-plugin-section')?.classList.add('hidden');
     this.renderPluginTabsAndDiffBar();
     await this.runCurrentPatchAsync(false);
+  }
+
+  private getAuthProviderLabel(): string {
+    return this.playgroundConfig.auth?.label || 'host account';
+  }
+
+  private syncAuthUi(): void {
+    const controls = document.getElementById('auth-controls');
+    const userPill = document.getElementById('auth-user-pill');
+    const loginLink = document.getElementById('btn-auth-login') as HTMLAnchorElement | null;
+    const logoutBtn = document.getElementById('btn-auth-logout');
+    const auth = this.playgroundConfig.auth;
+    if (!auth) {
+      controls?.classList.add('hidden');
+      this.hideAuthPrompt();
+      return;
+    }
+    controls?.classList.remove('hidden');
+    const loginHref = buildAuthLoginHref(auth, window.location.href);
+    const providerLabel = this.getAuthProviderLabel();
+    if (loginLink) {
+      loginLink.href = loginHref;
+      loginLink.textContent = `Sign in with ${providerLabel}`;
+    }
+    if (this.authStatus.authenticated) {
+      const display = this.authStatus.user?.username
+        ? `@${this.authStatus.user.username}`
+        : this.authStatus.user?.name || `Signed in (${providerLabel})`;
+      if (userPill) {
+        userPill.textContent = display;
+        userPill.classList.remove('hidden');
+      }
+      loginLink?.classList.add('hidden');
+      if (logoutBtn) {
+        logoutBtn.classList.toggle('hidden', !auth.logoutUrl);
+      }
+      this.hideAuthPrompt();
+    } else {
+      userPill?.classList.add('hidden');
+      loginLink?.classList.remove('hidden');
+      logoutBtn?.classList.add('hidden');
+    }
+  }
+
+  private hideAuthPrompt(): void {
+    document.getElementById('auth-prompt-banner')?.classList.add('hidden');
+  }
+
+  private handleAuthRequired(message: string): boolean {
+    const auth = this.playgroundConfig.auth;
+    if (!auth) {
+      return false;
+    }
+    this.authStatus = { authenticated: false };
+    this.syncAuthUi();
+    const banner = document.getElementById('auth-prompt-banner');
+    const msgEl = document.getElementById('auth-prompt-message');
+    const loginBtn = document.getElementById('btn-auth-prompt-login') as HTMLAnchorElement | null;
+    const providerLabel = this.getAuthProviderLabel();
+    if (msgEl) {
+      msgEl.textContent = message;
+    }
+    if (loginBtn) {
+      loginBtn.href = buildAuthLoginHref(auth, window.location.href);
+      loginBtn.textContent = `Sign in with ${providerLabel}`;
+    }
+    banner?.classList.remove('hidden');
+    this.setStatus(`Authentication required (${providerLabel})`, false);
+    return true;
+  }
+
+  private async handleAuthLogout(): Promise<void> {
+    const auth = this.playgroundConfig.auth;
+    if (!auth?.logoutUrl) {
+      return;
+    }
+    try {
+      await fetch(auth.logoutUrl, {
+        method: 'POST',
+        credentials: 'same-origin',
+      });
+    } catch {
+      // Clear local UI state even if network request fails.
+    }
+    this.authStatus = { authenticated: false };
+    this.syncAuthUi();
+    this.showToast('Signed out', false);
   }
 
   private getPreparedCustomPlugin(): WorkerCustomPluginSpec | undefined {
@@ -3057,6 +3187,9 @@ class PlaygroundApp {
     });
     document.getElementById('btn-cancel-wasm-url')?.addEventListener('click', () => {
       void this.cancelExternalWasmUrl();
+    });
+    document.getElementById('btn-auth-logout')?.addEventListener('click', () => {
+      void this.handleAuthLogout();
     });
 
     // Unified JSON/YAML upload (auto-detects full spec vs. service bundle / schema / path patch)

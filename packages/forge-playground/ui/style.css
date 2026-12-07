@@ -212,6 +212,46 @@ body.standalone-playground {
   margin-left: auto;
 }
 
+.auth-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.auth-user-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.auth-prompt-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  background: var(--warn-bg);
+  border-bottom: 1px solid var(--warn-border);
+  color: var(--text);
+  font-size: 12.5px;
+  flex-shrink: 0;
+}
+
+.auth-prompt-message {
+  color: var(--text);
+}
+
+a.btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
 .brand {
   display: flex;
   align-items: baseline;

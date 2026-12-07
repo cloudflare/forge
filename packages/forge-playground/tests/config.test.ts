@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { EMPTY_PLAYGROUND_CONFIG, parsePlaygroundConfig, resolvePluginQueryParam } from '../ui/config.ts';
+import {
+  buildAuthLoginHref,
+  EMPTY_PLAYGROUND_CONFIG,
+  isProtectedAuthUrl,
+  parsePlaygroundAuthStatus,
+  parsePlaygroundConfig,
+  resolvePluginQueryParam,
+} from '../ui/config.ts';
 
 describe('parsePlaygroundConfig', () => {
   const configHref = 'https://playground.example.com/playground/playground.config.json';
@@ -63,6 +70,56 @@ describe('parsePlaygroundConfig', () => {
       ],
     });
   });
+  it('parses valid same-origin auth config and rejects cross-origin auth endpoints', () => {
+    const valid = parsePlaygroundConfig(
+      {
+        plugins: [],
+        auth: {
+          statusUrl: '/auth/status',
+          loginUrl: '/auth/login',
+          logoutUrl: '/auth/logout',
+          label: 'SSO',
+          protectedPathPrefixes: ['/private/', '/private/', '//evil.com', 'relative/nope'],
+        },
+      },
+      configHref,
+    );
+    assert.deepEqual(valid, {
+      plugins: [],
+      auth: {
+        statusUrl: 'https://playground.example.com/auth/status',
+        loginUrl: 'https://playground.example.com/auth/login',
+        logoutUrl: 'https://playground.example.com/auth/logout',
+        label: 'SSO',
+        protectedPathPrefixes: ['/private/'],
+      },
+    });
+
+    const crossOriginAuth = parsePlaygroundConfig(
+      {
+        plugins: [],
+        auth: {
+          statusUrl: 'https://evil.example.net/auth/status',
+          loginUrl: '/auth/login',
+        },
+      },
+      configHref,
+    );
+    assert.deepEqual(crossOriginAuth, EMPTY_PLAYGROUND_CONFIG);
+
+    const crossOriginLogout = parsePlaygroundConfig(
+      {
+        plugins: [],
+        auth: {
+          statusUrl: '/auth/status',
+          loginUrl: '/auth/login',
+          logoutUrl: 'https://evil.example.net/auth/logout',
+        },
+      },
+      configHref,
+    );
+    assert.deepEqual(crossOriginLogout, EMPTY_PLAYGROUND_CONFIG);
+  });
 });
 
 describe('resolvePluginQueryParam', () => {
@@ -108,5 +165,53 @@ describe('resolvePluginQueryParam', () => {
     assert.equal(resolvePluginQueryParam('   ', pageHref, config).kind, 'invalid');
     assert.equal(resolvePluginQueryParam('javascript:alert(1)', pageHref, config).kind, 'invalid');
     assert.equal(resolvePluginQueryParam('data:application/wasm;base64,AA==', pageHref, config).kind, 'invalid');
+  });
+});
+describe('auth helpers', () => {
+  const pageHref = 'https://playground.example.com/?before=%2Fprivate%2Fartifacts%2Fb.yaml';
+  const auth = parsePlaygroundConfig(
+    {
+      plugins: [],
+      auth: {
+        statusUrl: '/auth/status',
+        loginUrl: '/auth/login',
+        logoutUrl: '/auth/logout',
+        label: 'SSO',
+        protectedPathPrefixes: ['/private/'],
+      },
+    },
+    'https://playground.example.com/playground.config.json',
+  ).auth!;
+
+  it('identifies protected same-origin URLs and ignores public/cross-origin URLs', () => {
+    assert.equal(isProtectedAuthUrl('/private/artifacts/bundle.yaml', pageHref, auth), true);
+    assert.equal(
+      isProtectedAuthUrl('https://playground.example.com/private/artifacts/bundle.yaml', pageHref, auth),
+      true,
+    );
+    assert.equal(isProtectedAuthUrl('/plugins/cli.wasm', pageHref, auth), false);
+    assert.equal(isProtectedAuthUrl('https://evil.example.net/private/artifacts/a.yaml', pageHref, auth), false);
+    assert.equal(isProtectedAuthUrl('/private/artifacts/a.yaml', pageHref, undefined), false);
+  });
+
+  it('builds same-origin login href preserving query parameters in return_to', () => {
+    const loginHref = buildAuthLoginHref(auth, pageHref);
+    const parsed = new URL(loginHref);
+    assert.equal(parsed.origin, 'https://playground.example.com');
+    assert.equal(parsed.pathname, '/auth/login');
+    assert.equal(parsed.searchParams.get('return_to'), '/?before=%2Fprivate%2Fartifacts%2Fb.yaml');
+
+    const crossOriginReturn = buildAuthLoginHref(auth, 'https://evil.example.net/steal');
+    assert.equal(crossOriginReturn, 'https://playground.example.com/auth/login');
+  });
+
+  it('parses auth status payloads safely', () => {
+    assert.deepEqual(parsePlaygroundAuthStatus(null), { authenticated: false });
+    assert.deepEqual(parsePlaygroundAuthStatus({ authenticated: false }), { authenticated: false });
+    assert.deepEqual(parsePlaygroundAuthStatus({ authenticated: true }), { authenticated: true });
+    assert.deepEqual(parsePlaygroundAuthStatus({ authenticated: true, user: { username: 'alice', name: 'Alice' } }), {
+      authenticated: true,
+      user: { username: 'alice', name: 'Alice' },
+    });
   });
 });

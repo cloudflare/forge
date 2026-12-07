@@ -62,6 +62,11 @@
         ></select>
       </div>
       <div class="topbar-right">
+        <div id="auth-controls" class="auth-controls hidden">
+          <span id="auth-user-pill" class="auth-user-pill hidden"></span>
+          <a id="btn-auth-login" class="btn small-btn hidden" href="#">Sign in</a>
+          <button id="btn-auth-logout" class="btn small-btn hidden" type="button">Sign out</button>
+        </div>
         <button
           id="btn-copy-markdown"
           class="btn accent-btn"
@@ -73,6 +78,10 @@
       </div>
     </header>
 
+    <div id="auth-prompt-banner" class="auth-prompt-banner hidden" role="status">
+      <span id="auth-prompt-message" class="auth-prompt-message">Sign in to load private artifacts.</span>
+      <a id="btn-auth-prompt-login" class="btn small-btn accent-btn" href="#">Sign in</a>
+    </div>
     <main class="workspace">
       <!-- Left Column: Replacement Node / Patch Editor + Custom Plugin Editor + Full-Picture Diagnostics -->
       <section class="pane left-pane">

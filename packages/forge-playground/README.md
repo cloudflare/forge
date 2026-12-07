@@ -20,7 +20,7 @@ You can link to any CORS-enabled OpenAPI 3.X spec, Before vs. After diff, or com
 
 ## Host Configuration (`playground.config.json`)
 
-Self-hosted deployments can serve an optional same-origin `playground.config.json` alongside the playground assets to register trusted same-origin `.wasm` WIT plugins as first-class generator tabs without modifying the playground codebase:
+Self-hosted deployments can serve an optional same-origin `playground.config.json` alongside the playground assets to register trusted same-origin `.wasm` WIT plugins as first-class generator tabs and optional same-origin authentication endpoints for private artifact proxies without modifying the playground codebase:
 
 ```json
 {
@@ -31,13 +31,22 @@ Self-hosted deployments can serve an optional same-origin `playground.config.jso
       "url": "/plugins/my-cli.wasm",
       "default": true
     }
-  ]
+  ],
+  "auth": {
+    "statusUrl": "/auth/status",
+    "loginUrl": "/auth/login",
+    "logoutUrl": "/auth/logout",
+    "label": "SSO",
+    "protectedPathPrefixes": ["/private/"]
+  }
 }
 ```
 
-Only same-origin `http(s)` URLs are accepted. When a plugin sets `"default": true` and no `?plugin=` parameter overrides it, that plugin is selected on load. Configured plugins can also be referenced directly via `?plugin=<id>`.
-
-Remote URLs are fetched directly by the browser, so the target host must allow cross-origin requests (CORS) or be served from the same origin. For private specs or local files, upload or drag-and-drop the OpenAPI JSON/YAML or `.wasm` component directly in the UI.
+- Only same-origin `http(s)` URLs are accepted for plugins and auth endpoints.
+- When a plugin sets `"default": true` and no `?plugin=` parameter overrides it, that plugin is selected on load.
+- Configured plugins can also be referenced directly via `?plugin=<id>`.
+- When `auth` is configured, the topbar displays sign-in/sign-out controls backed by `statusUrl` (`{ "authenticated": boolean, "user"?: { "username"?: string, "name"?: string } }`), and unauthenticated fetches matching `protectedPathPrefixes` or returning HTTP `401` show a sign-in banner that redirects to `loginUrl?return_to=<current-relative-url>`.
+- Remote URLs are fetched directly by the browser, so the target host must allow cross-origin requests (CORS) or be served from the same origin. For private specs or local files, upload or drag-and-drop the OpenAPI JSON/YAML or `.wasm` component directly in the UI.
 
 ## Local Development & Self-Hosting
 
