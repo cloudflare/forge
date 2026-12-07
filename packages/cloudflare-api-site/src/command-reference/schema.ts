@@ -34,7 +34,7 @@ export const commandOptionSchema = z
     name: nonEmptyStringSchema,
     type: commandScalarTypeSchema,
     required: z.boolean(),
-    alias: nonEmptyStringSchema.optional(),
+    alias: z.union([nonEmptyStringSchema, z.array(nonEmptyStringSchema).min(1)]).optional(),
     default: z.json().optional(),
     description: nonEmptyStringSchema,
     enum: z.array(z.string()).min(1).optional(),
