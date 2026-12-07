@@ -2067,14 +2067,13 @@ button.tree-more:hover {
     flex-wrap: wrap;
   }
 
-  .diff-split {
+  .output-split {
+    display: flex;
     flex-direction: column;
   }
 
   .file-tree-sidebar {
     width: 100%;
     max-height: 180px;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
   }
 }

@@ -317,7 +317,10 @@ async function executeWasmPluginOnView(view: ZeroCopyArenaView, wasmPluginId: st
     instance = await plugin.instantiate(getCoreModule, wasiImports);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
-    throw new Error(`Failed to instantiate "${plugin.fileName}": ${detail}${formatTrapOutput()}`);
+    const witHint = /imports\.forge:plugin|forge:plugin\/forge/i.test(detail)
+      ? ' (incompatible WIT world: rebuild the plugin against forge:plugin/plugin@0.6.0)'
+      : '';
+    throw new Error(`Failed to instantiate "${plugin.fileName}": ${detail}${witHint}${formatTrapOutput()}`);
   }
   const generateFn = resolveWasmGenerateFn(instance);
   if (!generateFn) {

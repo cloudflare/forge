@@ -21,8 +21,9 @@
           class="preset-select"
           title="Choose the active OpenAPI baseline (Standalone / No Baseline, Custom URL, or Inline Before/After)"
         >
-          <option value="custom-url">Baseline: Custom URL...</option>
+          <option value="none" selected>No Baseline (Standalone)</option>
           <option value="inline" hidden>Baseline: Inline Before/After</option>
+          <option value="custom-url">Baseline: Custom URL...</option>
         </select>
         <button
           id="baseline-badge"
@@ -260,10 +261,14 @@
                 External <code>.wasm</code> plugin requires confirmation
               </div>
               <div class="wasm-plugin-confirm-body">
-                This link requests a third-party WebAssembly plugin from
-                <code id="wasm-plugin-confirm-origin"></code>:
+                <div>
+                  This link requests a third-party WebAssembly plugin from
+                  <code id="wasm-plugin-confirm-origin"></code>:
+                </div>
                 <div id="wasm-plugin-confirm-url" class="wasm-plugin-confirm-url"></div>
-                Only load plugins from origins you trust. It runs inside a sandboxed Web Worker on your OpenAPI spec.
+                <div>
+                  Only load plugins from origins you trust. It runs inside a sandboxed Web Worker on your OpenAPI spec.
+                </div>
               </div>
               <div class="wasm-plugin-confirm-actions">
                 <button id="btn-confirm-wasm-url" class="btn small-btn accent-btn" type="button">

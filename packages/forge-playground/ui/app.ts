@@ -423,8 +423,8 @@ class PlaygroundApp {
       if (!this.patchJson.trim()) {
         this.patchJson = STANDALONE_STARTER_SPEC;
         this.targetHint = '';
-        this.syncInputsFromState();
       }
+      this.syncInputsFromState();
       await this.runCurrentPatchAsync(false);
       return seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted;
     } else if (this.baselineMode === 'inline' && this.customBaselineJson) {
@@ -1356,10 +1356,11 @@ class PlaygroundApp {
       return false;
     }
   }
-  private formatRemoteFetchError(err: unknown): string {
+  private formatRemoteFetchError(err: unknown, resource: 'spec' | 'wasm' = 'spec'): string {
     const msg = err instanceof Error ? err.message : String(err);
     if (/failed to fetch|networkerror|load failed|cors/i.test(msg)) {
-      return `${msg} (browser blocked cross-origin request due to CORS or private-repo auth; upload or paste the OpenAPI spec directly)`;
+      const hint = resource === 'wasm' ? 'upload the .wasm file directly' : 'upload or paste the OpenAPI spec directly';
+      return `${msg} (browser blocked cross-origin request due to CORS or private-repo auth; ${hint})`;
     }
     return msg;
   }
@@ -1787,6 +1788,9 @@ class PlaygroundApp {
             : `${this.loadedWasmPlugin.coreModuleCount} core modules`;
         metaEl.textContent = `${kb} KB · ${coreLabel} · transpiled in ${this.loadedWasmPlugin.transpileMs} ms`;
       }
+    } else if (this.pendingExternalWasmUrl) {
+      dropzone?.classList.add('hidden');
+      statusCard?.classList.add('hidden');
     } else {
       dropzone?.classList.remove('hidden');
       statusCard?.classList.add('hidden');
@@ -1928,7 +1932,7 @@ class PlaygroundApp {
       if (this.lifecycleAbort.signal.aborted) {
         return false;
       }
-      const msg = this.formatRemoteFetchError(err);
+      const msg = this.formatRemoteFetchError(err, 'wasm');
       this.wasmPluginError = `Could not fetch ${parsed.href}: ${msg}`;
       this.syncCustomPluginModeUi();
       this.setStatus('', false);
