@@ -2,7 +2,9 @@
 import Icon from '@cloudflare/nimbus-docs/components/Icon.astro';
 import { ThemeToggle } from './ui/theme-toggle';
 import SiteTitle from './SiteTitle.astro';
-import { VersionSwitcher } from './ui/version-switcher';
+// Hidden while the site documents a single API version; restore it with the
+// `<VersionSwitcher>` below when a second version ships.
+// import { VersionSwitcher } from './ui/version-switcher';
 import { buttonClass } from './ui/button';
 
 interface Props {
@@ -27,7 +29,7 @@ const { showSidebar = true } = Astro.props;
           }
         } catch {}
       </script>
-      <VersionSwitcher apiCollection="api" />
+      {/* <VersionSwitcher apiCollection="api" /> */}
       <a href="https://github.com/cloudflare/forge" class="site-header-github" aria-label="GitHub" target="_blank" rel="noopener">
         <Icon name="ph:github-logo" aria-hidden="true" />
       </a>
