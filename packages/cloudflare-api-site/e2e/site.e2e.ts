@@ -11,14 +11,14 @@ test.describe('routes', () => {
     ['/api/', 200, 'text/html'],
     ['/api/zero-trust/', 200, 'text/html'],
     ['/api/zero-trust/devices/ip-profiles/', 200, 'text/html'],
-    ['/api/zero-trust/devices/ip-profiles/?version=2026-11-30.air', 200, 'text/html'],
+    ['/api/zero-trust/devices/ip-profiles/?version=2027-04-01.air', 200, 'text/html'],
     ['/api/tags/zero-trust/', 404, 'text/html'],
     ['/api/tagging/', 200, 'text/html'],
     [operation, 200, 'text/html'],
     [`${operation}?lang=terraform`, 200, 'text/html'],
     [`${operation}?lang=python`, 200, 'text/html'],
     [`${operation}?lang=nope`, 200, 'text/html'],
-    [`${operation}?version=2026-11-30.air`, 200, 'text/html'],
+    [`${operation}?version=2027-04-01.air`, 200, 'text/html'],
     [`${operation}?version=nope`, 404, 'text/html'],
     [
       '/api/zero-trust/devices/ip-profiles/methods/list.md',
@@ -188,7 +188,7 @@ test('operation page renders the operation, its samples, its response example an
     'cf zero-trust devices ip-profiles list',
   );
   await expect(page.locator('[data-nb-api-coderail]')).toContainText('Response example');
-  await expect(page.locator('header [data-slot="version-switcher"]')).toContainText('2026-11-30 (Air)');
+  await expect(page.locator('header [data-slot="version-switcher"]')).toContainText('2027-04-01.air');
   const groupRow = page.locator('[data-nb-api-nav] details > summary').first();
   expect(await groupRow.evaluate((el) => getComputedStyle(el).listStyleType)).toBe('none');
 });

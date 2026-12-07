@@ -30,7 +30,7 @@ import {
 } from './forge-api.ts';
 import { TERRAFORM_EXTENSION_NAME, terraformOperationDataSchema } from './terraform.ts';
 
-const SNAPSHOT = '2026-11-30.air';
+const SNAPSHOT = '2027-04-01.air';
 
 function operation(id: string, group: string[], method: string, extra: Record<string, unknown> = {}) {
   return {

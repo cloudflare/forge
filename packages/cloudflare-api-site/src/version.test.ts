@@ -145,6 +145,6 @@ test('predicates classify each channel', () => {
 test('labels render for display', () => {
   const label = (wire: string): string => parseCloudflareApiVersion(wire).label;
   assert.equal(label('legacy'), 'Legacy');
-  assert.equal(label('2027-01-01.air'), '2027-01-01 (Air)');
-  assert.equal(label('2027-02-01.preview'), '2027-02-01 (Preview)');
+  assert.equal(label('2027-01-01.air'), '2027-01-01.air');
+  assert.equal(label('2027-02-01.preview'), '2027-02-01.preview');
 });

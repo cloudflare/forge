@@ -57,7 +57,7 @@ export const PREVIEW_API_VERSION_SUFFIX = 'preview';
 
 /**
  * A parsed, validated Cloudflare API version identity. Discriminated on `channel`.
- * `label` is what readers see: "Legacy", "2027-01-01 (Air)", "2027-02-01 (Preview)".
+ * `label` is what readers see: "Legacy", "2027-01-01.air", "2027-02-01.preview".
  */
 export type CloudflareApiVersion =
   | { readonly channel: 'legacy'; readonly wire: 'legacy'; readonly label: string }
@@ -142,7 +142,7 @@ export function parseCloudflareApiVersion(input: string): CloudflareApiVersion {
     return {
       channel: 'preview',
       wire: `${date}.${PREVIEW_API_VERSION_SUFFIX}`,
-      label: `${date} (Preview)`,
+      label: `${date}.${PREVIEW_API_VERSION_SUFFIX}`,
       date,
       year,
       month,
@@ -154,7 +154,7 @@ export function parseCloudflareApiVersion(input: string): CloudflareApiVersion {
     return {
       channel: 'dated',
       wire: `${date}.${suffix}`,
-      label: `${date} (${capitalize(suffix)})`,
+      label: `${date}.${suffix}`,
       date,
       year,
       month,
@@ -195,10 +195,6 @@ export function compareCloudflareApiVersions(a: CloudflareApiVersion, b: Cloudfl
   if (keyA < keyB) return -1;
   if (keyA > keyB) return 1;
   return 0;
-}
-
-function capitalize(value: string): string {
-  return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
 export function isLegacy(

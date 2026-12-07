@@ -111,7 +111,7 @@ interface Tag {
   parent?: string;
 }
 
-const air = parseCloudflareApiVersion('2026-11-30.air');
+const air = parseCloudflareApiVersion('2027-04-01.air');
 
 const manifest: FernManifestProvider = (_openapi, { discoverProducts }) =>
   defineFernManifest({ targets: CLOUDFLARE_TARGETS, products: discoverProducts() });
