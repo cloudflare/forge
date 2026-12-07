@@ -114,6 +114,7 @@ const STANDALONE_STARTER_SPEC = JSON.stringify(
 );
 
 const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder();
 class PlaygroundApp {
   private lifecycleAbort = new AbortController();
   private wasmWorker: WasmWorkerClient = getSharedWasmWorkerClient();
@@ -241,17 +242,32 @@ class PlaygroundApp {
       const urlPluginParam = urlParams.get('plugin')?.trim() ?? '';
       if (urlBaselineParam) {
         this.baselineMode = urlBaselineParam === 'none' ? 'none' : urlBaselineParam;
-        this.syncBaselineSelectUi();
+        if (this.baselineMode !== 'none') {
+          this.patchJson = '';
+          this.syncInputsFromState();
+        }
       } else {
         this.baselineMode = 'none';
-        this.viewMode = 'after';
-        this.syncBaselineSelectUi();
       }
+      this.viewMode = this.baselineMode === 'none' ? 'after' : 'unified';
+      this.syncBaselineSelectUi();
+
       this.playgroundConfig = await fetchPlaygroundConfig(
         resolvePlaygroundAssetUrl('playground.config.json'),
         window.location.href,
         this.lifecycleAbort.signal,
       );
+      const hasUrlSpecOverride = Boolean(
+        urlBaselineParam || urlParams.get('before') || urlParams.get('after') || urlParams.get('url'),
+      );
+      if (!hasUrlSpecOverride && this.playgroundConfig.baseline) {
+        this.baselineMode = this.playgroundConfig.baseline.url;
+        this.baselineLabel = this.playgroundConfig.baseline.label ?? 'Configured Baseline';
+        this.patchJson = '';
+        this.syncInputsFromState();
+        this.viewMode = 'unified';
+      }
+      this.syncBaselineSelectUi();
       if (this.playgroundConfig.auth) {
         this.authStatus = await fetchPlaygroundAuthStatus(this.playgroundConfig.auth, this.lifecycleAbort.signal);
       } else {
@@ -333,7 +349,10 @@ class PlaygroundApp {
     );
   }
   private async fetchAndLoadRemoteBaseline(seq: number): Promise<boolean> {
-    this.setStatus(`Loading custom baseline (${this.baselineMode})...`, true);
+    const configuredBaseline = this.playgroundConfig.baseline;
+    const isConfiguredDefault = Boolean(configuredBaseline && this.baselineMode === configuredBaseline.url);
+    const loadingName = isConfiguredDefault && configuredBaseline?.label ? configuredBaseline.label : this.baselineMode;
+    this.setStatus(`Loading baseline (${loadingName})...`, true);
     const t0 = performance.now();
     const resp = await fetch(this.baselineMode, {
       signal: this.lifecycleAbort.signal,
@@ -345,18 +364,38 @@ class PlaygroundApp {
     if (!resp.ok) {
       throw new Error(`Could not fetch baseline from ${this.baselineMode} (${resp.status})`);
     }
-    const text = await resp.text();
+    const rawBytes = new Uint8Array(await resp.arrayBuffer());
     if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
       return false;
+    }
+    let text: string;
+    if (
+      rawBytes.length >= 2 &&
+      rawBytes[0] === 0x1f &&
+      rawBytes[1] === 0x8b &&
+      typeof DecompressionStream === 'function'
+    ) {
+      const decompressed = await new Response(
+        new Blob([rawBytes]).stream().pipeThrough(new DecompressionStream('gzip')),
+      ).arrayBuffer();
+      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+        return false;
+      }
+      text = utf8Decoder.decode(decompressed);
+    } else {
+      text = utf8Decoder.decode(rawBytes);
     }
     const parsed = this.parseJsonOrYamlObject(text);
     const normalized = JSON.stringify(parsed);
     const title = this.extractSpecTitle(parsed);
-    this.baselineLabel = title ? `Custom Baseline (${title})` : `Custom Baseline (${this.baselineMode})`;
+    if (isConfiguredDefault && configuredBaseline?.label) {
+      this.baselineLabel = configuredBaseline.label;
+    } else {
+      this.baselineLabel = title ? `Custom Baseline (${title})` : `Custom Baseline (${this.baselineMode})`;
+    }
     const fetchMs = Math.round(performance.now() - t0);
     return this.loadBaselineBytes(utf8Encoder.encode(normalized), fetchMs, true, seq);
   }
-
   private async loadConfiguredBaseline(
     applyQueryUrlParams = false,
     preserveStatePatch = false,
@@ -486,6 +525,21 @@ class PlaygroundApp {
     if (!sel) {
       return;
     }
+    const configuredBaseline = this.playgroundConfig.baseline;
+    let configuredOpt = sel.querySelector<HTMLOptionElement>('option[value="configured-baseline"]');
+    if (configuredBaseline) {
+      const label = configuredBaseline.label ? `Baseline: ${configuredBaseline.label}` : 'Baseline: Configured Default';
+      if (!configuredOpt) {
+        configuredOpt = document.createElement('option');
+        configuredOpt.value = 'configured-baseline';
+        sel.insertBefore(configuredOpt, sel.firstChild);
+      }
+      configuredOpt.textContent = label;
+      configuredOpt.hidden = false;
+    } else if (configuredOpt) {
+      configuredOpt.remove();
+    }
+
     const inlineOpt = sel.querySelector<HTMLOptionElement>('option[value="inline"]');
     if (this.baselineMode === 'none') {
       sel.value = 'none';
@@ -497,6 +551,11 @@ class PlaygroundApp {
         inlineOpt.hidden = false;
       }
       sel.value = 'inline';
+    } else if (configuredBaseline && this.baselineMode === configuredBaseline.url) {
+      sel.value = 'configured-baseline';
+      if (inlineOpt) {
+        inlineOpt.hidden = true;
+      }
     } else {
       sel.value = 'custom-url';
       if (inlineOpt) {
@@ -2291,6 +2350,17 @@ class PlaygroundApp {
     this.asyncLoadSeq++;
     this.nodeExtractSeq++;
     this.clearUndoState();
+    if (this.activeConfigPluginId !== null) {
+      this.activeConfigPluginId = null;
+      this.activePluginId = 0;
+      this.normalizeViewModeForPlugin();
+      const customSection = document.getElementById('custom-plugin-section');
+      if (customSection) {
+        customSection.classList.add('hidden');
+      }
+      this.renderPluginTabsAndDiffBar();
+      this.showToast('Switched to TypeScript SDK for built-in Petstore example');
+    }
     this.patchJson = scenario.json;
     this.targetHint = scenario.hint;
     this.syncInputsFromState();
@@ -2882,6 +2952,50 @@ class PlaygroundApp {
         if (opSeq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
           this.showToast('Switched to Standalone Spec Mode (no baseline)');
         }
+      } else if (val === 'configured-baseline' && this.playgroundConfig.baseline) {
+        const configuredBaseline = this.playgroundConfig.baseline;
+        const opSeq = ++this.asyncLoadSeq;
+        this.clearUndoState();
+        const prevBaselineMode = this.baselineMode;
+        const prevBaselineLabel = this.baselineLabel;
+        const prevCustomBaselineJson = this.customBaselineJson;
+        const prevPatchJson = this.patchJson;
+        const prevTargetHint = this.targetHint;
+        this.baselineMode = configuredBaseline.url;
+        this.customBaselineJson = '';
+        if (this.patchJson.trim()) {
+          try {
+            if (this.isStandaloneOpenApiSpec(this.parseJsonOrYamlObject(this.patchJson))) {
+              this.patchJson = '';
+              this.targetHint = '';
+              this.syncInputsFromState();
+            }
+          } catch {
+            // Keep unparseable draft untouched
+          }
+        }
+        try {
+          const ok = await this.loadConfiguredBaseline(false, false, opSeq);
+          if (ok && opSeq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
+            this.showToast(`Loaded ${configuredBaseline.label ?? 'configured'} baseline`);
+          }
+        } catch (err) {
+          if (opSeq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
+            this.baselineMode = prevBaselineMode;
+            this.baselineLabel = prevBaselineLabel;
+            this.customBaselineJson = prevCustomBaselineJson;
+            this.patchJson = prevPatchJson;
+            this.targetHint = prevTargetHint;
+            this.syncInputsFromState();
+            this.setStatus('', false);
+            this.syncBaselineSelectUi();
+            this.updateBaselineHeaderBadge();
+            this.showToast(
+              `Could not load configured baseline: ${err instanceof Error ? err.message : String(err)}`,
+              true,
+            );
+          }
+        }
       } else if (val === 'custom-url') {
         const urlInput = document.getElementById('load-url-input') as HTMLInputElement | null;
         const candidateUrl =
@@ -2940,7 +3054,7 @@ class PlaygroundApp {
       }
     });
 
-    document.getElementById('btn-format-patch')?.addEventListener('click', () => {
+    document.getElementById('btn-format-json')?.addEventListener('click', () => {
       const raw = this.patchJson.trim();
       if (!raw) {
         return;

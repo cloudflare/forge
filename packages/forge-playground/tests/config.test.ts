@@ -120,6 +120,64 @@ describe('parsePlaygroundConfig', () => {
     );
     assert.deepEqual(crossOriginLogout, EMPTY_PLAYGROUND_CONFIG);
   });
+  it('parses valid same-origin baseline config and rejects cross-origin or invalid URLs', () => {
+    const valid = parsePlaygroundConfig(
+      {
+        plugins: [],
+        baseline: {
+          url: '/baselines/api.json.gz',
+          label: '  Cloudflare API  ',
+        },
+      },
+      configHref,
+    );
+    assert.deepEqual(valid, {
+      plugins: [],
+      baseline: {
+        url: 'https://playground.example.com/baselines/api.json.gz',
+        label: 'Cloudflare API',
+      },
+    });
+
+    const relativeWithoutLabel = parsePlaygroundConfig(
+      {
+        plugins: [],
+        baseline: {
+          url: './openapi.json',
+        },
+      },
+      configHref,
+    );
+    assert.deepEqual(relativeWithoutLabel, {
+      plugins: [],
+      baseline: {
+        url: 'https://playground.example.com/playground/openapi.json',
+      },
+    });
+
+    const crossOrigin = parsePlaygroundConfig(
+      {
+        plugins: [],
+        baseline: {
+          url: 'https://evil.example.net/openapi.json',
+          label: 'Evil',
+        },
+      },
+      configHref,
+    );
+    assert.deepEqual(crossOrigin, EMPTY_PLAYGROUND_CONFIG);
+
+    const invalidScheme = parsePlaygroundConfig(
+      {
+        plugins: [],
+        baseline: {
+          url: 'javascript:alert(1)',
+        },
+      },
+      configHref,
+    );
+    assert.deepEqual(invalidScheme, EMPTY_PLAYGROUND_CONFIG);
+  });
 });
 
 describe('resolvePluginQueryParam', () => {

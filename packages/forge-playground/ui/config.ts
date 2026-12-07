@@ -12,6 +12,10 @@ export interface PlaygroundPluginConfig {
   readonly default?: boolean;
 }
 
+export interface PlaygroundBaselineConfig {
+  readonly url: string;
+  readonly label?: string;
+}
 export interface PlaygroundAuthConfig {
   readonly statusUrl: string;
   readonly loginUrl: string;
@@ -32,6 +36,7 @@ export interface PlaygroundAuthStatus {
 
 export interface PlaygroundConfig {
   readonly plugins: readonly PlaygroundPluginConfig[];
+  readonly baseline?: PlaygroundBaselineConfig;
   readonly auth?: PlaygroundAuthConfig;
 }
 
@@ -107,6 +112,27 @@ function parseAuthConfig(raw: unknown, configHref: string, baseOrigin: string): 
   };
 }
 
+function parseBaselineConfig(
+  raw: unknown,
+  configHref: string,
+  baseOrigin: string,
+): PlaygroundBaselineConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const obj = raw as Record<string, unknown>;
+  const url = resolveSameOriginHttpUrl(obj.url, configHref, baseOrigin);
+  if (!url) {
+    if (typeof obj.url === 'string' && obj.url.trim()) {
+      console.warn(
+        `[forge-playground] Ignoring non-same-origin or invalid baseline in playground.config.json: ${obj.url}`,
+      );
+    }
+    return undefined;
+  }
+  const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : undefined;
+  return label ? { url, label } : { url };
+}
 /**
  * Parses a raw `playground.config.json` payload against the config's own URL.
  * Only same-origin `http:` / `https:` URLs are accepted so a host config can
@@ -168,8 +194,13 @@ export function parsePlaygroundConfig(raw: unknown, configHref: string): Playgro
     }
   }
 
+  const baseline = parseBaselineConfig(record.baseline, configHref, baseOrigin);
   const auth = parseAuthConfig(record.auth, configHref, baseOrigin);
-  return auth ? { plugins, auth } : { plugins };
+  return {
+    plugins,
+    ...(baseline ? { baseline } : {}),
+    ...(auth ? { auth } : {}),
+  };
 }
 
 /**

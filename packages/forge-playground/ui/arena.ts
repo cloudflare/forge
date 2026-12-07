@@ -487,6 +487,37 @@ export function prepareCustomPluginForWorker(pluginCode: string): PretranspiledC
   return { rawCode: pluginCode };
 }
 
+let cspEvalSeq = 0;
+
+function compileCustomPluginFunction(argNames: readonly string[], body: string): (...args: unknown[]) => unknown {
+  const scope = globalThis as Record<string, unknown> & { importScripts?: (...urls: string[]) => void };
+  if (
+    typeof scope.importScripts === 'function' &&
+    typeof Blob === 'function' &&
+    typeof URL === 'function' &&
+    typeof URL.createObjectURL === 'function'
+  ) {
+    // Execute transpiled plugin code via a one-shot same-origin blob: script so
+    // strict CSP deployments (`script-src 'self' 'wasm-unsafe-eval' blob:`)
+    // do not need `'unsafe-eval'`.
+    const slotKey = `__forgeCustomPluginFn_${++cspEvalSeq}`;
+    const source = `globalThis[${JSON.stringify(slotKey)}] = function(${argNames.join(', ')}) {\n${body}\n};`;
+    const blobUrl = URL.createObjectURL(new Blob([source], { type: 'application/javascript' }));
+    try {
+      scope.importScripts(blobUrl);
+      const compiled = scope[slotKey];
+      if (typeof compiled !== 'function') {
+        throw new Error('Failed to compile custom plugin module.');
+      }
+      return compiled as (...args: unknown[]) => unknown;
+    } finally {
+      delete scope[slotKey];
+      URL.revokeObjectURL(blobUrl);
+    }
+  }
+  return new Function(...argNames, body) as (...args: unknown[]) => unknown;
+}
+
 /**
  * Executes a custom JS/TS plugin against a `ZeroCopyArenaView` and returns a `Map<path, content>`.
  */
@@ -546,7 +577,7 @@ export function executeCustomPluginOnView(
       }
       throw new Error(`Unsupported import "${specifier}" in browser custom plugin`);
     };
-    const runner = new Function('require', 'exports', 'module', cjsCode);
+    const runner = compileCustomPluginFunction(['require', 'exports', 'module'], cjsCode);
     runner(customRequire, modExports, mod);
     const modVal = mod.exports && typeof mod.exports === 'object' ? (mod.exports as Record<string, unknown>) : {};
     return modVal.default && typeof modVal.default === 'object' ? (modVal.default as Record<string, unknown>) : modVal;
@@ -564,7 +595,7 @@ export function executeCustomPluginOnView(
       rawExports = runCommonJs(prepared.compiledCjs);
     } else {
       const body = transpileCustomPluginCode(pluginCode);
-      const factory = new Function('__forgePlugin', '__forgeTs', body);
+      const factory = compileCustomPluginFunction(['__forgePlugin', '__forgeTs'], body);
       rawExports = factory(wrappedForgePlugin, wrappedForgeTs) as Record<string, unknown> | undefined;
     }
   }

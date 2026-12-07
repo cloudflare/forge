@@ -20,7 +20,7 @@ You can link to any CORS-enabled OpenAPI 3.X spec, Before vs. After diff, or com
 
 ## Host Configuration (`playground.config.json`)
 
-Self-hosted deployments can serve an optional same-origin `playground.config.json` alongside the playground assets to register trusted same-origin `.wasm` WIT plugins as first-class generator tabs and optional same-origin authentication endpoints for private artifact proxies without modifying the playground codebase:
+Self-hosted deployments can serve an optional same-origin `playground.config.json` alongside the playground assets to register trusted same-origin `.wasm` WIT plugins as first-class generator tabs, a default same-origin OpenAPI baseline (JSON, YAML, or gzipped `.json.gz`), and optional same-origin authentication endpoints for private artifact proxies without modifying the playground codebase:
 
 ```json
 {
@@ -32,6 +32,10 @@ Self-hosted deployments can serve an optional same-origin `playground.config.jso
       "default": true
     }
   ],
+  "baseline": {
+    "url": "/baselines/openapi.json.gz",
+    "label": "My API"
+  },
   "auth": {
     "statusUrl": "/auth/status",
     "loginUrl": "/auth/login",
@@ -42,7 +46,8 @@ Self-hosted deployments can serve an optional same-origin `playground.config.jso
 }
 ```
 
-- Only same-origin `http(s)` URLs are accepted for plugins and auth endpoints.
+- Only same-origin `http(s)` URLs are accepted for plugins, baseline, and auth endpoints.
+- When `baseline` is configured and no `?baseline=`, `?before=`, `?after=`, or `?url=` query parameter overrides it, the playground loads that baseline on startup (decompressing gzip payloads transparently) and adds it to the baseline selector dropdown.
 - When a plugin sets `"default": true` and no `?plugin=` parameter overrides it, that plugin is selected on load.
 - Configured plugins can also be referenced directly via `?plugin=<id>`.
 - When `auth` is configured, the topbar displays sign-in/sign-out controls backed by `statusUrl` (`{ "authenticated": boolean, "user"?: { "username"?: string, "name"?: string } }`), and unauthenticated fetches matching `protectedPathPrefixes` or returning HTTP `401` show a sign-in banner that redirects to `loginUrl?return_to=<current-relative-url>`.
