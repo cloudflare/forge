@@ -152,29 +152,32 @@ impl Walk<'_> {
 
     /// Decides what to do to the compatibility keys of one object and does it.
     fn rewrite(&mut self, members: &mut Map<String, Value>, kind: Kind) {
-        let mut normalizers = Vec::new();
-        for key in members.keys() {
-            if !key.starts_with("x-") {
-                continue;
-            }
-            // The first source with a normalizer for the key wins.
-            let normalizer = self.options.sources.iter().find_map(|source| match kind {
-                Kind::Operation => source.definition(key),
-                Kind::Parameter => source.parameter(key),
-                Kind::Schema => source.schema(key),
-                Kind::Document
-                | Kind::Components
-                | Kind::PathItem
-                | Kind::Alias
-                | Kind::Body
-                | Kind::Media
-                | Kind::Other => None,
-            });
-            match normalizer {
-                Some(normalizer) => normalizers.push((key.clone(), normalizer)),
-                None => self.record_if_unsupported(key),
-            }
-        }
+        let normalizers: Vec<_> = members
+            .keys()
+            .filter(|key| key.starts_with("x-"))
+            .filter_map(|key| {
+                // The first source with a normalizer for the key wins.
+                let normalizer = self.options.sources.iter().find_map(|source| match kind {
+                    Kind::Operation => source.definition(key),
+                    Kind::Parameter => source.parameter(key),
+                    Kind::Schema => source.schema(key),
+                    Kind::Document
+                    | Kind::Components
+                    | Kind::PathItem
+                    | Kind::Alias
+                    | Kind::Body
+                    | Kind::Media
+                    | Kind::Other => None,
+                });
+                normalizer.map_or_else(
+                    || {
+                        self.record_if_unsupported(key);
+                        None
+                    },
+                    |normalizer| Some((key.clone(), normalizer)),
+                )
+            })
+            .collect();
 
         for (original, normalizer) in normalizers {
             let Some(Native {

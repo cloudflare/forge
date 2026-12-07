@@ -67,7 +67,7 @@ impl Report {
     }
 
     pub(super) fn record_unsupported(&mut self, key: &str) {
-        *self.unsupported.entry(key.to_owned()).or_insert(0) += 1;
+        *self.unsupported.entry(key.to_string()).or_insert(0) += 1;
     }
 }
 
