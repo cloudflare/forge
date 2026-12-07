@@ -164,10 +164,6 @@ const { showSidebar = true } = Astro.props;
   }
 
   @media (min-width: 48rem) {
-    .site-header-menu {
-      display: none;
-    }
-
     .site-header-rule {
       display: block;
     }
@@ -180,6 +176,10 @@ const { showSidebar = true } = Astro.props;
   @media (min-width: 64rem) {
     .site-header-bar {
       --site-header-inset: 1.5rem;
+    }
+
+    .site-header-menu {
+      display: none;
     }
   }
 </style>
