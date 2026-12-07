@@ -1,6 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { readCfMetadata } from './cf-metadata.ts';
 
 /** A positional or an option of a cf command. */
 export interface CliArgument {
@@ -30,13 +28,7 @@ interface CliMetadata {
   commands: CliCommand[];
 }
 
-// The cf package doesn't export its metadata, so it is read from the
-// package's directory: `dist/_meta/commands.json` lists every command with the
-// positionals and options `cf <command> --help` shows.
-function readCliMetadata(file: string): CliMetadata {
-  const packageJson = createRequire(import.meta.url).resolve('cf/package.json');
-  return JSON.parse(readFileSync(join(dirname(packageJson), 'dist', '_meta', file), 'utf8')) as CliMetadata;
-}
+const readCliMetadata = (file: string): CliMetadata => readCfMetadata(file) as CliMetadata;
 
 const operationKey = (method: string, path: string): string => `${method.toUpperCase()} ${path}`;
 

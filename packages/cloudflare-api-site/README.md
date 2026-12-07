@@ -108,8 +108,8 @@ approved zone mapping.
   `/tooling/<command path>/`. They render on request, inside `CommandPage.astro`,
   with the same API sidebar as the API pages (`ApiNavigation.astro`), opened at
   the overview or the command's product.
-  The catalog in `src/command-reference/_generated/` is copied from
-  `cloudflare/cf`; replace it to refresh the commands.
+  The commands come from `dist/_meta/hand-written-commands.json` in the `cf`
+  package the site depends on; bump `cf` in `package.json` to refresh them.
 - `src/components/ui/` holds the Nimbus starter components the site owns,
   including the API layout, sidebar, field rows, and code rail, with Cloudflare
   notices, Terraform, and tooling added.
