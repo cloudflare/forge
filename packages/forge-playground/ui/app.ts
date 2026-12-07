@@ -24,12 +24,14 @@ import { CUSTOM_PLUGIN_PRESETS, PATCH_SCENARIOS } from './presets.ts';
 import { formatGitHubMarkdown } from './share.ts';
 import {
   buildAuthLoginHref,
+  claimPlaygroundAuthToken,
   EMPTY_PLAYGROUND_CONFIG,
   fetchPlaygroundAuthStatus,
   fetchPlaygroundConfig,
   isProtectedAuthUrl,
   type PlaygroundAuthStatus,
   type PlaygroundConfig,
+  type PlaygroundExampleConfig,
   type PlaygroundPluginConfig,
   resolvePluginQueryParam,
 } from './config.ts';
@@ -157,6 +159,8 @@ class PlaygroundApp {
   private wasmPluginSeq = 0;
   private playgroundConfig: PlaygroundConfig = EMPTY_PLAYGROUND_CONFIG;
   private authStatus: PlaygroundAuthStatus = { authenticated: false };
+  private authToken: string | null = null;
+  private authPromptVisible = false;
   private activeConfigPluginId: string | null = null;
   private readonly loadedConfigPlugins = new Map<string, LoadWasmPluginResponse>();
   private readonly loadingConfigPlugins = new Map<string, Promise<LoadWasmPluginResponse | null>>();
@@ -268,8 +272,28 @@ class PlaygroundApp {
         this.viewMode = 'unified';
       }
       this.syncBaselineSelectUi();
+      this.populateExamplesSelect();
+      this.authToken = null;
+      this.authPromptVisible = false;
       if (this.playgroundConfig.auth) {
-        this.authStatus = await fetchPlaygroundAuthStatus(this.playgroundConfig.auth, this.lifecycleAbort.signal);
+        if (this.playgroundConfig.auth.claimUrl) {
+          const claimed = await claimPlaygroundAuthToken(this.playgroundConfig.auth, this.lifecycleAbort.signal);
+          if (claimed.authenticated && claimed.token) {
+            this.authToken = claimed.token;
+            this.authStatus = {
+              authenticated: true,
+              ...(claimed.user ? { user: claimed.user } : {}),
+            };
+          } else if (this.playgroundConfig.auth.statusUrl && !this.playgroundConfig.auth.onDemand) {
+            this.authStatus = await fetchPlaygroundAuthStatus(this.playgroundConfig.auth, this.lifecycleAbort.signal);
+          } else {
+            this.authStatus = { authenticated: false };
+          }
+        } else if (this.playgroundConfig.auth.statusUrl) {
+          this.authStatus = await fetchPlaygroundAuthStatus(this.playgroundConfig.auth, this.lifecycleAbort.signal);
+        } else {
+          this.authStatus = { authenticated: false };
+        }
       } else {
         this.authStatus = { authenticated: false };
       }
@@ -354,9 +378,11 @@ class PlaygroundApp {
     const loadingName = isConfiguredDefault && configuredBaseline?.label ? configuredBaseline.label : this.baselineMode;
     this.setStatus(`Loading baseline (${loadingName})...`, true);
     const t0 = performance.now();
+    const baselineAuthHeaders = this.getProtectedFetchHeaders(this.baselineMode);
     const resp = await fetch(this.baselineMode, {
       signal: this.lifecycleAbort.signal,
       credentials: 'same-origin',
+      ...(baselineAuthHeaders ? { headers: baselineAuthHeaders } : {}),
     });
     if (resp.status === 401 && this.handleAuthRequired('Sign in to load this private baseline artifact.')) {
       return false;
@@ -581,9 +607,19 @@ class PlaygroundApp {
     const seq = ++this.asyncLoadSeq;
     this.setStatus(`Fetching before (${beforeUrl}) and after (${afterUrl})...`, true);
     try {
+      const beforeHeaders = this.getProtectedFetchHeaders(beforeUrl.trim());
+      const afterHeaders = this.getProtectedFetchHeaders(afterUrl.trim());
       const [bResp, aResp] = await Promise.all([
-        fetch(beforeUrl.trim(), { signal: this.lifecycleAbort.signal, credentials: 'same-origin' }),
-        fetch(afterUrl.trim(), { signal: this.lifecycleAbort.signal, credentials: 'same-origin' }),
+        fetch(beforeUrl.trim(), {
+          signal: this.lifecycleAbort.signal,
+          credentials: 'same-origin',
+          ...(beforeHeaders ? { headers: beforeHeaders } : {}),
+        }),
+        fetch(afterUrl.trim(), {
+          signal: this.lifecycleAbort.signal,
+          credentials: 'same-origin',
+          ...(afterHeaders ? { headers: afterHeaders } : {}),
+        }),
       ]);
       if (
         (bResp.status === 401 || aResp.status === 401) &&
@@ -1385,11 +1421,13 @@ class PlaygroundApp {
     const seq = ++this.asyncLoadSeq;
     this.setStatus(`Fetching ${trimmed}...`, true);
     try {
+      const urlAuthHeaders = this.getProtectedFetchHeaders(trimmed);
       const resp = await fetch(trimmed, {
         signal: this.lifecycleAbort.signal,
         credentials: 'same-origin',
+        ...(urlAuthHeaders ? { headers: urlAuthHeaders } : {}),
       });
-      if (this.lifecycleAbort.signal.aborted) {
+      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
         return false;
       }
       if (resp.status === 401 && this.handleAuthRequired('Sign in to load this private OpenAPI artifact.')) {
@@ -1546,10 +1584,18 @@ class PlaygroundApp {
       const fileName = parsed.pathname.split('/').filter(Boolean).pop() || `${plugin.id}.wasm`;
       this.setStatus(`Loading ${plugin.label} plugin...`, true);
       try {
+        const pluginHeaders = this.getProtectedFetchHeaders(parsed.href);
         const resp = await fetch(parsed.href, {
           signal: this.lifecycleAbort.signal,
           credentials: 'same-origin',
+          ...(pluginHeaders ? { headers: pluginHeaders } : {}),
         });
+        if (this.lifecycleAbort.signal.aborted) {
+          return null;
+        }
+        if (resp.status === 401 && this.handleAuthRequired(`Sign in to load the ${plugin.label} plugin.`)) {
+          return null;
+        }
         if (!resp.ok) {
           throw new Error(`HTTP ${resp.status} (${resp.statusText || 'Fetch failed'})`);
         }
@@ -1669,6 +1715,32 @@ class PlaygroundApp {
     return this.playgroundConfig.auth?.label || 'host account';
   }
 
+  private getProtectedFetchHeaders(url: string): Record<string, string> | undefined {
+    const auth = this.playgroundConfig.auth;
+    if (!auth || !this.authToken) {
+      return undefined;
+    }
+    if (!isProtectedAuthUrl(url, window.location.href, auth)) {
+      return undefined;
+    }
+    return { [auth.tokenHeader ?? 'X-Playground-Auth']: this.authToken };
+  }
+
+  private revokeTabAuthOnClose(): void {
+    const auth = this.playgroundConfig.auth;
+    const token = this.authToken;
+    if (!auth?.logoutUrl || !token) {
+      return;
+    }
+    this.authToken = null;
+    void fetch(auth.logoutUrl, {
+      method: 'POST',
+      credentials: 'same-origin',
+      keepalive: true,
+      headers: { [auth.tokenHeader ?? 'X-Playground-Auth']: token },
+    }).catch(() => undefined);
+  }
+
   private syncAuthUi(): void {
     const controls = document.getElementById('auth-controls');
     const userPill = document.getElementById('auth-user-pill');
@@ -1676,6 +1748,11 @@ class PlaygroundApp {
     const logoutBtn = document.getElementById('btn-auth-logout');
     const auth = this.playgroundConfig.auth;
     if (!auth) {
+      controls?.classList.add('hidden');
+      this.hideAuthPrompt();
+      return;
+    }
+    if (auth.onDemand && !this.authStatus.authenticated && !this.authPromptVisible) {
       controls?.classList.add('hidden');
       this.hideAuthPrompt();
       return;
@@ -1688,6 +1765,7 @@ class PlaygroundApp {
       loginLink.textContent = `Sign in with ${providerLabel}`;
     }
     if (this.authStatus.authenticated) {
+      this.authPromptVisible = false;
       const display = this.authStatus.user?.username
         ? `@${this.authStatus.user.username}`
         : this.authStatus.user?.name || `Signed in (${providerLabel})`;
@@ -1708,6 +1786,7 @@ class PlaygroundApp {
   }
 
   private hideAuthPrompt(): void {
+    this.authPromptVisible = false;
     document.getElementById('auth-prompt-banner')?.classList.add('hidden');
   }
 
@@ -1716,7 +1795,9 @@ class PlaygroundApp {
     if (!auth) {
       return false;
     }
+    this.authToken = null;
     this.authStatus = { authenticated: false };
+    this.authPromptVisible = true;
     this.syncAuthUi();
     const banner = document.getElementById('auth-prompt-banner');
     const msgEl = document.getElementById('auth-prompt-message');
@@ -1736,18 +1817,26 @@ class PlaygroundApp {
 
   private async handleAuthLogout(): Promise<void> {
     const auth = this.playgroundConfig.auth;
+    const token = this.authToken;
+    this.authToken = null;
     if (!auth?.logoutUrl) {
+      this.authStatus = { authenticated: false };
+      this.authPromptVisible = false;
+      this.syncAuthUi();
       return;
     }
     try {
+      const headers = token ? { [auth.tokenHeader ?? 'X-Playground-Auth']: token } : undefined;
       await fetch(auth.logoutUrl, {
         method: 'POST',
         credentials: 'same-origin',
+        ...(headers ? { headers } : {}),
       });
     } catch {
       // Clear local UI state even if network request fails.
     }
     this.authStatus = { authenticated: false };
+    this.authPromptVisible = false;
     this.syncAuthUi();
     this.showToast('Signed out', false);
   }
@@ -1969,8 +2058,15 @@ class PlaygroundApp {
     this.syncCustomPluginModeUi();
     this.setStatus(`Fetching ${nameFromPath}...`, true);
     try {
-      const resp = await fetch(parsed.href, { signal: this.lifecycleAbort.signal });
+      const wasmAuthHeaders = this.getProtectedFetchHeaders(parsed.href);
+      const resp = await fetch(parsed.href, {
+        signal: this.lifecycleAbort.signal,
+        ...(wasmAuthHeaders ? { credentials: 'same-origin', headers: wasmAuthHeaders } : {}),
+      });
       if (this.lifecycleAbort.signal.aborted) {
+        return false;
+      }
+      if (resp.status === 401 && this.handleAuthRequired('Sign in to load this private plugin artifact.')) {
         return false;
       }
       if (!resp.ok) {
@@ -2346,21 +2442,27 @@ class PlaygroundApp {
       pool[0]!;
     this.selectedFilePath = preferredFile.path;
   }
+  private resetToBuiltinSdk(toastMessage?: string): void {
+    if (this.activeConfigPluginId === null) {
+      return;
+    }
+    this.activeConfigPluginId = null;
+    this.activePluginId = 0;
+    this.normalizeViewModeForPlugin();
+    const customSection = document.getElementById('custom-plugin-section');
+    if (customSection) {
+      customSection.classList.add('hidden');
+    }
+    this.renderPluginTabsAndDiffBar();
+    if (toastMessage) {
+      this.showToast(toastMessage);
+    }
+  }
   private applyScenario(scenario: (typeof PATCH_SCENARIOS)[number]): void {
     this.asyncLoadSeq++;
     this.nodeExtractSeq++;
     this.clearUndoState();
-    if (this.activeConfigPluginId !== null) {
-      this.activeConfigPluginId = null;
-      this.activePluginId = 0;
-      this.normalizeViewModeForPlugin();
-      const customSection = document.getElementById('custom-plugin-section');
-      if (customSection) {
-        customSection.classList.add('hidden');
-      }
-      this.renderPluginTabsAndDiffBar();
-      this.showToast('Switched to TypeScript SDK for built-in Petstore example');
-    }
+    this.resetToBuiltinSdk('Switched to TypeScript SDK for built-in Petstore example');
     this.patchJson = scenario.json;
     this.targetHint = scenario.hint;
     this.syncInputsFromState();
@@ -2382,6 +2484,102 @@ class PlaygroundApp {
     void this.loadConfiguredBaseline(false).catch((err) => {
       this.setStatus(err instanceof Error ? err.message : String(err), false, true);
     });
+  }
+  private populateExamplesSelect(): void {
+    const exampleSelect = document.getElementById('example-select') as HTMLSelectElement | null;
+    if (!exampleSelect) {
+      return;
+    }
+    const configuredExamples = this.playgroundConfig.examples;
+    const optionsHtml =
+      configuredExamples && configuredExamples.length > 0
+        ? configuredExamples
+            .map((e) => `<option value="${this.escapeHtml(e.id)}">${this.escapeHtml(e.label)}</option>`)
+            .join('')
+        : PATCH_SCENARIOS.map((s) => `<option value="${s.id}">${this.escapeHtml(s.label)}</option>`).join('');
+    exampleSelect.innerHTML = `<option value="">Examples...</option>${optionsHtml}`;
+  }
+
+  private async applyConfiguredExample(example: PlaygroundExampleConfig): Promise<void> {
+    const seq = ++this.asyncLoadSeq;
+    this.patchRunSeq++;
+    this.nodeExtractSeq++;
+    this.setStatus(`Loading example (${example.label})...`, true);
+    try {
+      const authHeaders = this.getProtectedFetchHeaders(example.url);
+      const resp = await fetch(example.url, {
+        signal: this.lifecycleAbort.signal,
+        credentials: 'same-origin',
+        ...(authHeaders ? { headers: authHeaders } : {}),
+      });
+      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+        return;
+      }
+      if (resp.status === 401 && this.handleAuthRequired('Sign in to load this private example.')) {
+        return;
+      }
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status} (${resp.statusText || 'request failed'})`);
+      }
+      const rawBytes = new Uint8Array(await resp.arrayBuffer());
+      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+        return;
+      }
+      let text: string;
+      if (
+        rawBytes.length >= 2 &&
+        rawBytes[0] === 0x1f &&
+        rawBytes[1] === 0x8b &&
+        typeof DecompressionStream === 'function'
+      ) {
+        const decompressed = await new Response(
+          new Blob([rawBytes]).stream().pipeThrough(new DecompressionStream('gzip')),
+        ).arrayBuffer();
+        if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+          return;
+        }
+        text = utf8Decoder.decode(decompressed);
+      } else {
+        text = utf8Decoder.decode(rawBytes);
+      }
+      this.clearUndoState();
+      this.patchJson = text.trim();
+      this.targetHint = example.hint ?? '';
+      this.syncInputsFromState();
+      const configuredBaseline = this.playgroundConfig.baseline;
+      if (example.useBaseline !== false && configuredBaseline) {
+        const alreadyLoaded =
+          this.baselineMode === configuredBaseline.url && Boolean(this.currentResult?.baselineLoaded);
+        this.baselineMode = configuredBaseline.url;
+        this.baselineLabel = configuredBaseline.label ?? 'Configured Baseline';
+        this.customBaselineJson = '';
+        this.viewMode = 'unified';
+        this.autoSwitchedToAfter = false;
+        this.syncBaselineSelectUi();
+        if (alreadyLoaded) {
+          await this.runCurrentPatchAsync(false);
+        } else {
+          await this.loadConfiguredBaseline(false, true, seq);
+        }
+      } else {
+        this.resetToBuiltinSdk();
+        this.baselineMode = 'none';
+        this.customBaselineJson = '';
+        this.viewMode = 'after';
+        this.syncBaselineSelectUi();
+        await this.loadConfiguredBaseline(false, true, seq);
+      }
+      if (seq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
+        this.showToast(`Loaded example: ${example.label}`, false);
+      }
+    } catch (err) {
+      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
+        return;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      this.setStatus(`Failed to load example: ${msg}`, false, true);
+      this.showToast(`Could not load example: ${example.label}`, true);
+    }
   }
   private syncInputsFromState(): void {
     const patchInput = document.getElementById('patch-editor') as HTMLTextAreaElement | null;
@@ -3082,16 +3280,22 @@ class PlaygroundApp {
       this.syncInputsFromState();
       this.runCurrentPatch(false);
     });
-    // Examples dropdown (Swagger Editor / TS Playground pattern)
+    // Best-effort revocation of tab-scoped auth tokens when closing or navigating away.
+    window.addEventListener('pagehide', () => this.revokeTabAuthOnClose(), { signal: this.lifecycleAbort.signal });
+
+    // Examples dropdown (configured host examples when present, otherwise built-in Petstore presets)
     const exampleSelect = document.getElementById('example-select') as HTMLSelectElement | null;
     if (exampleSelect) {
-      exampleSelect.innerHTML =
-        `<option value="">Examples...</option>` +
-        PATCH_SCENARIOS.map((s) => `<option value="${s.id}">${this.escapeHtml(s.label)}</option>`).join('');
+      this.populateExamplesSelect();
       exampleSelect.addEventListener('change', () => {
         const chosenId = exampleSelect.value;
         exampleSelect.value = '';
         if (!chosenId) {
+          return;
+        }
+        const configured = this.playgroundConfig.examples?.find((e) => e.id === chosenId);
+        if (configured) {
+          void this.applyConfiguredExample(configured);
           return;
         }
         const sc = PATCH_SCENARIOS.find((s) => s.id === chosenId);

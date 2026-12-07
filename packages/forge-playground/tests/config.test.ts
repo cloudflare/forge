@@ -4,6 +4,7 @@ import {
   buildAuthLoginHref,
   EMPTY_PLAYGROUND_CONFIG,
   isProtectedAuthUrl,
+  parsePlaygroundAuthClaim,
   parsePlaygroundAuthStatus,
   parsePlaygroundConfig,
   resolvePluginQueryParam,
@@ -178,6 +179,113 @@ describe('parsePlaygroundConfig', () => {
     );
     assert.deepEqual(invalidScheme, EMPTY_PLAYGROUND_CONFIG);
   });
+
+  it('parses valid same-origin examples and rejects cross-origin, duplicate, or invalid entries', () => {
+    const valid = parsePlaygroundConfig(
+      {
+        plugins: [],
+        examples: [
+          {
+            id: 'add-endpoint',
+            label: 'Add Zone Endpoint',
+            url: '/examples/add-endpoint.json',
+            hint: 'zones',
+            useBaseline: true,
+          },
+          {
+            id: 'add-endpoint',
+            label: 'Duplicate ID',
+            url: '/examples/dup.json',
+          },
+          {
+            id: 'evil',
+            label: 'Cross Origin',
+            url: 'https://evil.example.net/examples/evil.json',
+          },
+          {
+            id: 'standalone',
+            label: 'Standalone Spec',
+            url: '/examples/standalone.yaml',
+            useBaseline: false,
+          },
+        ],
+      },
+      configHref,
+    );
+    assert.deepEqual(valid, {
+      plugins: [],
+      examples: [
+        {
+          id: 'add-endpoint',
+          label: 'Add Zone Endpoint',
+          url: 'https://playground.example.com/examples/add-endpoint.json',
+          hint: 'zones',
+          useBaseline: true,
+        },
+        {
+          id: 'standalone',
+          label: 'Standalone Spec',
+          url: 'https://playground.example.com/examples/standalone.yaml',
+          useBaseline: false,
+        },
+      ],
+    });
+  });
+
+  it('parses tab-scoped on-demand claimUrl auth config and rejects invalid claimUrl or tokenHeader', () => {
+    const valid = parsePlaygroundConfig(
+      {
+        plugins: [],
+        auth: {
+          loginUrl: '/auth/login',
+          claimUrl: '/auth/claim',
+          logoutUrl: '/auth/logout',
+          tokenHeader: 'X-Playground-Auth',
+          onDemand: true,
+          label: 'GitLab',
+          protectedPathPrefixes: ['/gitlab/'],
+        },
+      },
+      configHref,
+    );
+    assert.deepEqual(valid, {
+      plugins: [],
+      auth: {
+        loginUrl: 'https://playground.example.com/auth/login',
+        claimUrl: 'https://playground.example.com/auth/claim',
+        logoutUrl: 'https://playground.example.com/auth/logout',
+        tokenHeader: 'X-Playground-Auth',
+        onDemand: true,
+        label: 'GitLab',
+        protectedPathPrefixes: ['/gitlab/'],
+      },
+    });
+
+    const invalidHeader = parsePlaygroundConfig(
+      {
+        plugins: [],
+        auth: {
+          loginUrl: '/auth/login',
+          claimUrl: '/auth/claim',
+          tokenHeader: 'Bad Header: Name',
+        },
+      },
+      configHref,
+    );
+    assert.deepEqual(invalidHeader, EMPTY_PLAYGROUND_CONFIG);
+
+    const crossOriginClaim = parsePlaygroundConfig(
+      {
+        plugins: [],
+        auth: {
+          loginUrl: '/auth/login',
+          claimUrl: 'https://evil.example.net/auth/claim',
+        },
+      },
+      configHref,
+    );
+    assert.deepEqual(crossOriginClaim, EMPTY_PLAYGROUND_CONFIG);
+  });
 });
 
 describe('resolvePluginQueryParam', () => {
@@ -271,5 +379,23 @@ describe('auth helpers', () => {
       authenticated: true,
       user: { username: 'alice', name: 'Alice' },
     });
+  });
+
+  it('parses auth claim payloads safely', () => {
+    assert.deepEqual(parsePlaygroundAuthClaim(null), { authenticated: false });
+    assert.deepEqual(parsePlaygroundAuthClaim({ authenticated: true }), { authenticated: false });
+    assert.deepEqual(parsePlaygroundAuthClaim({ authenticated: true, token: '   ' }), { authenticated: false });
+    assert.deepEqual(
+      parsePlaygroundAuthClaim({
+        authenticated: true,
+        token: 'v1.tab-token',
+        user: { username: 'alice', name: 'Alice' },
+      }),
+      {
+        authenticated: true,
+        token: 'v1.tab-token',
+        user: { username: 'alice', name: 'Alice' },
+      },
+    );
   });
 });

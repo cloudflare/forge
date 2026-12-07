@@ -16,10 +16,22 @@ export interface PlaygroundBaselineConfig {
   readonly url: string;
   readonly label?: string;
 }
+
+export interface PlaygroundExampleConfig {
+  readonly id: string;
+  readonly label: string;
+  readonly url: string;
+  readonly hint?: string;
+  readonly useBaseline?: boolean;
+}
+
 export interface PlaygroundAuthConfig {
-  readonly statusUrl: string;
+  readonly statusUrl?: string;
   readonly loginUrl: string;
   readonly logoutUrl?: string;
+  readonly claimUrl?: string;
+  readonly tokenHeader?: string;
+  readonly onDemand?: boolean;
   readonly label?: string;
   readonly protectedPathPrefixes: readonly string[];
 }
@@ -34,16 +46,20 @@ export interface PlaygroundAuthStatus {
   readonly user?: PlaygroundAuthUser;
 }
 
+export interface PlaygroundAuthClaimResult extends PlaygroundAuthStatus {
+  readonly token?: string;
+}
+
 export interface PlaygroundConfig {
   readonly plugins: readonly PlaygroundPluginConfig[];
   readonly baseline?: PlaygroundBaselineConfig;
+  readonly examples?: readonly PlaygroundExampleConfig[];
   readonly auth?: PlaygroundAuthConfig;
 }
 
 export const EMPTY_PLAYGROUND_CONFIG: PlaygroundConfig = {
   plugins: [],
 };
-
 export type PluginUrlResolution =
   | { readonly kind: 'config'; readonly plugin: PlaygroundPluginConfig }
   | { readonly kind: 'same-origin'; readonly url: string }
@@ -72,14 +88,28 @@ function resolveSameOriginHttpUrl(raw: unknown, baseHref: string, baseOrigin: st
   }
 }
 
+const VALID_HEADER_NAME_RE = /^[A-Za-z0-9-]+$/;
+
 function parseAuthConfig(raw: unknown, configHref: string, baseOrigin: string): PlaygroundAuthConfig | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return undefined;
   }
   const obj = raw as Record<string, unknown>;
-  const statusUrl = resolveSameOriginHttpUrl(obj.statusUrl, configHref, baseOrigin);
   const loginUrl = resolveSameOriginHttpUrl(obj.loginUrl, configHref, baseOrigin);
-  if (!statusUrl || !loginUrl) {
+  if (!loginUrl) {
+    return undefined;
+  }
+  const statusUrl =
+    obj.statusUrl === undefined ? undefined : resolveSameOriginHttpUrl(obj.statusUrl, configHref, baseOrigin);
+  if (obj.statusUrl !== undefined && !statusUrl) {
+    return undefined;
+  }
+  const claimUrl =
+    obj.claimUrl === undefined ? undefined : resolveSameOriginHttpUrl(obj.claimUrl, configHref, baseOrigin);
+  if (obj.claimUrl !== undefined && !claimUrl) {
+    return undefined;
+  }
+  if (!statusUrl && !claimUrl) {
     return undefined;
   }
   const logoutUrl =
@@ -87,6 +117,18 @@ function parseAuthConfig(raw: unknown, configHref: string, baseOrigin: string): 
   if (obj.logoutUrl !== undefined && !logoutUrl) {
     return undefined;
   }
+  let tokenHeader: string | undefined;
+  if (obj.tokenHeader !== undefined) {
+    if (typeof obj.tokenHeader !== 'string') {
+      return undefined;
+    }
+    const trimmedHeader = obj.tokenHeader.trim();
+    if (!trimmedHeader || !VALID_HEADER_NAME_RE.test(trimmedHeader)) {
+      return undefined;
+    }
+    tokenHeader = trimmedHeader;
+  }
+  const onDemand = obj.onDemand === true ? true : undefined;
   const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : undefined;
   const prefixes: string[] = [];
   const seen = new Set<string>();
@@ -104,9 +146,12 @@ function parseAuthConfig(raw: unknown, configHref: string, baseOrigin: string): 
     }
   }
   return {
-    statusUrl,
+    ...(statusUrl ? { statusUrl } : {}),
     loginUrl,
     ...(logoutUrl ? { logoutUrl } : {}),
+    ...(claimUrl ? { claimUrl } : {}),
+    ...(tokenHeader ? { tokenHeader } : {}),
+    ...(onDemand ? { onDemand } : {}),
     ...(label ? { label } : {}),
     protectedPathPrefixes: prefixes,
   };
@@ -132,6 +177,46 @@ function parseBaselineConfig(
   }
   const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : undefined;
   return label ? { url, label } : { url };
+}
+
+function parseExamplesConfig(
+  raw: unknown,
+  configHref: string,
+  baseOrigin: string,
+): readonly PlaygroundExampleConfig[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const examples: PlaygroundExampleConfig[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      continue;
+    }
+    const entry = item as Record<string, unknown>;
+    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    const label = typeof entry.label === 'string' ? entry.label.trim() : '';
+    const url = resolveSameOriginHttpUrl(entry.url, configHref, baseOrigin);
+    if (!id || !label || !url || seenIds.has(id)) {
+      if (typeof entry.url === 'string' && entry.url.trim() && !url) {
+        console.warn(
+          `[forge-playground] Ignoring non-same-origin or invalid example "${id}" in playground.config.json: ${entry.url}`,
+        );
+      }
+      continue;
+    }
+    seenIds.add(id);
+    const hint = typeof entry.hint === 'string' && entry.hint.trim() ? entry.hint.trim() : undefined;
+    const useBaseline = typeof entry.useBaseline === 'boolean' ? entry.useBaseline : undefined;
+    examples.push({
+      id,
+      label,
+      url,
+      ...(hint ? { hint } : {}),
+      ...(useBaseline !== undefined ? { useBaseline } : {}),
+    });
+  }
+  return examples.length > 0 ? examples : undefined;
 }
 /**
  * Parses a raw `playground.config.json` payload against the config's own URL.
@@ -195,10 +280,12 @@ export function parsePlaygroundConfig(raw: unknown, configHref: string): Playgro
   }
 
   const baseline = parseBaselineConfig(record.baseline, configHref, baseOrigin);
+  const examples = parseExamplesConfig(record.examples, configHref, baseOrigin);
   const auth = parseAuthConfig(record.auth, configHref, baseOrigin);
   return {
     plugins,
     ...(baseline ? { baseline } : {}),
+    ...(examples ? { examples } : {}),
     ...(auth ? { auth } : {}),
   };
 }
@@ -272,6 +359,23 @@ export function parsePlaygroundAuthStatus(raw: unknown): PlaygroundAuthStatus {
     }
   }
   return { authenticated: true };
+}
+
+export function parsePlaygroundAuthClaim(raw: unknown): PlaygroundAuthClaimResult {
+  const status = parsePlaygroundAuthStatus(raw);
+  if (!status.authenticated) {
+    return { authenticated: false };
+  }
+  const obj = raw as Record<string, unknown>;
+  const token = typeof obj.token === 'string' && obj.token.trim() ? obj.token.trim() : undefined;
+  if (!token) {
+    return { authenticated: false };
+  }
+  return {
+    authenticated: true,
+    token,
+    ...(status.user ? { user: status.user } : {}),
+  };
 }
 /**
  * Classifies a `?plugin=` query parameter:
@@ -371,18 +475,58 @@ export async function fetchPlaygroundConfig(
 }
 
 /**
+ * Claims an optional one-time post-OAuth token into tab-scoped in-memory state
+ * via `POST auth.claimUrl`. Returns `{ authenticated: false }` when no pending
+ * handoff exists or on any non-OK/malformed response.
+ */
+export async function claimPlaygroundAuthToken(
+  auth: PlaygroundAuthConfig,
+  signal?: AbortSignal,
+): Promise<PlaygroundAuthClaimResult> {
+  if (!auth.claimUrl) {
+    return { authenticated: false };
+  }
+  try {
+    const resp = await fetch(auth.claimUrl, {
+      method: 'POST',
+      signal: signal ?? null,
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) {
+      return { authenticated: false };
+    }
+    const contentType = resp.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      return { authenticated: false };
+    }
+    return parsePlaygroundAuthClaim(await resp.json());
+  } catch {
+    return { authenticated: false };
+  }
+}
+
+/**
  * Fetches optional same-origin auth session status from `auth.statusUrl`.
  * Returns `{ authenticated: false }` on any non-OK or malformed response.
  */
 export async function fetchPlaygroundAuthStatus(
   auth: PlaygroundAuthConfig,
   signal?: AbortSignal,
+  token?: string | null,
 ): Promise<PlaygroundAuthStatus> {
+  if (!auth.statusUrl) {
+    return { authenticated: false };
+  }
   try {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (token) {
+      headers[auth.tokenHeader ?? 'X-Playground-Auth'] = token;
+    }
     const resp = await fetch(auth.statusUrl, {
       signal: signal ?? null,
       credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
+      headers,
     });
     if (!resp.ok) {
       return { authenticated: false };

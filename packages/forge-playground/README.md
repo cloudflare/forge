@@ -20,7 +20,7 @@ You can link to any CORS-enabled OpenAPI 3.X spec, Before vs. After diff, or com
 
 ## Host Configuration (`playground.config.json`)
 
-Self-hosted deployments can serve an optional same-origin `playground.config.json` alongside the playground assets to register trusted same-origin `.wasm` WIT plugins as first-class generator tabs, a default same-origin OpenAPI baseline (JSON, YAML, or gzipped `.json.gz`), and optional same-origin authentication endpoints for private artifact proxies without modifying the playground codebase:
+Self-hosted deployments can serve an optional same-origin `playground.config.json` alongside the playground assets to register trusted same-origin `.wasm` WIT plugins as first-class generator tabs, a default same-origin OpenAPI baseline (JSON, YAML, or gzipped `.json.gz`), domain-specific example specs/patches, and optional same-origin authentication endpoints for private artifact proxies without modifying the playground codebase:
 
 ```json
 {
@@ -36,21 +36,32 @@ Self-hosted deployments can serve an optional same-origin `playground.config.jso
     "url": "/baselines/openapi.json.gz",
     "label": "My API"
   },
+  "examples": [
+    {
+      "id": "add-endpoint",
+      "label": "Add Endpoint Patch",
+      "url": "/examples/add-endpoint.json",
+      "useBaseline": true
+    }
+  ],
   "auth": {
-    "statusUrl": "/auth/status",
     "loginUrl": "/auth/login",
+    "claimUrl": "/auth/claim",
     "logoutUrl": "/auth/logout",
+    "tokenHeader": "X-Playground-Auth",
+    "onDemand": true,
     "label": "SSO",
     "protectedPathPrefixes": ["/private/"]
   }
 }
 ```
 
-- Only same-origin `http(s)` URLs are accepted for plugins, baseline, and auth endpoints.
+- Only same-origin `http(s)` URLs are accepted for plugins, baseline, examples, and auth endpoints.
 - When `baseline` is configured and no `?baseline=`, `?before=`, `?after=`, or `?url=` query parameter overrides it, the playground loads that baseline on startup (decompressing gzip payloads transparently) and adds it to the baseline selector dropdown.
+- When `examples` is configured, the Examples dropdown lists those deployment-specific specs/patches instead of the built-in Petstore examples; entries with `"useBaseline": true` apply directly against the configured `baseline`.
 - When a plugin sets `"default": true` and no `?plugin=` parameter overrides it, that plugin is selected on load.
 - Configured plugins can also be referenced directly via `?plugin=<id>`.
-- When `auth` is configured, the topbar displays sign-in/sign-out controls backed by `statusUrl` (`{ "authenticated": boolean, "user"?: { "username"?: string, "name"?: string } }`), and unauthenticated fetches matching `protectedPathPrefixes` or returning HTTP `401` show a sign-in banner that redirects to `loginUrl?return_to=<current-relative-url>`.
+- When `auth` is configured, deployments can either use a session cookie backed by `statusUrl` or a tab-scoped, zero-persistence token flow backed by `claimUrl` (`POST` returning `{ "authenticated": true, "token": "...", "user"?: ... }`) sent only in `tokenHeader` (default `X-Playground-Auth`) on requests matching `protectedPathPrefixes` and revoked via `logoutUrl` on sign-out or tab close (`pagehide`). Setting `"onDemand": true` keeps sign-in controls hidden until the page actually requests a protected URL or receives HTTP `401`.
 - Remote URLs are fetched directly by the browser, so the target host must allow cross-origin requests (CORS) or be served from the same origin. For private specs or local files, upload or drag-and-drop the OpenAPI JSON/YAML or `.wasm` component directly in the UI.
 
 ## Local Development & Self-Hosting
