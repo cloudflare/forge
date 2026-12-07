@@ -1,4 +1,4 @@
-import { readCfMetadata } from './cf-metadata.ts';
+import { fetchCfMetadata } from './cf-metadata.ts';
 
 /** A positional or an option of a cf command. */
 export interface CliArgument {
@@ -28,7 +28,12 @@ interface CliMetadata {
   commands: CliCommand[];
 }
 
-const readCliMetadata = (file: string): CliMetadata => readCfMetadata(file) as CliMetadata;
+// Fetched when the module loads, so snippets, which render synchronously, can
+// look commands up.
+const [handWrittenMetadata, commandsMetadata] = (await Promise.all([
+  fetchCfMetadata('hand-written-commands.json'),
+  fetchCfMetadata('commands.json'),
+])) as [CliMetadata, CliMetadata];
 
 const operationKey = (method: string, path: string): string => `${method.toUpperCase()} ${path}`;
 
@@ -40,9 +45,9 @@ let byOperation: Map<string, CliCommand[]> | undefined;
  */
 function commandsByOperation(): Map<string, CliCommand[]> {
   if (byOperation) return byOperation;
-  const handWritten = new Set(readCliMetadata('hand-written-commands.json').commands.map((c) => c.command));
+  const handWritten = new Set(handWrittenMetadata.commands.map((c) => c.command));
   byOperation = new Map();
-  for (const command of readCliMetadata('commands.json').commands) {
+  for (const command of commandsMetadata.commands) {
     if (!command.httpMethod || !command.apiPath || handWritten.has(command.command)) continue;
     const key = operationKey(command.httpMethod, command.apiPath);
     byOperation.set(key, [...(byOperation.get(key) ?? []), command]);
