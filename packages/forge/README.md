@@ -70,8 +70,10 @@ cat openapi.json | npx forge normalize -
 Without `--write` it changes nothing and prints one document to standard
 output, so several files need `--write` or `--check`. A file with nothing to
 rewrite is left as it is, a link is followed and stays a link, and a read-only
-file is left as it is, with an error. `--log-level info` says how many times each key was
-rewritten. Documents have to be JSON: YAML is not supported yet.
+file is left as it is, with an error. Unsupported extensions from the selected
+sources are left unchanged and logged as warnings on standard error (pass
+`--log-level error` to silence them). `--log-level info` says how many times
+each key was rewritten. Documents have to be JSON: YAML is not supported yet.
 
 By default every compatibility source is normalized. Use `--from cloudflare`,
 `--from fern`, or `--from stainless` to select only that source; repeat `--from`

@@ -1,11 +1,11 @@
-//! What a document means, which is where a key is to be rewritten.
+//! What a document means, which is where a key is to be rewritten or checked.
 //!
-//! The walk follows the document as `forge` reads it: down from `paths` and
-//! `components` to the operations, the parameters and the schemas, which are
-//! the objects that have keys to rewrite, and no further. Everything else is
-//! passed over. What is below an object is found by what kind of object it is
-//! and what the key is, in [`child`], which is the one place that says where
-//! `forge` reads.
+//! The walk follows the document down from `paths` and `components` to the
+//! operations, the parameters and the schemas, which are the objects that have
+//! keys to rewrite, and also visits `info`, `servers`, `tags`, `headers`, and
+//! `securitySchemes` to report unsupported extensions from selected sources.
+//! What is below an object is found by what kind of object it is and what the
+//! key is, in [`child`].
 
 use serde_json::{Map, Value};
 
@@ -22,7 +22,7 @@ enum Kind {
     /// An alias of an operation, which has the keys of one.
     Alias,
     Parameter,
-    /// A request body or a response, which has nothing but a `content` to read.
+    /// A request body or a response, with `content` and (on responses) `headers`.
     Body,
     /// A media type, which has nothing but a `schema` to read.
     Media,

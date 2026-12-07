@@ -773,6 +773,7 @@ fn unsupported_extensions_log_warnings_with_counts_and_are_left_unchanged() {
   "info": {"title": "t", "version": "1", "x-fern-sdk-name": "acme"},
   "x-fern-global-headers": [],
   "paths": {
+    "x-fern-paths": true,
     "/a": {
       "get": {
         "x-fern-sdk-group-name": ["a"],
@@ -781,10 +782,13 @@ fn unsupported_extensions_log_warnings_with_counts_and_are_left_unchanged() {
         "x-stainless-skip": true,
         "x-forge-params": {"id": {"flag": "id"}},
         "x-stability": "stable",
-        "responses": {"200": {
-          "description": "ok",
-          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/S"}}}
-        }}
+        "responses": {
+          "x-fern-responses": true,
+          "200": {
+            "description": "ok",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/S"}}}
+          }
+        }
       }
     }
   },
@@ -825,6 +829,14 @@ fn unsupported_extensions_log_warnings_with_counts_and_are_left_unchanged() {
     );
     assert!(
         err.contains("warn: stdin: unsupported extension x-fern-global-headers (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-paths (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-responses (1 occurrence), left unchanged"),
         "{err}"
     );
     assert!(
@@ -948,4 +960,26 @@ fn check_succeeds_when_only_unsupported_extensions_are_present() {
         err.contains("warn: stdin: unsupported extension x-fern-audiences (1 occurrence), left unchanged"),
         "{err}"
     );
+}
+
+#[test]
+fn write_leaves_file_unchanged_and_still_warns_when_only_unsupported_extensions_are_present() {
+    let dir = dir("unsupported-unchanged");
+    let file = dir.join("spec.json");
+    let written = format!("{NATIVE}\n").replace(
+        r#""x-forge-method-name":"get""#,
+        r#""x-forge-method-name":"get","x-fern-audiences":["public"]"#,
+    );
+    fs::write(&file, &written).unwrap();
+
+    let out = rewrite(&[file.to_str().unwrap()], "");
+
+    succeeded(&out);
+    assert_eq!(fs::read_to_string(&file).unwrap(), written);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("unsupported extension x-fern-audiences (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(err.contains("1 file: 0 rewritten, 1 unchanged"), "{err}");
 }

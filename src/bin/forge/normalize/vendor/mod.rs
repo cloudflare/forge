@@ -34,9 +34,7 @@ pub(super) trait Source: Sync {
 
     /// Whether `key` belongs to this source's vocabulary, so that seeing it
     /// without a normalizer means an unsupported extension was left unchanged.
-    fn owns(&self, _key: &str) -> bool {
-        false
-    }
+    fn owns(&self, key: &str) -> bool;
 
     /// The normalizer for `key` on operations and aliases, if there is one.
     fn definition(&self, _key: &str) -> Option<&dyn Normalize> {
