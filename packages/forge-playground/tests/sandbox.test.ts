@@ -308,7 +308,7 @@ describe('preview_sandbox safe rendering', () => {
       '| `GET` | `/pets` |',
     ].join('\n');
     const html = renderMarkdownPreviewHtml(md);
-    assert.doesNotMatch(html, /<script>/);
+    assert.doesNotMatch(html, /<script/i);
     assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
     assert.match(html, /href="https:\/\/example\.com\/docs"/);
     assert.doesNotMatch(html, /href="javascript:/i);
