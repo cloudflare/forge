@@ -113,6 +113,16 @@ jobs:
 
       - uses: ./.github/actions/setup-workspace
 
+      # `forge-docs` embeds the Forge Web Playground, which compiles its Rust
+      # core to `wasm32-unknown-unknown` using `rust-toolchain.toml`.
+      - name: Install Rust toolchain
+        uses: moonrepo/setup-rust@abb2d32350334249b178c401e5ec5836e0cd88d3 # v1.3.0
+        with:
+          targets: wasm32-unknown-unknown
+          cache: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       # The build lints every page after building it, so a broken internal
       # link fails here.
       - name: Build

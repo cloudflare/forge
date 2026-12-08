@@ -1,0 +1,51 @@
+---
+import { withBase } from "@cloudflare/nimbus-docs/runtime";
+import BaseLayout from "@/layouts/BaseLayout.astro";
+import Header from "@/components/Header.astro";
+import rawPlaygroundHtml from "../../../forge-playground/ui/index.html?raw";
+
+const bodyMatch = rawPlaygroundHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+if (!bodyMatch) {
+  throw new Error("Could not extract <body> from packages/forge-playground/ui/index.html");
+}
+const playgroundMarkup = bodyMatch[1]
+  .replace(/<script\b[^>]*\bsrc=["']app\.js["'][^>]*><\/script>/gi, "")
+  .replace(/<header\s+class="topbar">/i, '<div class="topbar" role="toolbar" aria-label="Playground controls">')
+  .replace(/<\/header>/i, "</div>")
+  .replace(/<main\s+class="workspace">/i, '<div class="workspace">')
+  .replace(/<\/main>/i, "</div>")
+  .trim();
+const assetBase = withBase("/playground", import.meta.env.BASE_URL);
+const styleHref = `${assetBase}/style.css`;
+const appScriptSrc = `${assetBase}/app.js`;
+const wasmHref = `${assetBase}/forge_web_wasm.wasm`;
+---
+
+<BaseLayout
+  title="Playground"
+  description="Interactive OpenAPI 3.x compiler, SDK/Cap'n Web/IR diff explorer, Custom Plugin runner, and interactive plugin sandboxes for Forge."
+  head={[
+    {
+      tag: "link",
+      attrs: { rel: "preload", href: wasmHref, as: "fetch", type: "application/wasm", crossorigin: "anonymous" },
+    },
+    { tag: "link", attrs: { rel: "preload", href: appScriptSrc, as: "script" } },
+    { tag: "link", attrs: { rel: "stylesheet", href: styleHref } },
+  ]}
+>
+  <div class="forge-playground-page-shell flex flex-col min-h-screen">
+    <Header showSidebar={false} />
+    <main
+      id="main-content"
+      tabindex="-1"
+      class="flex-1 flex flex-col min-h-0"
+    >
+      <div
+        class="forge-playground-root docs-hosted"
+        data-playground-asset-base={assetBase}
+        set:html={playgroundMarkup}
+      />
+    </main>
+  </div>
+  <script is:inline src={appScriptSrc} defer></script>
+</BaseLayout>

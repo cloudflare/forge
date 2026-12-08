@@ -416,6 +416,21 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  packages/forge-playground:
+    devDependencies:
+      cf:
+        specifier: 1.0.0-beta.27
+        version: 1.0.0-beta.27(@types/node@26.0.1)
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
+
   packages/redocly-plugin-forge:
     dependencies:
       '@redocly/ajv':

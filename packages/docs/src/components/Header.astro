@@ -40,20 +40,44 @@ const apiHrefs = (
 ).filter(({ href }) => href !== "/");
 // The reference the page is in: the longest mount that is the path or a folder of it.
 const mountOf = (href: string) => href.replace(/\/$/, "");
+const normalizedPath = currentSlug.replace(/^\/+/, "");
+const isPlayground = normalizedPath === "playground" || normalizedPath.startsWith("playground/");
 const activeApi = apiHrefs
   .filter(({ href }) => currentSlug === mountOf(href) || currentSlug.startsWith(`${mountOf(href)}/`))
   .sort((a, b) => b.href.length - a.href.length)[0];
-const sections =
-  sidebarSections.length >= 2 || sectionsProp || apiHrefs.length === 0
-    ? sidebarSections
-    : [
-        // A page outside every collection (the 404) is in neither tab.
-        { label: "Docs", href: "/", isActive: activeApi === undefined && collection !== undefined },
-        ...apiHrefs.map((api) => ({
-          label: apiHrefs.length === 1 ? "API reference" : (api.entry.label ?? api.entry.collection),
-          href: api.href,
-          isActive: api === activeApi,
+const sections = sectionsProp
+  ? sidebarSections
+  : sidebarSections.length >= 2
+    ? [
+        ...sidebarSections.map((section) => ({
+          ...section,
+          isActive: !isPlayground && section.isActive,
         })),
+        {
+          label: "Playground",
+          href: "/playground/",
+          isActive: isPlayground,
+        },
+      ]
+    : [
+        /* A page outside every collection (the 404) is in neither tab. */
+        {
+          label: "Docs",
+          href: "/",
+          isActive: !isPlayground && activeApi === undefined && collection !== undefined,
+        },
+        ...apiHrefs.map((api) => ({
+          label:
+            api.entry.label ??
+            (apiHrefs.length === 1 ? "API reference" : api.entry.collection),
+          href: api.href,
+          isActive: !isPlayground && api === activeApi,
+        })),
+        {
+          label: "Playground",
+          href: "/playground/",
+          isActive: isPlayground,
+        },
       ];
 const showSections = sections.length >= 2;
 const homeHref = withBase("/", import.meta.env.BASE_URL);
@@ -65,7 +89,6 @@ const resolveSectionHref = (href: string): string =>
   <div class="mx-auto flex items-center justify-between gap-3 h-14 px-4 lg:px-6">
     <div class="flex items-center gap-3 min-w-0">
       <slot name="brand">
-        {/* The mark alone; the site title stays as the link's accessible name. */}
         <a href={homeHref} class="flex shrink-0 items-center text-foreground transition-opacity hover:opacity-70">
           <Logo class="h-5 w-8 shrink-0" />
           <span class="sr-only">{config.title}</span>
@@ -145,3 +168,18 @@ const resolveSectionHref = (href: string): string =>
     </nav>
   )}
 </header>
+
+<script>
+  const isPlaygroundPath = (url: URL) => {
+    const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+    const path = base && url.pathname.startsWith(base) ? url.pathname.slice(base.length) : url.pathname;
+    return path === "/playground" || path.startsWith("/playground/");
+  };
+
+  document.addEventListener("astro:before-swap", (event) => {
+    if (isPlaygroundPath(event.from) !== isPlaygroundPath(event.to)) {
+      event.viewTransition.ready?.catch(() => {});
+      event.viewTransition.skipTransition();
+    }
+  });
+</script>

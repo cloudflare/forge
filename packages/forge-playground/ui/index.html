@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en" class="forge-playground-standalone">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Forge Playground - OpenAPI 3.x SDK Diff &amp; Plugin Explorer</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f6821f'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='ui-monospace,SFMono-Regular,Menlo,monospace' font-size='18' font-weight='700' fill='%23111'%3Ef%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="preload" href="forge_web_wasm.wasm" as="fetch" type="application/wasm" crossorigin="anonymous" />
+    <link rel="preload" href="app.js" as="script" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="forge-playground-root standalone-playground">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-logo">forge</span>
+          <span class="brand-sub">playground</span>
+        </div>
+        <select
+          id="baseline-mode-select"
+          class="preset-select"
+          title="Choose the active OpenAPI baseline (Standalone / No Baseline, Custom URL, or Inline Before/After)"
+        >
+          <option value="none" selected>No Baseline (Standalone)</option>
+          <option value="inline" hidden>Baseline: Inline Before/After</option>
+          <option value="custom-url">Baseline: Custom URL...</option>
+        </select>
+        <button
+          id="baseline-badge"
+          class="baseline-badge"
+          type="button"
+          title="Click to browse all service groups, endpoints, and schemas in the active baseline"
+        >
+          <span class="spinner"></span> Initializing WASM...
+        </button>
+        <label
+          id="upload-json-label"
+          class="btn"
+          title="Upload or drop any OpenAPI 3.X JSON/YAML spec, service bundle, or schema/path patch"
+        >
+          Upload Spec
+          <input
+            id="upload-json-input"
+            type="file"
+            accept=".json,.yaml,.yml,application/json,text/yaml,application/x-yaml"
+            hidden
+          />
+        </label>
+        <form id="load-url-form" class="url-load-form">
+          <input
+            id="load-url-input"
+            class="url-load-input"
+            placeholder="https://example.com/openapi.json"
+            title="Load any OpenAPI spec or service bundle / patch JSON from a URL (?url=...)"
+          />
+          <button class="btn small-btn" type="submit">Load URL</button>
+        </form>
+        <select
+          id="example-select"
+          class="preset-select"
+          aria-label="Load an example patch or bundle"
+          title="Load a sample schema patch, service bundle, conflict check, or model-hoist scenario"
+        ></select>
+      </div>
+      <div class="topbar-right">
+        <div id="auth-controls" class="auth-controls hidden">
+          <span id="auth-user-pill" class="auth-user-pill hidden"></span>
+          <a id="btn-auth-login" class="btn small-btn hidden" href="#">Sign in</a>
+          <button id="btn-auth-logout" class="btn small-btn hidden" type="button">Sign out</button>
+        </div>
+        <button
+          id="btn-copy-markdown"
+          class="btn accent-btn"
+          type="button"
+          title="Copy formatted GitHub PR/Issue Markdown summary with diff excerpt"
+        >
+          Copy Markdown
+        </button>
+      </div>
+    </header>
+
+    <div id="auth-prompt-banner" class="auth-prompt-banner hidden" role="status">
+      <span id="auth-prompt-message" class="auth-prompt-message">Sign in to load private artifacts.</span>
+      <a id="btn-auth-prompt-login" class="btn small-btn accent-btn" href="#">Sign in</a>
+    </div>
+    <main class="workspace">
+      <!-- Left Column: Replacement Node / Patch Editor + Custom Plugin Editor + Full-Picture Diagnostics -->
+      <section class="pane left-pane">
+        <div class="pane-card editor-card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span id="openapi-card-title" class="card-title">OpenAPI JSON</span>
+              <span id="detected-kind-badge" class="detected-badge baseline-only">Auto-Detect</span>
+              <code id="detected-target-summary" class="target-summary">Baseline (Unmodified)</code>
+              <button
+                id="btn-jump-openapi-change"
+                class="btn small-btn openapi-change-pill hidden"
+                type="button"
+                title="Click to jump between changed lines in the OpenAPI JSON editor"
+              ></button>
+              <button
+                id="editing-origin-chip"
+                class="btn small-btn replace-mode-pill mode-replace hidden"
+                type="button"
+                title="Click to cancel/detach this node mapping"
+              ></button>
+              <button
+                id="btn-undo-load"
+                class="btn small-btn hidden"
+                type="button"
+                title="Restore the previous patch before this baseline node was loaded"
+              >
+                ↩ Undo Load
+              </button>
+            </div>
+            <div class="card-actions">
+              <div id="quick-search-wrap" class="quick-search-wrap">
+                <input
+                  id="quick-node-search"
+                  class="quick-search-input"
+                  type="search"
+                  autocomplete="off"
+                  placeholder="Load service, /path, or schema..."
+                  title="Search any service group, endpoint path, or schema in the baseline to load its OpenAPI JSON into the editor"
+                />
+                <div id="quick-search-dropdown" class="quick-search-dropdown hidden"></div>
+              </div>
+              <button
+                id="btn-set-as-baseline"
+                class="btn small-btn"
+                type="button"
+                title="Set the OpenAPI spec currently in the editor as the active Before baseline so you can diff changes against it"
+              >
+                Set as Baseline
+              </button>
+              <button
+                id="btn-toggle-yaml-json"
+                class="btn small-btn"
+                type="button"
+                title="Convert and toggle the editor between OpenAPI YAML and OpenAPI JSON"
+              >
+                YAML
+              </button>
+              <button id="btn-format-json" class="btn small-btn" type="button">Format</button>
+              <button
+                id="btn-clear-patch"
+                class="btn small-btn"
+                type="button"
+                title="Clear patch and view unmodified baseline"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+          <div class="code-editor-wrap">
+            <pre id="patch-gutter" class="editor-gutter" aria-hidden="true">1</pre>
+            <div class="patch-editor-stage">
+              <div id="patch-backdrop" class="patch-backdrop" aria-hidden="true"></div>
+              <textarea
+                id="patch-editor"
+                class="code-textarea"
+                spellcheck="false"
+                autocomplete="off"
+                autocapitalize="off"
+                placeholder="Paste or drop an OpenAPI 3.x spec (JSON or YAML), or a replacement Schema, Path Item, Operation, or Partial OpenAPI (paths / components.schemas / x-forge-commands)..."
+              ></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsible Live Custom Plugin Panel (TypeScript/JS or compiled .wasm WIT Component) -->
+        <div id="custom-plugin-section" class="pane-card custom-plugin-card hidden">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="card-title">Custom Plugin</span>
+              <div class="custom-plugin-mode-tabs" role="tablist" aria-label="Custom plugin source mode">
+                <button
+                  id="custom-plugin-mode-ts"
+                  class="custom-plugin-mode-tab active"
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                >
+                  TS / JS
+                </button>
+                <button
+                  id="custom-plugin-mode-wasm"
+                  class="custom-plugin-mode-tab"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                >
+                  .wasm Component
+                </button>
+              </div>
+            </div>
+            <div class="card-actions">
+              <select
+                id="custom-plugin-preset"
+                class="preset-select"
+                title="Choose a custom TypeScript plugin preset"
+              ></select>
+              <label class="btn small-btn" title="Load a .ts, .js, or compiled .wasm Forge plugin">
+                Upload .ts / .wasm
+                <input id="upload-plugin-input" type="file" accept=".ts,.js,.mjs,.wasm" hidden />
+              </label>
+            </div>
+          </div>
+          <div id="custom-plugin-ts-wrap" class="code-editor-wrap custom-plugin-editor-wrap">
+            <pre id="custom-plugin-gutter" class="editor-gutter" aria-hidden="true">1</pre>
+            <textarea id="custom-plugin-editor" class="code-textarea" spellcheck="false"></textarea>
+          </div>
+          <div id="custom-plugin-wasm-wrap" class="wasm-plugin-panel hidden">
+            <div id="wasm-plugin-dropzone" class="wasm-plugin-dropzone">
+              <div class="wasm-dropzone-title">Drop a compiled Forge WIT Component (<code>.wasm</code>)</div>
+              <div class="wasm-dropzone-sub">
+                World <code>forge:plugin/plugin@0.6.0</code> (built with <code>forge-plugin build</code> or
+                <code>cargo component</code>). Runs locally in your browser via WebAssembly.
+              </div>
+              <div class="wasm-dropzone-actions">
+                <label class="btn small-btn accent-btn">
+                  Choose .wasm File
+                  <input id="upload-wasm-plugin-input" type="file" accept=".wasm" hidden />
+                </label>
+              </div>
+            </div>
+            <div class="wasm-plugin-url-row">
+              <input
+                id="wasm-plugin-url-input"
+                class="quick-search-input wasm-url-input"
+                type="url"
+                placeholder="Or load .wasm component from a CORS-enabled URL..."
+                spellcheck="false"
+              />
+              <button id="btn-load-wasm-url" class="btn small-btn" type="button">Load URL</button>
+            </div>
+            <div id="wasm-plugin-status-card" class="wasm-plugin-status-card hidden">
+              <div class="wasm-status-header">
+                <div class="wasm-status-title-group">
+                  <span id="wasm-plugin-badge" class="detected-badge active-patch">.wasm</span>
+                  <span id="wasm-plugin-name" class="wasm-plugin-name"></span>
+                </div>
+                <div class="wasm-status-actions">
+                  <label class="btn small-btn" title="Replace the loaded .wasm plugin">
+                    Replace
+                    <input id="replace-wasm-plugin-input" type="file" accept=".wasm" hidden />
+                  </label>
+                  <button id="btn-clear-wasm-plugin" class="btn small-btn" type="button">Clear</button>
+                </div>
+              </div>
+              <div id="wasm-plugin-meta" class="wasm-plugin-meta"></div>
+            </div>
+            <div id="wasm-plugin-error" class="wasm-plugin-error hidden" role="alert"></div>
+            <div
+              id="wasm-plugin-confirm"
+              class="wasm-plugin-confirm hidden"
+              role="alertdialog"
+              aria-labelledby="wasm-plugin-confirm-title"
+            >
+              <div id="wasm-plugin-confirm-title" class="wasm-plugin-confirm-title">
+                External <code>.wasm</code> plugin requires confirmation
+              </div>
+              <div class="wasm-plugin-confirm-body">
+                <div>
+                  This link requests a third-party WebAssembly plugin from
+                  <code id="wasm-plugin-confirm-origin"></code>:
+                </div>
+                <div id="wasm-plugin-confirm-url" class="wasm-plugin-confirm-url"></div>
+                <div>
+                  Only load plugins from origins you trust. It runs inside a sandboxed Web Worker on your OpenAPI spec.
+                </div>
+              </div>
+              <div class="wasm-plugin-confirm-actions">
+                <button id="btn-confirm-wasm-url" class="btn small-btn accent-btn" type="button">
+                  Trust &amp; Load Plugin
+                </button>
+                <button id="btn-cancel-wasm-url" class="btn small-btn" type="button">Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Full-Picture Conflict & Issue Diagnostics Panel -->
+        <div class="pane-card diagnostics-card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="card-title">Full-Picture Conflict &amp; Lint Diagnostics</span>
+              <span id="diagnostics-count-badge" class="diag-summary-badge clean">✓ 0 Conflicts</span>
+            </div>
+          </div>
+          <div id="diagnostics-list" class="diagnostics-list"></div>
+        </div>
+      </section>
+
+      <div
+        id="pane-resizer"
+        class="pane-resizer"
+        title="Drag to resize panes (drag all the way left to collapse, double-click to reset)"
+      >
+        <button
+          id="btn-resizer-collapse"
+          class="resizer-collapse-btn"
+          type="button"
+          title="Collapse / Expand OpenAPI pane (Full-Width Diff)"
+          aria-label="Collapse or expand OpenAPI pane"
+        >
+          ‹
+        </button>
+      </div>
+
+      <!-- Right Column: Plugin Tabs + Diff Summary + File Tree + Unified/Split Diff Viewer -->
+      <section class="pane right-pane">
+        <div class="plugin-tabs-bar">
+          <div class="plugin-tabs">
+            <button class="plugin-tab active" data-plugin="0" type="button">TypeScript SDK</button>
+            <button class="plugin-tab" data-plugin="1" type="button">Cap'n Web</button>
+            <button class="plugin-tab" data-plugin="2" type="button">IR Inspector</button>
+            <button class="plugin-tab" data-plugin="3" type="button">Custom Plugin</button>
+          </div>
+          <div class="plugin-bar-right">
+            <div id="diff-summary-stats" class="diff-summary-stats"></div>
+            <button
+              id="btn-expand-all-diff"
+              class="btn small-btn"
+              type="button"
+              title="Toggle between compact diff hunks and showing the full file with all unchanged lines expanded"
+            >
+              Expand All Lines
+            </button>
+            <button id="btn-copy-file" class="btn small-btn" type="button">Copy File</button>
+          </div>
+        </div>
+
+        <div class="output-split">
+          <!-- File Tree Sidebar -->
+          <aside class="file-tree-sidebar">
+            <div class="file-tree-toolbar">
+              <input
+                id="file-filter-input"
+                class="file-filter-input"
+                type="search"
+                placeholder="Filter generated files..."
+              />
+              <button id="btn-all-files" class="btn small-btn changed-toggle" type="button">All Files</button>
+              <button id="btn-changed-only" class="btn small-btn changed-toggle" type="button">Changed (0)</button>
+            </div>
+            <div id="file-tree-list" class="file-tree-list"></div>
+          </aside>
+
+          <!-- Code & Before/After Diff Viewer -->
+          <section class="diff-viewer-pane">
+            <div class="viewer-header">
+              <div class="viewer-file-info">
+                <code id="viewer-file-path" class="viewer-file-path">Select a file</code>
+                <span id="viewer-file-meta"></span>
+              </div>
+              <div class="viewer-controls">
+                <div class="view-mode-group">
+                  <button class="view-mode-btn active" data-mode="unified" type="button">Unified</button>
+                  <button class="view-mode-btn" data-mode="split" type="button">Split</button>
+                  <button class="view-mode-btn" data-mode="after" type="button">Code</button>
+                  <button
+                    id="btn-try-mode"
+                    class="view-mode-btn try-mode-btn"
+                    data-mode="try"
+                    title="Open the interactive sandbox for the active plugin"
+                  >
+                    &#9889; Try
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div id="viewer-body" class="viewer-body"></div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <!-- Baseline Node / Service Bundle Explorer Modal -->
+    <div id="node-modal-backdrop" class="modal-backdrop hidden">
+      <div class="modal-dialog">
+        <div class="modal-header">
+          <div>
+            <h2 class="modal-title">Extract Node or Service Group from Active Baseline</h2>
+            <p id="node-modal-count" class="modal-subtitle">
+              Search across all service groups, paths, and component schemas
+            </p>
+          </div>
+          <button id="btn-close-node-modal" class="btn small-btn" type="button">Close (Esc)</button>
+        </div>
+        <div class="modal-toolbar">
+          <input
+            id="node-modal-search"
+            class="modal-search-input"
+            type="search"
+            placeholder="Search service group (e.g. pets, orders), endpoint path (/pets/{pet_id}), or schema (Pet)..."
+          />
+          <div class="node-kind-tabs">
+            <button class="node-kind-tab active" data-kind="all" type="button">All Nodes</button>
+            <button class="node-kind-tab" data-kind="group" type="button">Service Groups</button>
+            <button class="node-kind-tab" data-kind="path" type="button">Paths</button>
+            <button class="node-kind-tab" data-kind="schema" type="button">Schemas</button>
+          </div>
+        </div>
+        <div id="node-modal-list" class="modal-node-list"></div>
+      </div>
+    </div>
+
+    <div id="toast-notification" class="toast"></div>
+    <script src="app.js" defer></script>
+  </body>
+</html>
