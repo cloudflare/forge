@@ -17,10 +17,10 @@
     "generate:stainless-snippets": "pnpm --filter cloudflare-stainless-site generate:snippets --snapshot ../cloudflare-api-site/src/stainless-redirects.json --output ../cloudflare-api-site/src/stainless-snippets.json"
   },
   "devDependencies": {
-    "@types/node": "26.0.1",
-    "oxfmt": "0.71.0",
-    "oxlint": "1.86.0",
-    "pkg-pr-new": "0.0.91"
+    "@types/node": "26.6.11",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "pkg-pr-new": "0.0.95"
   },
   "engines": {
     "node": ">=26.0.0"
