@@ -1278,3 +1278,253 @@ fn mode_b_out_in_place_preserves_permissions_and_hard_links() {
         "hard link must stay linked to the rewritten file"
     );
 }
+
+// --- --fail-on-no-match --------------------------------------------------
+//
+// Opt-in strictness around actions whose target selects zero nodes. The
+// Overlay spec §4.5.4 makes this a silent no-op; these tests cover the three
+// modes exposed on the CLI (`off`, `per-document`, `per-target`).
+
+/// Default is spec behavior: a zero-match action succeeds silently and the
+/// output is byte-identical to the input (confirming the no-op semantics are
+/// still the default when the flag is absent).
+#[test]
+fn fail_on_no_match_default_is_off() {
+    let (spec_path, overlay_path) = files(
+        "fail-on-no-match-default-off",
+        SPEC,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "fix", "version": "1"},
+  "actions": [
+    {"target": "$.components.schemas.nope", "remove": true}
+  ]
+}"#,
+    );
+    let out = overlay(&[spec_path.to_str().unwrap(), overlay_path.to_str().unwrap()], "");
+    succeeded(&out);
+    let input: serde_json::Value = serde_json::from_str(SPEC).unwrap();
+    let output: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(output, input, "zero-match no-op must leave the document unchanged");
+}
+
+/// `per-target`: a single zero-match action fails the command. The error
+/// names the overlay, the action index, and the target path so the caller
+/// can locate the broken selector without scraping logs.
+#[test]
+fn fail_on_no_match_per_target_errors_on_single_dead_action() {
+    let (spec_path, overlay_path) = files(
+        "fail-on-no-match-per-target-single",
+        SPEC,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "fix", "version": "1"},
+  "actions": [
+    {"target": "$.components.schemas.nope", "remove": true}
+  ]
+}"#,
+    );
+    let out = overlay(
+        &[
+            spec_path.to_str().unwrap(),
+            overlay_path.to_str().unwrap(),
+            "--fail-on-no-match=per-target",
+        ],
+        "",
+    );
+    let err = failed_with(out, &["$.components.schemas.nope", "per-target", "matched no nodes"]);
+    assert!(
+        err.contains(":0 "),
+        "error must name the action index (expected \":0 \" in {err:?})"
+    );
+    assert!(
+        err.contains(overlay_path.file_name().unwrap().to_str().unwrap()),
+        "error must name the overlay file (expected {:?} in {err:?})",
+        overlay_path.file_name().unwrap()
+    );
+}
+
+/// `per-target`: one dead action mixed with matching actions still fails.
+/// This is the scenario that `cmp input output` cannot detect — some actions
+/// land, so the output differs from the input, but one selector is quietly
+/// dead.
+#[test]
+fn fail_on_no_match_per_target_errors_on_one_dead_action_among_many() {
+    let (spec_path, overlay_path) = files(
+        "fail-on-no-match-per-target-mixed",
+        SPEC,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "fix", "version": "1"},
+  "actions": [
+    {"target": "$.info", "update": {"description": "d"}},
+    {"target": "$.components.schemas.nope", "remove": true}
+  ]
+}"#,
+    );
+    let out = overlay(
+        &[
+            spec_path.to_str().unwrap(),
+            overlay_path.to_str().unwrap(),
+            "--fail-on-no-match=per-target",
+        ],
+        "",
+    );
+    let err = failed_with(out, &["$.components.schemas.nope", "per-target"]);
+    assert!(
+        err.contains(":1 "),
+        "error must name the dead action's index (expected \":1 \" in {err:?})"
+    );
+    assert!(
+        !err.contains("$.info"),
+        "error must only mention the dead action, not the matching one: {err:?}"
+    );
+}
+
+/// `per-target`: an overlay whose actions all match succeeds, matching the
+/// default output byte-for-byte.
+#[test]
+fn fail_on_no_match_per_target_succeeds_when_every_action_matches() {
+    let (spec_path, overlay_path) = files(
+        "fail-on-no-match-per-target-all-match",
+        SPEC,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "fix", "version": "1"},
+  "actions": [
+    {"target": "$.info", "update": {"description": "d"}}
+  ]
+}"#,
+    );
+    let out = overlay(
+        &[
+            spec_path.to_str().unwrap(),
+            overlay_path.to_str().unwrap(),
+            "--fail-on-no-match=per-target",
+        ],
+        "",
+    );
+    succeeded(&out);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["info"]["description"], "d");
+}
+
+/// `per-document`: an overlay where every action matches zero nodes fails,
+/// matching the whole-overlay "did nothing" case that `cmp` almost catches
+/// (but not quite — see the test below for why `cmp` is not equivalent).
+#[test]
+fn fail_on_no_match_per_document_errors_when_overlay_matches_nothing() {
+    let (spec_path, overlay_path) = files(
+        "fail-on-no-match-per-document-all-dead",
+        SPEC,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "fix", "version": "1"},
+  "actions": [
+    {"target": "$.components.schemas.nope", "remove": true},
+    {"target": "$.components.schemas.alsoNope", "remove": true}
+  ]
+}"#,
+    );
+    let out = overlay(
+        &[
+            spec_path.to_str().unwrap(),
+            overlay_path.to_str().unwrap(),
+            "--fail-on-no-match=per-document",
+        ],
+        "",
+    );
+    failed_with(out, &["per-document", "matched no nodes"]);
+}
+
+/// `per-document`: a single matching action rescues the overlay even when
+/// most of its actions are dead. This is the "defensive overlay across
+/// variants" case — some selectors legitimately miss, but the overlay as a
+/// whole must still do something.
+#[test]
+fn fail_on_no_match_per_document_tolerates_dead_actions_when_one_matches() {
+    let (spec_path, overlay_path) = files(
+        "fail-on-no-match-per-document-partial-dead",
+        SPEC,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "fix", "version": "1"},
+  "actions": [
+    {"target": "$.components.schemas.nope", "remove": true},
+    {"target": "$.info", "update": {"description": "d"}}
+  ]
+}"#,
+    );
+    let out = overlay(
+        &[
+            spec_path.to_str().unwrap(),
+            overlay_path.to_str().unwrap(),
+            "--fail-on-no-match=per-document",
+        ],
+        "",
+    );
+    succeeded(&out);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["info"]["description"], "d");
+}
+
+/// `per-document` catches the no-op-but-not-identical case that an external
+/// `cmp` of input vs output cannot: an action that matches a node but writes
+/// back an identical value still counts as "matched" for this check, while
+/// a bystander dead-targeted action in the same overlay gets reported only
+/// if the overlay matched nothing overall. This test uses the dual to pin
+/// per-document semantics: an `update` with identical contents counts as a
+/// match and the overlay succeeds.
+#[test]
+fn fail_on_no_match_per_document_counts_matched_identical_write_as_a_match() {
+    let (spec_path, overlay_path) = files(
+        "fail-on-no-match-per-document-identical-write",
+        SPEC,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "fix", "version": "1"},
+  "actions": [
+    {"target": "$.info", "update": {"title": "t"}}
+  ]
+}"#,
+    );
+    let out = overlay(
+        &[
+            spec_path.to_str().unwrap(),
+            overlay_path.to_str().unwrap(),
+            "--fail-on-no-match=per-document",
+        ],
+        "",
+    );
+    succeeded(&out);
+}
+
+/// An unknown mode is rejected by Clap before the overlay even runs,
+/// confirming the enum is wired as a `ValueEnum` and misspellings fail
+/// fast with the usual `possible values` error.
+#[test]
+fn fail_on_no_match_rejects_unknown_mode() {
+    let (spec_path, overlay_path) = files(
+        "fail-on-no-match-bad-mode",
+        SPEC,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "fix", "version": "1"},
+  "actions": [{"target": "$.info", "update": {"description": "d"}}]
+}"#,
+    );
+    let out = overlay(
+        &[
+            spec_path.to_str().unwrap(),
+            overlay_path.to_str().unwrap(),
+            "--fail-on-no-match=strict",
+        ],
+        "",
+    );
+    assert!(!out.status.success(), "unknown enum value must fail");
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("possible values") || err.contains("invalid value"),
+        "clap should reject with its usual enum diagnostic, got: {err}"
+    );
+}
