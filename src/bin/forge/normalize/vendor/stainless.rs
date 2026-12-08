@@ -9,6 +9,10 @@ impl Source for Stainless {
         "stainless"
     }
 
+    fn owns(&self, key: &str) -> bool {
+        key.starts_with("x-stainless-")
+    }
+
     fn schema(&self, key: &str) -> Option<&dyn Normalize> {
         match key {
             "x-stainless-skip" => Some(&BoolOrTargets("x-forge-skip")),

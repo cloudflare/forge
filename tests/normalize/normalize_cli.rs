@@ -765,3 +765,221 @@ fn a_file_in_a_folder_that_cannot_be_written_to_is_rewritten_in_place() {
     succeeded(&out);
     assert_eq!(fs::read_to_string(&file).unwrap(), NATIVE);
 }
+
+#[test]
+fn unsupported_extensions_log_warnings_with_counts_and_are_left_unchanged() {
+    let document = r##"{
+  "openapi": "3.0.3",
+  "info": {"title": "t", "version": "1", "x-fern-sdk-name": "acme"},
+  "x-fern-global-headers": [],
+  "paths": {
+    "x-fern-paths": true,
+    "/a": {
+      "get": {
+        "x-fern-sdk-group-name": ["a"],
+        "x-fern-sdk-method-name": "get",
+        "x-fern-audiences": ["public"],
+        "x-stainless-skip": true,
+        "x-forge-params": {"id": {"flag": "id"}},
+        "x-stability": "stable",
+        "responses": {
+          "x-fern-responses": true,
+          "200": {
+            "description": "ok",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/S"}}}
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {"type": "http", "scheme": "bearer", "x-fern-bearer": {"token": "TOKEN"}}
+    },
+    "schemas": {
+      "S": {
+        "type": "object",
+        "x-fern-enum": {"A": {"name": "a"}},
+        "properties": {
+          "a": {"type": "string", "x-fern-enum": {"B": {"name": "b"}}},
+          "b": {"type": "string", "x-stainless-skip": ["terraform"]},
+          "c": {"type": "string", "x-stainless-skip": true},
+          "x-fern-field": {"type": "string"}
+        }
+      }
+    }
+  }
+}"##;
+
+    let out = normalize(&["-"], document);
+
+    succeeded(&out);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-audiences (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-bearer (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-enum (2 occurrences), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-global-headers (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-paths (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-responses (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-sdk-name (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-stainless-skip (2 occurrences), left unchanged"),
+        "{err}"
+    );
+    for allowed in [
+        "x-forge-params",
+        "x-stability",
+        "x-fern-field",
+        "x-fern-sdk-method-name",
+    ] {
+        assert!(!err.contains(allowed), "{allowed} should not warn: {err}");
+    }
+
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        value["paths"]["/a"]["get"]["x-fern-audiences"],
+        serde_json::json!(["public"])
+    );
+    assert_eq!(value["paths"]["/a"]["get"]["x-stainless-skip"], true);
+    assert_eq!(
+        value["components"]["schemas"]["S"]["properties"]["b"]["x-stainless-skip"],
+        serde_json::json!(["terraform"])
+    );
+    assert_eq!(
+        value["components"]["schemas"]["S"]["properties"]["c"]["x-forge-skip"],
+        true
+    );
+}
+
+#[test]
+fn misplaced_supported_extensions_warn_and_are_left_unchanged() {
+    let document = r#"{
+  "openapi": "3.0.3",
+  "info": {"title": "t", "version": "1"},
+  "paths": {
+    "/a": {
+      "get": {
+        "x-forge-method-name": "get",
+        "x-sensitive": true,
+        "responses": {"204": {"description": "ok"}}
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "S": {"type": "string", "x-fern-sdk-method-name": "wrong"}
+    }
+  }
+}"#;
+
+    let out = normalize(&["-"], document);
+
+    succeeded(&out);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-sdk-method-name (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-sensitive (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert_eq!(text(&out.stdout), document);
+}
+
+#[test]
+fn from_warns_only_about_selected_sources_and_log_level_error_silences_warnings() {
+    let document = r#"{
+  "openapi": "3.0.3",
+  "info": {"title": "t", "version": "1"},
+  "paths": {
+    "/a": {
+      "get": {
+        "x-forge-method-name": "get",
+        "x-fern-audiences": ["public"],
+        "x-stainless-deprecation-message": "use v2",
+        "responses": {"204": {"description": "ok"}}
+      }
+    }
+  }
+}"#;
+
+    let fern_only = normalize(&["--from", "fern", "-"], document);
+    succeeded(&fern_only);
+    let err = text(&fern_only.stderr);
+    assert!(err.contains("x-fern-audiences"), "{err}");
+    assert!(!err.contains("x-stainless-deprecation-message"), "{err}");
+
+    let quiet = normalize(&["--log-level", "error", "-"], document);
+    succeeded(&quiet);
+    assert_eq!(text(&quiet.stderr), "");
+}
+
+#[test]
+fn check_succeeds_when_only_unsupported_extensions_are_present() {
+    let document = r#"{
+  "openapi": "3.0.3",
+  "info": {"title": "t", "version": "1"},
+  "paths": {
+    "/a": {
+      "get": {
+        "x-forge-method-name": "get",
+        "x-fern-audiences": ["public"],
+        "responses": {"204": {"description": "ok"}}
+      }
+    }
+  }
+}"#;
+
+    let out = normalize(&["--check", "-"], document);
+
+    succeeded(&out);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-audiences (1 occurrence), left unchanged"),
+        "{err}"
+    );
+}
+
+#[test]
+fn write_leaves_file_unchanged_and_still_warns_when_only_unsupported_extensions_are_present() {
+    let dir = dir("unsupported-unchanged");
+    let file = dir.join("spec.json");
+    let written = format!("{NATIVE}\n").replace(
+        r#""x-forge-method-name":"get""#,
+        r#""x-forge-method-name":"get","x-fern-audiences":["public"]"#,
+    );
+    fs::write(&file, &written).unwrap();
+
+    let out = rewrite(&[file.to_str().unwrap()], "");
+
+    succeeded(&out);
+    assert_eq!(fs::read_to_string(&file).unwrap(), written);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("unsupported extension x-fern-audiences (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(err.contains("1 file: 0 rewritten, 1 unchanged"), "{err}");
+}
