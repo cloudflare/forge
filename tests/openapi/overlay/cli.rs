@@ -1342,6 +1342,10 @@ fn fail_on_no_match_per_target_errors_on_single_dead_action() {
         "error must name the overlay file (expected {:?} in {err:?})",
         overlay_path.file_name().unwrap()
     );
+    assert!(
+        !err.contains("silent per spec"),
+        "error message must not contradict itself by saying the action was silent: {err:?}"
+    );
 }
 
 /// `per-target`: one dead action mixed with matching actions still fails.
@@ -1434,7 +1438,7 @@ fn fail_on_no_match_per_document_errors_when_overlay_matches_nothing() {
         ],
         "",
     );
-    failed_with(out, &["per-document", "matched no nodes"]);
+    failed_with(out, &["per-document", "matched no nodes", "across 2 actions"]);
 }
 
 /// `per-document`: a single matching action rescues the overlay even when
@@ -1526,5 +1530,194 @@ fn fail_on_no_match_rejects_unknown_mode() {
     assert!(
         err.contains("possible values") || err.contains("invalid value"),
         "clap should reject with its usual enum diagnostic, got: {err}"
+    );
+}
+
+/// `per-target`: when an overlay has multiple zero-match actions, every dead
+/// action is listed with its index and target, and matching actions are
+/// omitted.
+#[test]
+fn fail_on_no_match_per_target_lists_all_dead_actions() {
+    let (spec_path, overlay_path) = files(
+        "fail-on-no-match-per-target-multiple-dead",
+        SPEC,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "fix", "version": "1"},
+  "actions": [
+    {"target": "$.components.schemas.firstMiss", "remove": true},
+    {"target": "$.info", "update": {"description": "d"}},
+    {"target": "$.components.schemas.secondMiss", "update": {"description": "x"}}
+  ]
+}"#,
+    );
+    let out = overlay(
+        &[
+            spec_path.to_str().unwrap(),
+            overlay_path.to_str().unwrap(),
+            "--fail-on-no-match=per-target",
+        ],
+        "",
+    );
+    let err = failed_with(
+        out,
+        &[
+            "2 overlay actions matched no nodes",
+            ":0 remove $.components.schemas.firstMiss",
+            ":2 update $.components.schemas.secondMiss",
+        ],
+    );
+    assert!(
+        !err.contains("$.info"),
+        "error must only list dead actions, not matching ones: {err:?}"
+    );
+    assert!(
+        !err.contains("silent per spec"),
+        "error message must not say the action was silent: {err:?}"
+    );
+}
+
+/// Mode A (`forge openapi overlay <overlay>` via `extends`) enforces
+/// `--fail-on-no-match` the same way Mode B does.
+#[test]
+fn fail_on_no_match_mode_a_extends() {
+    let dir = dir("fail-on-no-match-mode-a");
+    fs::write(dir.join("spec.json"), SPEC).unwrap();
+    let dead_overlay = dir.join("dead.json");
+    fs::write(
+        &dead_overlay,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "fix", "version": "1"},
+  "extends": "./spec.json",
+  "actions": [
+    {"target": "$.components.schemas.nope", "remove": true}
+  ]
+}"#,
+    )
+    .unwrap();
+
+    let err = failed_with(
+        overlay(&[dead_overlay.to_str().unwrap(), "--fail-on-no-match=per-target"], ""),
+        &["dead.json", ":0 remove $.components.schemas.nope", "per-target"],
+    );
+    assert!(
+        !err.contains("silent per spec"),
+        "error message must not say the action was silent: {err:?}"
+    );
+
+    let ok_overlay = dir.join("ok.json");
+    fs::write(
+        &ok_overlay,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "fix", "version": "1"},
+  "extends": "./spec.json",
+  "actions": [
+    {"target": "$.info", "update": {"description": "d"}}
+  ]
+}"#,
+    )
+    .unwrap();
+    let out = overlay(&[ok_overlay.to_str().unwrap(), "--fail-on-no-match=per-target"], "");
+    succeeded(&out);
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["info"]["description"], "d");
+}
+
+/// Chained overlays check each overlay in order, short-circuiting on the
+/// first failing overlay before anything is written to `--out`.
+#[test]
+fn fail_on_no_match_chained_short_circuits_and_leaves_out_untouched() {
+    let dir = dir("fail-on-no-match-chained");
+    let spec_path = dir.join("spec.json");
+    let out_path = dir.join("out.json");
+    fs::write(&spec_path, SPEC).unwrap();
+    fs::write(&out_path, "original-out").unwrap();
+
+    let first_dead = dir.join("first-dead.json");
+    fs::write(
+        &first_dead,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "first", "version": "1"},
+  "actions": [
+    {"target": "$.components.schemas.firstMiss", "remove": true}
+  ]
+}"#,
+    )
+    .unwrap();
+    let second_dead = dir.join("second-dead.json");
+    fs::write(
+        &second_dead,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "second", "version": "1"},
+  "actions": [
+    {"target": "$.components.schemas.secondMiss", "remove": true}
+  ]
+}"#,
+    )
+    .unwrap();
+
+    // First overlay fails under `per-target`: stops before the second overlay
+    // and leaves `--out` untouched.
+    let err = failed_with(
+        overlay(
+            &[
+                spec_path.to_str().unwrap(),
+                first_dead.to_str().unwrap(),
+                second_dead.to_str().unwrap(),
+                "--fail-on-no-match=per-target",
+                "--out",
+                out_path.to_str().unwrap(),
+            ],
+            "",
+        ),
+        &["first-dead.json", "$.components.schemas.firstMiss"],
+    );
+    assert!(
+        !err.contains("second-dead.json"),
+        "must short-circuit on the first failing overlay: {err:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&out_path).unwrap(),
+        "original-out",
+        "`--out` must not be modified when a chained overlay fails"
+    );
+
+    // First overlay matches, second overlay misses everything under
+    // `per-document`: fails naming the second overlay (with singular "1 action")
+    // and still leaves `--out` untouched.
+    let first_ok = dir.join("first-ok.json");
+    fs::write(
+        &first_ok,
+        r#"{
+  "overlay": "1.0.0",
+  "info": {"title": "first-ok", "version": "1"},
+  "actions": [
+    {"target": "$.info", "update": {"description": "d"}}
+  ]
+}"#,
+    )
+    .unwrap();
+    failed_with(
+        overlay(
+            &[
+                spec_path.to_str().unwrap(),
+                first_ok.to_str().unwrap(),
+                second_dead.to_str().unwrap(),
+                "--fail-on-no-match=per-document",
+                "--out",
+                out_path.to_str().unwrap(),
+            ],
+            "",
+        ),
+        &["second-dead.json", "across 1 action ", "per-document"],
+    );
+    assert_eq!(
+        fs::read_to_string(&out_path).unwrap(),
+        "original-out",
+        "`--out` must not be modified when a later overlay fails"
     );
 }

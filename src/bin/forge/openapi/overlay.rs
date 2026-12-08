@@ -31,10 +31,8 @@ pub struct Args {
     /// no action mutated it.
     #[arg(short = 'o', long = "out", value_name = "PATH")]
     out: Option<PathBuf>,
-    /// Error when overlay actions select zero nodes instead of the spec's
-    /// silent no-op: `off` keeps the spec behavior; `per-document` fails when
-    /// an overlay matches no nodes across all of its actions; `per-target`
-    /// fails when any single action matches nothing.
+    /// Fail when overlay actions select zero nodes instead of treating them as
+    /// silent no-ops.
     #[arg(
         long = "fail-on-no-match",
         value_enum,
@@ -357,9 +355,8 @@ fn log_reports(path: &Path, reports: &[apply::ActionReport<'_>]) {
 
 /// Raise a zero-match no-op into an error when `--fail-on-no-match` asks for
 /// it. `PerTarget` errors on the first overlay with any zero-match action and
-/// lists every such action it contains; `PerDocument` errors only when the
-/// whole overlay matched nothing (every action was zero-match, or the overlay
-/// had no actions at all).
+/// lists every such action it contains; `PerDocument` errors only when every
+/// action in the overlay matched zero nodes.
 fn check_reports(path: &Path, reports: &[apply::ActionReport<'_>], mode: FailOnNoMatch) -> Result<(), Err> {
     match mode {
         FailOnNoMatch::Off => Ok(()),
@@ -368,7 +365,7 @@ fn check_reports(path: &Path, reports: &[apply::ActionReport<'_>], mode: FailOnN
             let mut dead: Vec<String> = Vec::new();
             for (i, r) in reports.iter().enumerate() {
                 if r.matched == 0 {
-                    dead.push(format!("  {shown}:{i} {}", r.format()));
+                    dead.push(format!("  {shown}:{i} {}", r.format_action()));
                 }
             }
             if dead.is_empty() {
@@ -385,10 +382,11 @@ fn check_reports(path: &Path, reports: &[apply::ActionReport<'_>], mode: FailOnN
         }
         FailOnNoMatch::PerDocument => {
             if reports.iter().all(|r| r.matched == 0) {
+                let total = reports.len();
+                let noun = if total == 1 { "action" } else { "actions" };
                 Err(format!(
-                    "{}: overlay matched no nodes across {} action(s) (--fail-on-no-match=per-document)",
+                    "{}: overlay matched no nodes across {total} {noun} (--fail-on-no-match=per-document)",
                     path.display(),
-                    reports.len(),
                 )
                 .into())
             } else {
