@@ -50,7 +50,8 @@ const currentPath = stripBase(Astro.url.pathname, import.meta.env.BASE_URL);
 if (apiCollection) {
   const apiVersions = (await getApiVersions(apiCollection)) ?? [];
   const visible = apiVersions.filter((v) => !v.hidden);
-  if (visible.length > 0) {
+  // A single version has nothing to switch to, so the picker renders nothing.
+  if (visible.length >= 2) {
     const defaultVersion = apiVersions.find((v) => v.isDefault)?.version ?? null;
     const activeVersion = apiVersion ?? defaultVersion;
     entries = await Promise.all(visible.map(async (v) => {
