@@ -176,7 +176,9 @@ test('a product with commands lists its Developer Tooling group', async ({ page 
   await expect(group.locator('a[href^="/api/tooling/d1/"]').first()).toBeAttached();
 });
 
-test('operation page renders the operation, its samples, its response example and the version', async ({ page }) => {
+test('operation page renders the operation, its samples, its response example, with no version switcher', async ({
+  page,
+}) => {
   await page.goto(operation);
   await expect(page).toHaveTitle('List IP profiles | Cloudflare API');
   await expect(page.locator('h1')).toHaveText('List IP profiles');
@@ -188,7 +190,7 @@ test('operation page renders the operation, its samples, its response example an
     'cf zero-trust devices ip-profiles list',
   );
   await expect(page.locator('[data-nb-api-coderail]')).toContainText('Response example');
-  await expect(page.locator('header [data-slot="version-switcher"]')).toContainText('2027-04-01.air');
+  await expect(page.locator('header [data-slot="version-switcher"]')).toHaveCount(0);
   const groupRow = page.locator('[data-nb-api-nav] details > summary').first();
   expect(await groupRow.evaluate((el) => getComputedStyle(el).listStyleType)).toBe('none');
 });

@@ -590,7 +590,7 @@ export function prepareForgeSpec(source: Record<string, unknown>): Record<string
     addMissingSdkNames(nameMergedOperations(unifyTagSpellings(source), mergedNames, warn), MISSING_SDK_NAMES, warn),
   );
   const data = buildFernContent({
-    source: { kind: 'snapshots', snapshots: [{ id: air.wire, source: document, label: air.label, default: true }] },
+    source: { kind: 'snapshots', snapshots: [{ id: air.wire, source: document, default: true }] },
     manifest,
     responsePayloadKey: CLOUDFLARE_RESPONSE_PAYLOAD_KEY,
     formatIdentifier: cloudflareFormatIdentifier,
@@ -646,7 +646,6 @@ export function forgeApi(spec: ApiVersionSpec['spec']): ApiSpec {
     versions: [
       {
         version: air.wire,
-        label: air.label,
         default: true,
         spec,
         routes: { convention: 'resource-action-v2', sections: 'hierarchical' },
