@@ -2058,6 +2058,14 @@ button.tree-more:hover {
     min-height: 460px;
   }
 
+  .editor-card {
+    min-height: 260px;
+  }
+
+  .custom-plugin-card {
+    min-height: 220px;
+  }
+
   .right-pane {
     min-height: 520px;
   }

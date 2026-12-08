@@ -162,6 +162,7 @@ class PlaygroundApp {
   private authToken: string | null = null;
   private authPromptVisible = false;
   private activeConfigPluginId: string | null = null;
+  private pluginAutoResetFromId: string | null = null;
   private readonly loadedConfigPlugins = new Map<string, LoadWasmPluginResponse>();
   private readonly loadingConfigPlugins = new Map<string, Promise<LoadWasmPluginResponse | null>>();
   private pendingExternalWasmUrl: { url: string; origin: string } | null = null;
@@ -390,26 +391,9 @@ class PlaygroundApp {
     if (!resp.ok) {
       throw new Error(`Could not fetch baseline from ${this.baselineMode} (${resp.status})`);
     }
-    const rawBytes = new Uint8Array(await resp.arrayBuffer());
+    const text = await this.readResponseTextMaybeGzip(resp);
     if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
       return false;
-    }
-    let text: string;
-    if (
-      rawBytes.length >= 2 &&
-      rawBytes[0] === 0x1f &&
-      rawBytes[1] === 0x8b &&
-      typeof DecompressionStream === 'function'
-    ) {
-      const decompressed = await new Response(
-        new Blob([rawBytes]).stream().pipeThrough(new DecompressionStream('gzip')),
-      ).arrayBuffer();
-      if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
-        return false;
-      }
-      text = utf8Decoder.decode(decompressed);
-    } else {
-      text = utf8Decoder.decode(rawBytes);
     }
     const parsed = this.parseJsonOrYamlObject(text);
     const normalized = JSON.stringify(parsed);
@@ -590,6 +574,22 @@ class PlaygroundApp {
     }
   }
 
+  private async readResponseTextMaybeGzip(resp: Response): Promise<string> {
+    const rawBytes = new Uint8Array(await resp.arrayBuffer());
+    if (
+      rawBytes.length >= 2 &&
+      rawBytes[0] === 0x1f &&
+      rawBytes[1] === 0x8b &&
+      typeof DecompressionStream === 'function'
+    ) {
+      const decompressed = await new Response(
+        new Blob([rawBytes]).stream().pipeThrough(new DecompressionStream('gzip')),
+      ).arrayBuffer();
+      return utf8Decoder.decode(decompressed);
+    }
+    return utf8Decoder.decode(rawBytes);
+  }
+
   private parseJsonOrYamlObject(text: string): Record<string, unknown> {
     const trimmed = text.trim();
     const val: unknown = trimmed.startsWith('{') ? JSON.parse(trimmed) : parseYaml(trimmed);
@@ -633,7 +633,10 @@ class PlaygroundApp {
       if (!aResp.ok) {
         throw new Error(`After URL HTTP ${aResp.status} ${aResp.statusText}`);
       }
-      const [bText, aText] = await Promise.all([bResp.text(), aResp.text()]);
+      const [bText, aText] = await Promise.all([
+        this.readResponseTextMaybeGzip(bResp),
+        this.readResponseTextMaybeGzip(aResp),
+      ]);
       if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
         return false;
       }
@@ -698,11 +701,21 @@ class PlaygroundApp {
           await this.runCurrentPatchAsync(false);
         }
       } else {
+        if (this.baselineMode === 'none' && explicitBaseline !== 'none' && this.playgroundConfig.baseline) {
+          this.baselineMode = this.playgroundConfig.baseline.url;
+          this.baselineLabel = this.playgroundConfig.baseline.label ?? 'Configured Baseline';
+          this.customBaselineJson = '';
+          this.viewMode = 'unified';
+          this.autoSwitchedToAfter = false;
+          this.syncBaselineSelectUi();
+        }
         if (this.baselineMode !== 'none' && !this.currentResult?.baselineLoaded) {
           const ok = await this.fetchAndLoadRemoteBaseline(seq);
           if (!ok) {
             return false;
           }
+        } else if (this.baselineMode === 'none' && !this.catalog) {
+          await this.clearBaselineInWasm(seq);
         }
         this.syncInputsFromState();
         await this.runCurrentPatchAsync(false);
@@ -1436,7 +1449,7 @@ class PlaygroundApp {
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
       }
-      const text = await resp.text();
+      const text = await this.readResponseTextMaybeGzip(resp);
       if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
         return false;
       }
@@ -1449,6 +1462,7 @@ class PlaygroundApp {
       const msg = this.formatRemoteFetchError(err);
       this.setStatus(`Could not load URL (${trimmed}): ${msg}`, false, true);
       this.syncBaselineSelectUi();
+      this.updateBaselineHeaderBadge();
       this.showToast(`Could not load URL: ${msg}`, true);
       return false;
     }
@@ -1493,6 +1507,7 @@ class PlaygroundApp {
         return;
       }
       // Standalone OpenAPI spec -> switch to Standalone Spec Mode for immediate preview
+      this.resetToBuiltinSdk();
       this.baselineMode = 'none';
       this.customBaselineJson = '';
       this.baselineLabel = 'No Baseline (Standalone Spec)';
@@ -1515,14 +1530,22 @@ class PlaygroundApp {
       return;
     }
     // Partial OpenAPI, path item, operation, schema, or diff against active custom baseline
+    if (this.baselineMode === 'none' && explicitBaselineParam !== 'none' && this.playgroundConfig.baseline) {
+      this.baselineMode = this.playgroundConfig.baseline.url;
+      this.baselineLabel = this.playgroundConfig.baseline.label ?? 'Configured Baseline';
+      this.customBaselineJson = '';
+      this.viewMode = 'unified';
+      this.autoSwitchedToAfter = false;
+      this.syncBaselineSelectUi();
+      await this.restoreAutoResetConfigPlugin();
+    }
     if (this.baselineMode !== 'none' && !this.currentResult?.baselineLoaded) {
       const ok = await this.fetchAndLoadRemoteBaseline(opSeq);
       if (!ok) {
         return;
       }
-    }
-    if (opSeq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
-      return;
+    } else if (this.baselineMode === 'none' && !this.catalog) {
+      await this.clearBaselineInWasm(opSeq);
     }
     this.patchJson = formattedPatch;
     this.targetHint = '';
@@ -1636,6 +1659,7 @@ class PlaygroundApp {
       return;
     }
     this.clearExternalWasmConfirmation();
+    this.pluginAutoResetFromId = null;
     this.activeConfigPluginId = plugin.id;
     this.activePluginId = PLUGIN_CUSTOM_JS;
     this.normalizeViewModeForPlugin();
@@ -1652,6 +1676,7 @@ class PlaygroundApp {
   }
 
   private showExternalWasmConfirmation(url: string, origin: string): void {
+    this.pluginAutoResetFromId = null;
     this.activeConfigPluginId = null;
     this.activePluginId = PLUGIN_CUSTOM_JS;
     this.customPluginMode = 'wasm';
@@ -1811,7 +1836,10 @@ class PlaygroundApp {
       loginBtn.textContent = `Sign in with ${providerLabel}`;
     }
     banner?.classList.remove('hidden');
-    this.setStatus(`Authentication required (${providerLabel})`, false);
+    if (!this.catalog) {
+      this.updateBaselineHeaderBadge();
+    }
+    this.setStatus(`Authentication required (${providerLabel})`, false, false);
     return true;
   }
 
@@ -1973,7 +2001,8 @@ class PlaygroundApp {
     skipRun = false,
   ): Promise<boolean> {
     const loadSeq = ++this.wasmPluginSeq;
-    this.pendingExternalWasmUrl = null;
+    this.clearExternalWasmConfirmation();
+    this.pluginAutoResetFromId = null;
     this.activeConfigPluginId = null;
     this.wasmPluginLoading = true;
     this.wasmPluginError = null;
@@ -1981,6 +2010,7 @@ class PlaygroundApp {
     this.customPluginMode = 'wasm';
     this.normalizeViewModeForPlugin();
     document.getElementById('custom-plugin-section')?.classList.remove('hidden');
+    this.renderPluginTabsAndDiffBar();
     this.setStatus(`Transpiling WIT Component ${fileName} in browser...`, true);
     const previousId = this.loadedWasmPlugin?.wasmPluginId;
     const nextId = `wasm-plugin-${loadSeq}-${Date.now()}`;
@@ -2030,11 +2060,13 @@ class PlaygroundApp {
   private async loadWasmPluginFromUrl(rawUrl: string, skipRun = false): Promise<boolean> {
     const trimmed = rawUrl.trim();
     this.pendingExternalWasmUrl = null;
+    this.pluginAutoResetFromId = null;
     this.activeConfigPluginId = null;
     this.activePluginId = PLUGIN_CUSTOM_JS;
     this.customPluginMode = 'wasm';
     this.normalizeViewModeForPlugin();
     document.getElementById('custom-plugin-section')?.classList.remove('hidden');
+    this.renderPluginTabsAndDiffBar();
     if (!trimmed) {
       this.wasmPluginError = 'Enter a CORS-enabled .wasm component URL or relative path.';
       this.syncCustomPluginModeUi();
@@ -2446,6 +2478,7 @@ class PlaygroundApp {
     if (this.activeConfigPluginId === null) {
       return;
     }
+    this.pluginAutoResetFromId = this.activeConfigPluginId;
     this.activeConfigPluginId = null;
     this.activePluginId = 0;
     this.normalizeViewModeForPlugin();
@@ -2457,6 +2490,14 @@ class PlaygroundApp {
     if (toastMessage) {
       this.showToast(toastMessage);
     }
+  }
+  private async restoreAutoResetConfigPlugin(): Promise<void> {
+    const pluginId = this.pluginAutoResetFromId;
+    if (!pluginId) {
+      return;
+    }
+    this.pluginAutoResetFromId = null;
+    await this.activateConfigPlugin(pluginId, { skipRun: true });
   }
   private applyScenario(scenario: (typeof PATCH_SCENARIOS)[number]): void {
     this.asyncLoadSeq++;
@@ -2521,28 +2562,10 @@ class PlaygroundApp {
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status} (${resp.statusText || 'request failed'})`);
       }
-      const rawBytes = new Uint8Array(await resp.arrayBuffer());
+      const text = await this.readResponseTextMaybeGzip(resp);
       if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
         return;
       }
-      let text: string;
-      if (
-        rawBytes.length >= 2 &&
-        rawBytes[0] === 0x1f &&
-        rawBytes[1] === 0x8b &&
-        typeof DecompressionStream === 'function'
-      ) {
-        const decompressed = await new Response(
-          new Blob([rawBytes]).stream().pipeThrough(new DecompressionStream('gzip')),
-        ).arrayBuffer();
-        if (seq !== this.asyncLoadSeq || this.lifecycleAbort.signal.aborted) {
-          return;
-        }
-        text = utf8Decoder.decode(decompressed);
-      } else {
-        text = utf8Decoder.decode(rawBytes);
-      }
-      this.clearUndoState();
       this.patchJson = text.trim();
       this.targetHint = example.hint ?? '';
       this.syncInputsFromState();
@@ -2556,6 +2579,7 @@ class PlaygroundApp {
         this.viewMode = 'unified';
         this.autoSwitchedToAfter = false;
         this.syncBaselineSelectUi();
+        await this.restoreAutoResetConfigPlugin();
         if (alreadyLoaded) {
           await this.runCurrentPatchAsync(false);
         } else {
@@ -2592,6 +2616,7 @@ class PlaygroundApp {
     if (hintInput && hintInput.value !== this.targetHint) {
       hintInput.value = this.targetHint;
     }
+    this.syncOriginChipUi();
     const customInput = document.getElementById('custom-plugin-editor') as HTMLTextAreaElement | null;
     if (customInput && customInput.value !== this.customPluginCode) {
       customInput.value = this.customPluginCode;
@@ -2999,6 +3024,7 @@ class PlaygroundApp {
     }
     document.getElementById('editing-origin-chip')?.addEventListener('click', () => {
       this.targetHint = '';
+      this.syncOriginChipUi();
       this.runCurrentPatch();
       this.showToast('Detached origin mapping -- merging purely by exact OpenAPI keys');
     });
@@ -3137,6 +3163,7 @@ class PlaygroundApp {
           hasStandaloneDoc = false;
         }
         if (!hasStandaloneDoc) {
+          this.resetToBuiltinSdk();
           this.patchJson = STANDALONE_STARTER_SPEC;
           this.targetHint = '';
         }
@@ -3159,6 +3186,9 @@ class PlaygroundApp {
         const prevCustomBaselineJson = this.customBaselineJson;
         const prevPatchJson = this.patchJson;
         const prevTargetHint = this.targetHint;
+        const prevActiveConfigPluginId = this.activeConfigPluginId;
+        const prevActivePluginId = this.activePluginId;
+        const prevPluginAutoResetFromId = this.pluginAutoResetFromId;
         this.baselineMode = configuredBaseline.url;
         this.customBaselineJson = '';
         if (this.patchJson.trim()) {
@@ -3173,6 +3203,7 @@ class PlaygroundApp {
           }
         }
         try {
+          await this.restoreAutoResetConfigPlugin();
           const ok = await this.loadConfiguredBaseline(false, false, opSeq);
           if (ok && opSeq === this.asyncLoadSeq && !this.lifecycleAbort.signal.aborted) {
             this.showToast(`Loaded ${configuredBaseline.label ?? 'configured'} baseline`);
@@ -3184,10 +3215,14 @@ class PlaygroundApp {
             this.customBaselineJson = prevCustomBaselineJson;
             this.patchJson = prevPatchJson;
             this.targetHint = prevTargetHint;
+            this.activeConfigPluginId = prevActiveConfigPluginId;
+            this.activePluginId = prevActivePluginId;
+            this.pluginAutoResetFromId = prevPluginAutoResetFromId;
             this.syncInputsFromState();
             this.setStatus('', false);
             this.syncBaselineSelectUi();
             this.updateBaselineHeaderBadge();
+            this.renderPluginTabsAndDiffBar();
             this.showToast(
               `Could not load configured baseline: ${err instanceof Error ? err.message : String(err)}`,
               true,
@@ -3307,6 +3342,7 @@ class PlaygroundApp {
 
     // Primary plugin tabs
     const activatePlugin = (pid: number): void => {
+      this.pluginAutoResetFromId = null;
       this.activeConfigPluginId = null;
       this.activePluginId = pid;
       if (pid !== PLUGIN_CUSTOM_JS) {
@@ -3851,10 +3887,26 @@ class PlaygroundApp {
     this.renderViewer();
   }
 
+  private syncOriginChipUi(): void {
+    const originChip = document.getElementById('editing-origin-chip');
+    if (!originChip) {
+      return;
+    }
+    if (this.targetHint && this.targetHint !== '+') {
+      const cleanLabel = this.targetHint
+        .split('|')
+        .map((s) => s.replace(/^(?:group|file):/, '').replace('->', ' → '))
+        .join(', ');
+      originChip.textContent = `Editing: ${cleanLabel} ×`;
+      originChip.classList.remove('hidden');
+    } else {
+      originChip.classList.add('hidden');
+    }
+  }
+
   private renderPatchDetectionBar(): void {
     const kindEl = document.getElementById('detected-kind-badge');
     const summaryEl = document.getElementById('detected-target-summary');
-    const originChip = document.getElementById('editing-origin-chip');
     const changePill = document.getElementById('btn-jump-openapi-change');
     const r = this.currentResult;
     if (!kindEl || !summaryEl || !r) {
@@ -3869,19 +3921,7 @@ class PlaygroundApp {
       kindEl.className = 'detected-badge baseline-only';
     }
     summaryEl.textContent = r.targetSummary;
-
-    if (originChip) {
-      if (this.targetHint && this.targetHint !== '+') {
-        const cleanLabel = this.targetHint
-          .split('|')
-          .map((s) => s.replace(/^(?:group|file):/, '').replace('->', ' → '))
-          .join(', ');
-        originChip.textContent = `Editing: ${cleanLabel} ×`;
-        originChip.classList.remove('hidden');
-      } else {
-        originChip.classList.add('hidden');
-      }
-    }
+    this.syncOriginChipUi();
 
     // Compute which lines in the left OpenAPI JSON editor changed relative to the baseline
     this.computeOpenApiChangedLines(r.patchedIntoBaseline);
