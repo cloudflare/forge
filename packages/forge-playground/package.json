@@ -9,7 +9,7 @@
     "deploy": "pnpm run build && cf deploy --prebuilt",
     "deploy:preview": "CLOUDFLARE_PREVIEW_BUILD=true pnpm run build && cf previews deploy --prebuilt",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/config.test.ts && cargo test --manifest-path Cargo.toml"
+    "test": "node --test tests/config.test.ts tests/sandbox.test.ts && cargo test --manifest-path Cargo.toml"
   },
   "devDependencies": {
     "cf": "1.0.0-beta.27",

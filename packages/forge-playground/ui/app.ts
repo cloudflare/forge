@@ -45,6 +45,15 @@ import {
   type TsScratchpadContext,
   TsScratchpadService,
 } from './ts_scratchpad.ts';
+import { CLI_MANIFEST_PATH, resolvePluginSandbox, type ResolvedPluginSandbox } from './sandbox.ts';
+import { CliSandboxService, type CliCompletionItem, type CliEvalResult } from './cli_sandbox.ts';
+import {
+  buildIrExplorerSnapshot,
+  renderIrExplorerHtml,
+  renderFilePreviewHtml,
+  selectPreviewFile,
+  type PreviewSandboxTab,
+} from './preview_sandbox.ts';
 import {
   type CoalescedRunPatchResult,
   getSharedWasmWorkerClient,
@@ -168,7 +177,7 @@ class PlaygroundApp {
   private pendingExternalWasmUrl: { url: string; origin: string } | null = null;
   private currentResult: PlaygroundResult | null = null;
   private selectedFilePath: string | null = null;
-  private viewMode: 'unified' | 'split' | 'after' | 'before' | 'try-ts' = 'after';
+  private viewMode: 'unified' | 'split' | 'after' | 'before' | 'try' = 'after';
   private autoSwitchedToAfter = false;
   private fullContextDiff = false;
   private fullWidthDiff = false;
@@ -182,16 +191,24 @@ class PlaygroundApp {
   private patchAcIndex = 0;
   private tsScratchpad: TsScratchpadService | null = null;
   private tsScratchpadGroupKey = '';
+  private tsScratchpadSandboxKey = '';
   private tsScratchpadLastAutoCode = '';
   private tsScratchpadDebounce: number | undefined;
+  private patchDebounceTimer: number | undefined;
   private viewerScrollRaf = 0;
   private previousPatchState: { patchJson: string; targetHint: string } | null = null;
   private changedFilesOnly = false;
   private fileFilterQuery = '';
   private nodeModalFilterKind: 'all' | 'group' | 'path' | 'schema' = 'all';
   private nodeModalQuery = '';
-  private patchDebounceTimer: number | undefined;
+  private cliSandbox: CliSandboxService = new CliSandboxService();
+  private cliSandboxKey = '';
+  private previewActiveTab: PreviewSandboxTab | null = null;
+  private previewSandboxKey = '';
+  private previewIrQuery = '';
+  private previewIrDebounce: number | undefined;
   private editorSchemaNames: string[] = [];
+
   destroy(): void {
     this.asyncLoadSeq++;
     this.patchRunSeq++;
@@ -201,6 +218,9 @@ class PlaygroundApp {
     }
     if (this.tsScratchpadDebounce !== undefined) {
       clearTimeout(this.tsScratchpadDebounce);
+    }
+    if (this.previewIrDebounce !== undefined) {
+      clearTimeout(this.previewIrDebounce);
     }
     if (this.viewerScrollRaf) {
       cancelAnimationFrame(this.viewerScrollRaf);
@@ -3643,7 +3663,7 @@ class PlaygroundApp {
     // Diff / Code view mode buttons
     document.querySelectorAll<HTMLButtonElement>('.view-mode-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const m = btn.dataset.mode as 'unified' | 'split' | 'after' | 'before' | 'try-ts' | undefined;
+        const m = btn.dataset.mode as 'unified' | 'split' | 'after' | 'before' | 'try' | undefined;
         if (m) {
           this.viewMode = m;
           this.autoSwitchedToAfter = false;
@@ -4024,7 +4044,7 @@ class PlaygroundApp {
   }
 
   private jumpFromOpenApiLineToCode(line1Based: number): void {
-    if (!this.currentResult || this.viewMode === 'try-ts') {
+    if (!this.currentResult || this.viewMode === 'try') {
       return;
     }
     const lines = this.patchJson.split('\n');
@@ -4818,8 +4838,23 @@ class PlaygroundApp {
     return null;
   }
 
+  private getActiveSandbox(): ResolvedPluginSandbox | null {
+    const r = this.currentResult;
+    const activeConfigPlugin = this.activeConfigPluginId
+      ? this.playgroundConfig.plugins.find((p) => p.id === this.activeConfigPluginId)
+      : undefined;
+    const isCustom = this.activePluginId === PLUGIN_CUSTOM_JS && this.activeConfigPluginId === null;
+    return resolvePluginSandbox({
+      pluginId: this.activePluginId,
+      configPluginId: this.activeConfigPluginId,
+      configSandbox: activeConfigPlugin?.sandbox,
+      exportedSandbox: isCustom ? r?.customSandbox : undefined,
+      files: r?.files ?? [],
+      hasForgeIr: Boolean(r?.okForge),
+    });
+  }
   private normalizeViewModeForPlugin(): void {
-    if (this.activePluginId !== 0 && this.viewMode === 'try-ts') {
+    if (this.viewMode === 'try' && !this.getActiveSandbox()) {
       this.viewMode = this.currentResult && !this.currentResult.patchedIntoBaseline ? 'after' : 'unified';
     }
   }
@@ -4836,16 +4871,17 @@ class PlaygroundApp {
 
     const tryBtn = document.getElementById('btn-try-mode') as HTMLButtonElement | null;
     if (tryBtn) {
-      if (this.activeConfigPluginId === null && this.activePluginId === 0) {
+      const sandbox = this.getActiveSandbox();
+      if (sandbox) {
         tryBtn.classList.remove('hidden');
-        tryBtn.dataset.mode = 'try-ts';
-        tryBtn.innerHTML = '&#9889; Try in TS';
-        tryBtn.title =
-          'Open an interactive TypeScript scratchpad with live typechecking and autocomplete against the generated SDK types';
+        tryBtn.dataset.mode = 'try';
+        tryBtn.innerHTML = `&#9889; ${this.escapeHtml(sandbox.label)}`;
+        tryBtn.title = sandbox.title;
       } else {
         tryBtn.classList.add('hidden');
       }
     }
+
     const r = this.currentResult;
     if (!r) {
       return;
@@ -5005,16 +5041,36 @@ class PlaygroundApp {
       btn.classList.toggle('active', btn.dataset.mode === this.viewMode);
     });
     const file = this.currentResult.files.find((f) => f.path === this.selectedFilePath) ?? null;
-    if (this.viewMode === 'try-ts') {
-      this.viewerLastFilePath = null;
-      pathEl.textContent = file ? `${file.path} · TypeScript Scratchpad` : 'TypeScript Scratchpad';
-      const isChanged = file && (file.status === 'modified' || file.status === 'added' || file.status === 'deleted');
-      metaEl.innerHTML = isChanged
-        ? `<span class="file-status-badge ${file.status === 'modified' ? 'mod' : file.status === 'added' ? 'add' : 'del'}">${file.status.toUpperCase()}</span>`
-        : '';
-      document.getElementById('btn-expand-all-diff')?.classList.add('hidden');
-      void this.renderTsScratchpadView(bodyEl);
-      return;
+    if (this.viewMode === 'try') {
+      const sandbox = this.getActiveSandbox();
+      if (sandbox) {
+        this.viewerLastFilePath = null;
+        document.getElementById('btn-expand-all-diff')?.classList.add('hidden');
+        if (sandbox.kind === 'typescript') {
+          pathEl.textContent = file ? `${file.path} · ${sandbox.label}` : sandbox.label;
+          const isChanged =
+            file && (file.status === 'modified' || file.status === 'added' || file.status === 'deleted');
+          metaEl.innerHTML = isChanged
+            ? `<span class="file-status-badge ${file.status === 'modified' ? 'mod' : file.status === 'added' ? 'add' : 'del'}">${file.status.toUpperCase()}</span>`
+            : `<span class="file-unchanged-label">${this.escapeHtml(sandbox.title)}</span>`;
+          void this.renderTsScratchpadView(bodyEl, sandbox);
+          return;
+        }
+        if (sandbox.kind === 'preview') {
+          pathEl.textContent = sandbox.label;
+          metaEl.innerHTML = `<span class="file-unchanged-label">${this.escapeHtml(sandbox.title)}</span>`;
+          this.renderPreviewSandboxView(bodyEl, sandbox);
+          return;
+        }
+        if (sandbox.kind === 'cli') {
+          pathEl.textContent = sandbox.label;
+          metaEl.innerHTML = `<span class="file-unchanged-label">${this.escapeHtml(sandbox.title)}</span>`;
+          this.renderCliSandboxView(bodyEl, sandbox);
+          return;
+        }
+      } else {
+        this.normalizeViewModeForPlugin();
+      }
     }
     if (!file) {
       this.viewerLastFilePath = null;
@@ -5349,31 +5405,36 @@ class PlaygroundApp {
       }
     }
   }
-
-  private async collectTsSdkFilesForScratchpad(): Promise<TsScratchpadContext> {
+  private async collectTsSdkFilesForScratchpad(sandbox: ResolvedPluginSandbox): Promise<TsScratchpadContext> {
     const entries: LazySdkFileEntry[] = [];
     const changedPaths = new Set<string>();
     if (!this.currentResult) {
       return { entries, changedPaths };
     }
-    const populateFromEntries = (fileEntries: readonly PlaygroundFileEntry[]) => {
+    const populateFromEntries = (fileEntries: readonly PlaygroundFileEntry[], mountPrefix?: string): void => {
+      const cleanPrefix = mountPrefix ? mountPrefix.replace(/^\/+|\/+$/g, '') : '';
       for (const f of fileEntries) {
+        if (f.status === 'deleted') {
+          continue;
+        }
+        const rawPath = f.path.replace(/^\/+/, '');
+        const mountedPath = cleanPrefix ? `${cleanPrefix}/${rawPath.replace(/^src\//, '')}` : rawPath;
         entries.push({
-          path: f.path,
+          path: mountedPath,
           status: f.status,
           getContent: () => f.getContent(),
           getBeforeContent: () => f.getBeforeContent(),
         });
-        if (f.status === 'modified' || f.status === 'added') {
+        if (!cleanPrefix && (f.status === 'modified' || f.status === 'added')) {
           changedPaths.add(f.path);
         }
       }
     };
-    if (this.activePluginId === 0) {
-      populateFromEntries(this.currentResult.files);
+    populateFromEntries(this.currentResult.files);
+    const mountPrefix = sandbox.typescript?.mountTsSdkPrefix;
+    if (!mountPrefix || (this.activePluginId === 0 && this.activeConfigPluginId === null)) {
       return { entries, changedPaths };
     }
-    // Run PLUGIN_TS = 0 in the Worker (hits patched_arena_cache or baseline_arena_cache in ~1ms)
     let effectivePatchJson = this.patchJson;
     const trimmedPatch = effectivePatchJson.trim();
     if (trimmedPatch.length > 0 && !trimmedPatch.startsWith('{')) {
@@ -5400,73 +5461,91 @@ class PlaygroundApp {
       0,
       true,
     );
-    populateFromEntries(tsRes.files);
+    populateFromEntries(tsRes.files, mountPrefix);
     return { entries, changedPaths };
   }
 
-  private async renderTsScratchpadView(container: HTMLElement): Promise<void> {
+  private async renderTsScratchpadView(container: HTMLElement, sandbox: ResolvedPluginSandbox): Promise<void> {
     if (!this.tsScratchpad) {
-      container.innerHTML = `<div class="viewer-empty"><span class="spinner"></span> Loading in-browser TypeScript 5.9 LanguageService (<code>ts-compiler.js</code>)...</div>`;
+      container.innerHTML =
+        '<div class="viewer-empty"><span class="spinner"></span> Loading in-browser TypeScript 5.9 Language Service (<code>ts-compiler.js</code>)...</div>';
       try {
         const tsApi = await loadTypeScriptCompiler();
         this.tsScratchpad = new TsScratchpadService(tsApi);
       } catch (err) {
-        if (this.viewMode === 'try-ts') {
+        if (this.viewMode === 'try') {
           container.innerHTML = `<div class="viewer-empty">Failed to load TypeScript compiler: ${this.escapeHtml(err instanceof Error ? err.message : String(err))}</div>`;
         }
         return;
       }
-      if (this.viewMode !== 'try-ts' || this.lifecycleAbort.signal.aborted) {
+      if (this.viewMode !== 'try' || this.lifecycleAbort.signal.aborted) {
         return;
       }
     }
     let tsCtx: TsScratchpadContext;
     try {
-      tsCtx = await this.collectTsSdkFilesForScratchpad();
+      tsCtx = await this.collectTsSdkFilesForScratchpad(sandbox);
     } catch (err) {
-      if (this.viewMode === 'try-ts') {
-        container.innerHTML = `<div class="viewer-empty">Failed to load TypeScript SDK files: ${this.escapeHtml(err instanceof Error ? err.message : String(err))}</div>`;
+      if (this.viewMode === 'try') {
+        container.innerHTML = `<div class="viewer-empty">Failed to load TypeScript files: ${this.escapeHtml(err instanceof Error ? err.message : String(err))}</div>`;
       }
       return;
     }
-    if (this.viewMode !== 'try-ts' || this.lifecycleAbort.signal.aborted) {
+    if (this.viewMode !== 'try' || this.lifecycleAbort.signal.aborted) {
       return;
     }
-    const baselineIdentity = this.currentResult?.baselineLoaded ? this.catalog : Symbol('standalone');
-    this.tsScratchpad.updateSdkEntries(tsCtx.entries ?? [], baselineIdentity);
-
-    const cleanSel = this.selectedFilePath?.replace(/^\/?(?:src\/)?/, '') ?? '';
+    const baselineIdentity = this.currentResult?.baselineLoaded ? this.baselineLabel : 'standalone';
+    this.tsScratchpad.updateSdkEntries(tsCtx.entries ?? [], baselineIdentity, {
+      ...(sandbox.typescript?.ambientDts ? { ambientDts: sandbox.typescript.ambientDts } : {}),
+      ...(sandbox.typescript?.moduleAliases ? { moduleAliases: sandbox.typescript.moduleAliases } : {}),
+    });
+    const cleanSel = (this.selectedFilePath ?? '').replace(/^\/?(?:src\/)?/, '');
     const selSlash = cleanSel.lastIndexOf('/');
     const rawDir = selSlash > 0 ? cleanSel.slice(0, selSlash) : '';
     const groupDirKey = !cleanSel || rawDir === '' || rawDir.startsWith('_') || rawDir === 'commands' ? '' : rawDir;
     const existingCode = this.tsScratchpad.getCode();
     const isUntouchedStarter = !existingCode.trim() || existingCode === this.tsScratchpadLastAutoCode;
-    if (isUntouchedStarter || this.tsScratchpadGroupKey !== groupDirKey) {
+    if (
+      isUntouchedStarter ||
+      this.tsScratchpadSandboxKey !== sandbox.key ||
+      this.tsScratchpadGroupKey !== groupDirKey
+    ) {
+      if (isUntouchedStarter || this.tsScratchpadSandboxKey !== sandbox.key) {
+        const starter = buildDefaultScratchpadCode(
+          this.selectedFilePath ?? '',
+          tsCtx,
+          Boolean(this.currentResult?.patchedIntoBaseline),
+          {
+            ...(sandbox.typescript?.starterCode ? { starterCode: sandbox.typescript.starterCode } : {}),
+            label: sandbox.label,
+          },
+        );
+        this.tsScratchpadLastAutoCode = starter;
+        this.tsScratchpad.setPlaygroundCode(starter);
+      }
+      this.tsScratchpadSandboxKey = sandbox.key;
       this.tsScratchpadGroupKey = groupDirKey;
-      const starter = buildDefaultScratchpadCode(this.selectedFilePath, tsCtx);
-      this.tsScratchpadLastAutoCode = starter;
-      this.tsScratchpad.setPlaygroundCode(starter);
     }
-
     const code = this.tsScratchpad.getCode();
     const { diagnostics, elapsedMs } = this.tsScratchpad.check();
     const lineCount = Math.max(1, code.split('\n').length);
     const gutterLines = Array.from({ length: lineCount }, (_, i) => String(i + 1)).join('\n');
 
-    container.innerHTML = `
-      <div class="ts-scratchpad-wrap">
-        <div class="ts-scratchpad-toolbar">
-          <div class="ts-toolbar-left">
-            <strong>TypeScript SDK Sandbox</strong>
-            <span id="ts-status-pill" class="ts-status-pill ${diagnostics.length === 0 ? 'ok' : 'err'}">
-              ${diagnostics.length === 0 ? `✓ 0 Type Errors (${elapsedMs} ms)` : `✗ ${diagnostics.length} Type Error(s) (${elapsedMs} ms)`}
-            </span>
-          </div>
-          <div class="ts-toolbar-right">
-            <button id="btn-ts-trigger-ac" class="btn small-btn primary-outline" type="button" title="Trigger TypeScript Autocomplete at cursor (Ctrl+Space)">Autocomplete (Ctrl+Space)</button>
-            <button id="btn-ts-reset-snippet" class="btn small-btn" type="button" title="Regenerate starter snippet for the current service group">Reset Snippet</button>
-          </div>
+    container.innerHTML = `<div class="ts-scratchpad-wrap">
+      <div class="ts-scratchpad-toolbar">
+        <div class="ts-toolbar-left">
+          <strong>${this.escapeHtml(sandbox.label)}</strong>
+          <span id="ts-status-pill" class="ts-status-pill ${diagnostics.length === 0 ? 'ok' : 'err'}">${
+            diagnostics.length === 0
+              ? `0 Type Errors (${elapsedMs}ms)`
+              : `${diagnostics.length} Type Error(s) (${elapsedMs}ms)`
+          }</span>
         </div>
+        <div class="ts-toolbar-right">
+          <button id="btn-ts-trigger-ac" class="btn small-btn primary-outline" type="button" title="Trigger TypeScript Autocomplete at cursor (Ctrl+Space)">Autocomplete (Ctrl+Space)</button>
+          <button id="btn-ts-reset-snippet" class="btn small-btn" type="button" title="Regenerate starter snippet for the current plugin/file">Reset Snippet</button>
+        </div>
+      </div>
         <div class="ts-editor-box">
           <pre id="ts-scratchpad-gutter" class="editor-gutter" aria-hidden="true">${gutterLines}</pre>
           <div class="ts-editor-stage">
@@ -5733,13 +5812,393 @@ class PlaygroundApp {
     });
 
     document.getElementById('btn-ts-reset-snippet')?.addEventListener('click', () => {
-      this.tsScratchpadGroupKey = '';
       this.tsScratchpadLastAutoCode = '';
+      this.tsScratchpadGroupKey = '';
       svc.setPlaygroundCode('');
-      void this.renderTsScratchpadView(container);
+      void this.renderTsScratchpadView(container, sandbox);
     });
   }
 
+  private renderPreviewSandboxView(container: HTMLElement, sandbox: ResolvedPluginSandbox): void {
+    const r = this.currentResult;
+    const files = r?.files ?? [];
+    const selectedFile = files.find((f) => f.path === this.selectedFilePath) ?? null;
+    const previewFile = selectPreviewFile(selectedFile, files);
+    const hasIr = Boolean(r?.okForge);
+    const defaultTab: PreviewSandboxTab = sandbox.preview?.defaultTab ?? (previewFile ? 'rendered' : 'ir');
+    if (this.previewSandboxKey !== sandbox.key || this.previewActiveTab === null) {
+      this.previewSandboxKey = sandbox.key;
+      this.previewActiveTab = defaultTab === 'rendered' && !previewFile && hasIr ? 'ir' : defaultTab;
+    }
+    if (this.previewActiveTab === 'ir' && !hasIr && previewFile) {
+      this.previewActiveTab = 'rendered';
+    }
+    const activeTab = this.previewActiveTab;
+
+    container.innerHTML = `<div class="pv-sandbox-wrap">
+      <div class="pv-toolbar">
+        <div class="pv-toolbar-left">
+          <strong>${this.escapeHtml(sandbox.label)}</strong>
+          <div class="pv-subtabs" role="tablist">
+            ${
+              previewFile
+                ? `<button class="pv-subtab ${activeTab === 'rendered' ? 'active' : ''}" data-pv-tab="rendered" type="button">Rendered File</button>`
+                : ''
+            }
+            ${
+              hasIr
+                ? `<button class="pv-subtab ${activeTab === 'ir' ? 'active' : ''}" data-pv-tab="ir" type="button">IR Explorer</button>`
+                : ''
+            }
+          </div>
+        </div>
+        <div class="pv-toolbar-right">
+          ${
+            activeTab === 'ir' && hasIr
+              ? `<input id="pv-ir-search" class="pv-ir-search" type="search" value="${this.escapeHtml(this.previewIrQuery)}" placeholder="Filter groups, methods, paths, or models..." autocomplete="off" spellcheck="false" />`
+              : previewFile
+                ? `<span class="pv-file-pill">${this.escapeHtml(previewFile.path)}</span>`
+                : ''
+          }
+        </div>
+      </div>
+      <div id="pv-sandbox-body" class="pv-sandbox-body"></div>
+    </div>`;
+
+    const bodyEl = container.querySelector<HTMLElement>('#pv-sandbox-body');
+    const renderBody = (): void => {
+      if (!bodyEl) {
+        return;
+      }
+      if (this.previewActiveTab === 'ir' && r?.okForge) {
+        const snap = buildIrExplorerSnapshot(r.view, this.previewIrQuery);
+        bodyEl.innerHTML = renderIrExplorerHtml(snap, this.previewIrQuery);
+      } else {
+        bodyEl.innerHTML = renderFilePreviewHtml(previewFile, sandbox);
+      }
+    };
+    renderBody();
+
+    container.querySelectorAll<HTMLButtonElement>('.pv-subtab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.pvTab as PreviewSandboxTab | undefined;
+        if (next && next !== this.previewActiveTab) {
+          this.previewActiveTab = next;
+          this.renderPreviewSandboxView(container, sandbox);
+        }
+      });
+    });
+
+    const searchInput = container.querySelector<HTMLInputElement>('#pv-ir-search');
+    searchInput?.addEventListener('input', () => {
+      this.previewIrQuery = searchInput.value;
+      if (this.previewIrDebounce !== undefined) {
+        clearTimeout(this.previewIrDebounce);
+      }
+      this.previewIrDebounce = window.setTimeout(() => {
+        renderBody();
+      }, 60);
+    });
+  }
+
+  private renderCliSandboxView(container: HTMLElement, sandbox: ResolvedPluginSandbox): void {
+    const r = this.currentResult;
+    const files = r?.files ?? [];
+    const manifestPath = (sandbox.cli?.commandsJsonPath ?? CLI_MANIFEST_PATH).replace(/^\/+/, '');
+    const manifestEntry = files.find((f) => f.status !== 'deleted' && f.path.replace(/^\/+/, '') === manifestPath);
+    const manifestJson = manifestEntry ? manifestEntry.getContent() : undefined;
+    this.cliSandbox.updateModel(r?.okForge ? r.view : null, sandbox.cli, manifestJson);
+
+    const changedPaths = new Set<string>();
+    for (const f of files) {
+      if (f.status === 'modified' || f.status === 'added') {
+        changedPaths.add(f.path);
+      }
+    }
+    const quickChips = this.cliSandbox.getQuickCommandsForContext(this.selectedFilePath ?? '', changedPaths);
+    const binName = this.cliSandbox.getBinName();
+    if (this.cliSandboxKey !== sandbox.key || !this.cliSandbox.getCommandText().trim()) {
+      this.cliSandboxKey = sandbox.key;
+      const initialCmd = quickChips[0]?.command ?? `${binName} --help`;
+      this.cliSandbox.setCommandText(initialCmd);
+    }
+
+    const chipHtml = quickChips
+      .map(
+        (c) =>
+          `<button class="cli-quick-chip ${c.isPatched ? 'patched' : ''}" type="button" data-cli-cmd="${this.escapeHtml(c.command)}" title="${this.escapeHtml(c.command)}">${this.escapeHtml(c.label)}</button>`,
+      )
+      .join('');
+
+    container.innerHTML = `<div class="cli-sandbox-wrap">
+      <div class="cli-quick-bar">
+        <div class="cli-quick-chips">
+          ${chipHtml}
+          <button class="cli-quick-chip" type="button" data-cli-cmd="${this.escapeHtml(binName)} --help">${this.escapeHtml(binName)} --help</button>
+        </div>
+        <span class="cli-dryrun-note">Dry-Run Simulator · No live requests sent</span>
+      </div>
+      <div class="cli-prompt-stage">
+        <span class="cli-prompt-sigil">$</span>
+        <input id="cli-prompt-input" class="cli-prompt-input" type="text" value="${this.escapeHtml(this.cliSandbox.getCommandText())}" placeholder="${this.escapeHtml(binName)} <group> <command> --flag value" autocomplete="off" spellcheck="false" />
+        <button id="btn-cli-run" class="btn small-btn primary-outline" type="button">Evaluate</button>
+        <div id="cli-ac-popup" class="ts-autocomplete-popup cli-ac-popup hidden"></div>
+      </div>
+      <div id="cli-output-scroll" class="cli-output-scroll"></div>
+    </div>`;
+
+    const inputEl = container.querySelector<HTMLInputElement>('#cli-prompt-input');
+    const outputEl = container.querySelector<HTMLElement>('#cli-output-scroll');
+    const acPopup = container.querySelector<HTMLElement>('#cli-ac-popup');
+    if (!inputEl || !outputEl) {
+      return;
+    }
+
+    let acItems: CliCompletionItem[] = [];
+    let acIndex = 0;
+
+    const renderEval = (res: CliEvalResult): void => {
+      if (res.kind === 'empty') {
+        outputEl.innerHTML = `<div class="cli-banner cli-banner-warn">${this.escapeHtml(res.message)}</div>`;
+        return;
+      }
+      if (res.kind === 'group-help' || res.kind === 'command-help') {
+        outputEl.innerHTML = `<div class="cli-card">
+          <div class="cli-card-header">
+            <span>${res.kind === 'group-help' ? 'Command Group Help' : 'Command Help'}</span>
+            <span class="cli-kv-origin">${this.escapeHtml(binName)}</span>
+          </div>
+          <div class="cli-card-body">
+            <pre class="cli-code-pre">${this.escapeHtml(res.helpText)}</pre>
+          </div>
+        </div>`;
+        return;
+      }
+      if (res.kind === 'error') {
+        const errLines = res.errors.map((e) => `<div>${this.escapeHtml(e)}</div>`).join('');
+        const suggBtn = res.suggestion
+          ? `<div style="margin-top:4px"><button id="btn-cli-suggestion" class="btn small-btn" type="button" data-cli-sugg="${this.escapeHtml(res.suggestion)}">Use: ${this.escapeHtml(res.suggestion)}</button></div>`
+          : '';
+        outputEl.innerHTML = `<div class="cli-banner cli-banner-err">${errLines}${suggBtn}</div>`;
+        const sBtn = outputEl.querySelector<HTMLButtonElement>('#btn-cli-suggestion');
+        sBtn?.addEventListener('click', () => {
+          const sugg = sBtn.dataset.cliSugg;
+          if (!sugg) {
+            return;
+          }
+          const cur = inputEl.value.trim().split(/\s+/);
+          const replaced = cur.length > 1 ? `${cur.slice(0, -1).join(' ')} ${sugg}` : `${binName} ${sugg}`;
+          inputEl.value = replaced;
+          this.cliSandbox.setCommandText(replaced);
+          renderEval(this.cliSandbox.evaluate(replaced));
+        });
+        return;
+      }
+
+      const warnBanner =
+        res.warnings.length > 0
+          ? `<div class="cli-banner cli-banner-warn">${res.warnings.map((w) => `<div>&#9888; ${this.escapeHtml(w)}</div>`).join('')}</div>`
+          : '';
+      const methodCls = `cli-method-${res.http.method.toUpperCase()}`;
+      const headersHtml = res.http.headers
+        .map(
+          (h) =>
+            `<div class="cli-kv-row"><span class="cli-kv-key">${this.escapeHtml(h.name)}:</span><span>${this.escapeHtml(h.value)}</span>${h.sensitive ? '<span class="cli-kv-origin">env</span>' : ''}</div>`,
+        )
+        .join('');
+      const boundRows = [
+        ...res.boundPositionals.map(
+          (p) =>
+            `<div class="cli-kv-row"><span class="cli-kv-key">&lt;${this.escapeHtml(p.spec.kebabName)}&gt;</span><span>${this.escapeHtml(p.value)}</span><span class="cli-kv-origin">${this.escapeHtml(p.spec.origin)}</span></div>`,
+        ),
+        ...res.boundOptions.map(
+          (o) =>
+            `<div class="cli-kv-row"><span class="cli-kv-key">--${this.escapeHtml(o.spec.kebabName)}</span><span>${this.escapeHtml(o.rawValue)}</span><span class="cli-kv-origin">${this.escapeHtml(o.spec.origin)}</span></div>`,
+        ),
+      ].join('');
+      const bodySection = res.http.bodyJson
+        ? `<div><div class="cli-sub-label">Request Body (JSON)</div><pre class="cli-code-pre">${this.escapeHtml(res.http.bodyJson)}</pre></div>`
+        : '';
+      const extrasNote =
+        res.jsonFlag || res.jqExpr || res.forceBypassed
+          ? `<div class="cli-kv-row">${res.jsonFlag ? '<span class="cli-kv-origin">--json</span>' : ''}${res.jqExpr ? `<span class="cli-kv-origin">--jq ${this.escapeHtml(res.jqExpr)}</span>` : ''}${res.forceBypassed ? '<span class="cli-kv-origin">--force</span>' : ''}</div>`
+          : '';
+
+      outputEl.innerHTML = `${warnBanner}
+        <div class="cli-card">
+          <div class="cli-card-header">
+            <span>Synthesized HTTP Request (${this.escapeHtml(res.command.fullCommand)})</span>
+            <button id="btn-cli-copy-curl" class="btn small-btn" type="button">Copy curl</button>
+          </div>
+          <div class="cli-card-body">
+            <div class="cli-http-line">
+              <span class="cli-method-badge ${methodCls}">${this.escapeHtml(res.http.method)}</span>
+              <span>${this.escapeHtml(res.http.url)}</span>
+            </div>
+            ${extrasNote}
+            ${headersHtml ? `<div><div class="cli-sub-label">Headers</div>${headersHtml}</div>` : ''}
+            ${boundRows ? `<div><div class="cli-sub-label">Bound Arguments</div>${boundRows}</div>` : ''}
+            ${bodySection}
+            <div>
+              <div class="cli-sub-label">Equivalent curl</div>
+              <pre class="cli-code-pre">${this.escapeHtml(res.http.curlSnippet)}</pre>
+            </div>
+          </div>
+        </div>`;
+
+      outputEl.querySelector('#btn-cli-copy-curl')?.addEventListener('click', async () => {
+        if (await this.copyTextToClipboard(res.http.curlSnippet)) {
+          this.showToast('Copied curl command to clipboard');
+        }
+      });
+    };
+
+    const hideAc = (): void => {
+      acPopup?.classList.add('hidden');
+      acItems = [];
+    };
+
+    const applyCompletion = (item: CliCompletionItem): void => {
+      const v = inputEl.value;
+      const next = `${v.slice(0, item.replaceStart)}${item.insertText} ${v.slice(item.replaceEnd).replace(/^\s+/, '')}`;
+      const cursor = item.replaceStart + item.insertText.length + 1;
+      inputEl.value = next;
+      inputEl.setSelectionRange(cursor, cursor);
+      this.cliSandbox.setCommandText(next);
+      hideAc();
+      renderEval(this.cliSandbox.evaluate(next));
+    };
+
+    const drawAc = (): void => {
+      if (!acPopup) {
+        return;
+      }
+      acPopup.innerHTML = acItems
+        .map(
+          (it, idx) =>
+            `<div class="ts-ac-item ${idx === acIndex ? 'active' : ''}" data-ac-idx="${idx}"><span class="ts-ac-kind">${this.escapeHtml(it.kind)}</span><span class="ts-ac-name">${this.escapeHtml(it.label)}</span><span class="ts-ac-detail">${this.escapeHtml(it.detail)}</span></div>`,
+        )
+        .join('');
+      acPopup.querySelectorAll<HTMLElement>('.ts-ac-item').forEach((row) => {
+        row.addEventListener('mousedown', (ev) => {
+          ev.preventDefault();
+          const idx = Number(row.dataset.acIdx ?? '0');
+          const picked = acItems[idx];
+          if (picked) {
+            applyCompletion(picked);
+          }
+        });
+      });
+    };
+
+    const showAc = (): void => {
+      if (!acPopup) {
+        return;
+      }
+      const pos = inputEl.selectionStart ?? inputEl.value.length;
+      acItems = this.cliSandbox.getCompletions(inputEl.value, pos);
+      if (acItems.length === 0) {
+        hideAc();
+        return;
+      }
+      acIndex = 0;
+      acPopup.classList.remove('hidden');
+      drawAc();
+    };
+
+    inputEl.addEventListener('input', () => {
+      this.cliSandbox.setCommandText(inputEl.value);
+      renderEval(this.cliSandbox.evaluate(inputEl.value));
+      if (acPopup && !acPopup.classList.contains('hidden')) {
+        showAc();
+      }
+    });
+
+    inputEl.addEventListener('keydown', (e) => {
+      const isAcOpen = Boolean(acPopup && !acPopup.classList.contains('hidden') && acItems.length > 0);
+      if (e.key === 'Tab' || (e.ctrlKey && e.key === ' ')) {
+        e.preventDefault();
+        const picked = acItems[acIndex];
+        if (isAcOpen && picked) {
+          applyCompletion(picked);
+        } else {
+          showAc();
+        }
+        return;
+      }
+      if (isAcOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          hideAc();
+          return;
+        }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          acIndex = (acIndex + (e.key === 'ArrowDown' ? 1 : acItems.length - 1)) % acItems.length;
+          drawAc();
+          return;
+        }
+        if (e.key === 'Enter') {
+          const picked = acItems[acIndex];
+          if (picked) {
+            e.preventDefault();
+            applyCompletion(picked);
+            return;
+          }
+        }
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.cliSandbox.recordHistory(inputEl.value);
+        renderEval(this.cliSandbox.evaluate(inputEl.value));
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        const prev = this.cliSandbox.navigateHistory(-1, inputEl.value);
+        if (prev !== null) {
+          e.preventDefault();
+          inputEl.value = prev;
+          this.cliSandbox.setCommandText(prev);
+          renderEval(this.cliSandbox.evaluate(prev));
+        }
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        const next = this.cliSandbox.navigateHistory(1, inputEl.value);
+        if (next !== null) {
+          e.preventDefault();
+          inputEl.value = next;
+          this.cliSandbox.setCommandText(next);
+          renderEval(this.cliSandbox.evaluate(next));
+        }
+      }
+    });
+
+    inputEl.addEventListener('blur', () => {
+      window.setTimeout(hideAc, 120);
+    });
+
+    container.querySelector('#btn-cli-run')?.addEventListener('click', () => {
+      this.cliSandbox.recordHistory(inputEl.value);
+      renderEval(this.cliSandbox.evaluate(inputEl.value));
+    });
+
+    container.querySelectorAll<HTMLButtonElement>('.cli-quick-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const cmd = chip.dataset.cliCmd;
+        if (!cmd) {
+          return;
+        }
+        inputEl.value = cmd;
+        this.cliSandbox.setCommandText(cmd);
+        this.cliSandbox.recordHistory(cmd);
+        renderEval(this.cliSandbox.evaluate(cmd));
+        inputEl.focus();
+      });
+    });
+
+    renderEval(this.cliSandbox.evaluate(inputEl.value));
+  }
   private setStatus(msg: string, busy: boolean, isError = false): void {
     const el = document.getElementById('status-banner');
     if (!el) {

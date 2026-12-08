@@ -18,13 +18,13 @@ use patch::{
     BaselineState, NODE_KIND_FULL_SPEC, NODE_KIND_NONE, apply_replacement_patch, collect_standalone_diagnostics,
     detect_model_scope_shifts, extract_baseline_counterpart_json,
 };
-use plugins::{PLUGIN_CUSTOM_JS, compute_diff_files, run_builtin_plugin};
+use plugins::{PLUGIN_CUSTOM_JS, PLUGIN_INSPECTOR, compute_diff_files, run_builtin_plugin};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 #[inline]
 fn plugin_needs_forge_tables(plugin_id: u32) -> bool {
-    plugin_id == PLUGIN_CUSTOM_JS
+    plugin_id == PLUGIN_CUSTOM_JS || plugin_id == PLUGIN_INSPECTOR
 }
 
 struct PlaygroundEngine {

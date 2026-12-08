@@ -5,11 +5,14 @@
 // can register trusted same-origin `.wasm` WIT plugins as first-class tabs and
 // optional same-origin auth endpoints for private artifact proxies.
 
+import { type PlaygroundSandboxConfig, parseSandboxConfig } from './sandbox.ts';
+
 export interface PlaygroundPluginConfig {
   readonly id: string;
   readonly label: string;
   readonly url: string;
   readonly default?: boolean;
+  readonly sandbox?: PlaygroundSandboxConfig;
 }
 
 export interface PlaygroundBaselineConfig {
@@ -275,7 +278,14 @@ export function parsePlaygroundConfig(raw: unknown, configHref: string): Playgro
       if (isDefault) {
         hasDefault = true;
       }
-      plugins.push(isDefault ? { id, label, url: parsed.href, default: true } : { id, label, url: parsed.href });
+      const sandbox = parseSandboxConfig(entry.sandbox);
+      plugins.push({
+        id,
+        label,
+        url: parsed.href,
+        ...(isDefault ? { default: true } : {}),
+        ...(sandbox ? { sandbox } : {}),
+      });
     }
   }
 

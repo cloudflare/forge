@@ -1,8 +1,8 @@
 # Forge Web Playground
 
-In-browser OpenAPI 3.x compiler, SDK/Cap'n Web diff explorer, Custom Plugin runner (JS/TS and compiled `.wasm` Forge WIT Components), and TypeScript SDK sandbox powered by `forge` compiled to `wasm32-unknown-unknown`.
+In-browser OpenAPI 3.x compiler, SDK/Cap'n Web/IR Explorer diff viewer, Custom Plugin runner (JS/TS and compiled `.wasm` Forge WIT Components), and interactive plugin sandboxes (TypeScript LanguageService, Preview/IR Explorer, and CLI dry-run) powered by `forge` compiled to `wasm32-unknown-unknown`.
 
-Live compilation, full-picture conflict checking, TypeScript LanguageService typecheck ("Try in TS"), and custom plugin execution run locally in the browser with no server execution or live API calls.
+Live compilation, full-picture conflict checking, TypeScript typechecking, Markdown/JSON/IR exploration, CLI dry-run synthesis, and custom plugin execution run locally in the browser with no server execution or live API calls.
 
 ## URL Query Parameters
 
@@ -29,7 +29,14 @@ Self-hosted deployments can serve an optional same-origin `playground.config.jso
       "id": "my-cli",
       "label": "My CLI Plugin",
       "url": "/plugins/my-cli.wasm",
-      "default": true
+      "default": true,
+      "sandbox": {
+        "kind": "cli",
+        "label": "Try My CLI",
+        "cli": {
+          "binName": "my-cli"
+        }
+      }
     }
   ],
   "baseline": {
@@ -64,12 +71,25 @@ Self-hosted deployments can serve an optional same-origin `playground.config.jso
 - When `auth` is configured, deployments can either use a session cookie backed by `statusUrl` or a tab-scoped, zero-persistence token flow backed by `claimUrl` (`POST` returning `{ "authenticated": true, "token": "...", "user"?: ... }`) sent only in `tokenHeader` (default `X-Playground-Auth`) on requests matching `protectedPathPrefixes` and revoked via `logoutUrl` on sign-out or tab close (`pagehide`). Setting `"onDemand": true` keeps sign-in controls hidden until the page actually requests a protected URL or receives HTTP `401`.
 - Remote URLs are fetched directly by the browser, so the target host must allow cross-origin requests (CORS) or be served from the same origin. For private specs or local files, upload or drag-and-drop the OpenAPI JSON/YAML or `.wasm` component directly in the UI.
 
+## Interactive Plugin Sandboxes
+
+Every generator tab (built-in, hosted via `playground.config.json`, uploaded `.wasm`, or live Custom JS/TS) can expose a **Try** sandbox mode alongside the diff viewer:
+
+- **TypeScript (`kind: "typescript"`)**: In-browser TypeScript 5.9 LanguageService with live diagnostics, autocomplete, quick-info hover, optional `ambientDts` declarations, and `moduleAliases` (used by built-in TypeScript SDK, Cap'n Web RPC with `capnweb` + `#sdk` shims, and any plugin emitting `.ts`/`.d.ts`).
+- **Preview / IR Explorer (`kind: "preview"`)**: Safe Markdown and collapsible JSON preview alongside a searchable Forge IR Explorer (used by built-in IR Inspector, plugins emitting `.md`/`.json`, and as an IR Explorer fallback for any plugin with a valid Forge IR).
+- **CLI Dry-Run (`kind: "cli"`)**: Interactive command bar with autocomplete, history, flag/enum/JSON validation, and synthesized HTTP + `curl` preview driven by the Forge IR or a plugin-emitted `.forge-playground/cli.json` manifest.
+
+Sandboxes resolve automatically from generated files with zero config, or plugins can declare one explicitly via:
+
+1. Host `playground.config.json` (`plugins[].sandbox`),
+2. Custom JS/TS plugin `export const sandbox = { ... }`, or
+3. A generated `.forge-playground/sandbox.json` manifest file.
+
 ## Local Development & Self-Hosting
 
 ```bash
 # Run inside the Forge docs site at http://localhost:4321/playground/
 pnpm --filter forge-docs dev
-
 # Build the Forge docs site + /playground/ route
 pnpm --filter forge-docs build
 

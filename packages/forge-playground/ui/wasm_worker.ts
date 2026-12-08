@@ -4,12 +4,13 @@
 // thread, transferring compact flat binary arenas (`ArrayBuffer`s) back with zero-copy ownership.
 
 import {
-  executeCustomPluginOnView,
+  executeCustomPluginWithMetaOnView,
   packCustomPluginDiff,
   type SerializedCustomPluginPayload,
   type WasmCustomPluginRef,
   type WorkerCustomPluginSpec,
 } from './arena.ts';
+import type { PlaygroundSandboxConfig } from './sandbox.ts';
 import {
   createArenaView,
   FLAG_BASELINE_LOADED,
@@ -354,11 +355,11 @@ async function executeWasmPluginOnView(view: ZeroCopyArenaView, wasmPluginId: st
 async function executeCustomSpecOnView(
   view: ZeroCopyArenaView,
   customPlugin: WorkerCustomPluginSpec,
-): Promise<Map<string, string>> {
+): Promise<{ files: Map<string, string>; sandbox?: PlaygroundSandboxConfig }> {
   if (isWasmCustomPlugin(customPlugin)) {
-    return await executeWasmPluginOnView(view, customPlugin.wasmPluginId);
+    return { files: await executeWasmPluginOnView(view, customPlugin.wasmPluginId) };
   }
-  return executeCustomPluginOnView(view, customPlugin.rawCode, customPlugin);
+  return executeCustomPluginWithMetaOnView(view, customPlugin.rawCode, customPlugin);
 }
 
 async function computeCustomPayloadForResult(
@@ -381,8 +382,9 @@ async function computeCustomPayloadForResult(
   const t0 = performance.now();
   try {
     const afterView = createArenaView(resultBuffer, 0, resultBuffer.byteLength);
-    const afterMap = await executeCustomSpecOnView(afterView, customPlugin);
-    let beforeMap: Map<string, string> | null = null;
+    const afterExec = await executeCustomSpecOnView(afterView, customPlugin);
+    const afterMap = afterExec.files;
+    let beforeMap: Map<string, string> | undefined;
     if (isPatched) {
       if (
         workerCustomBaselineCache &&
@@ -399,9 +401,9 @@ async function computeCustomPayloadForResult(
           const bFlags = new Uint32Array(baseBuf, 0, 4)[2]! & 0xff;
           if ((bFlags & FLAG_OK_FORGE) !== 0) {
             const baseView = createArenaView(baseBuf, 0, baseBuf.byteLength);
-            const baseFiles = await executeCustomSpecOnView(baseView, customPlugin);
-            workerCustomBaselineCache = { epoch: workerBaselineEpoch, codeKey, files: baseFiles };
-            beforeMap = baseFiles;
+            const baseExec = await executeCustomSpecOnView(baseView, customPlugin);
+            workerCustomBaselineCache = { epoch: workerBaselineEpoch, codeKey, files: baseExec.files };
+            beforeMap = baseExec.files;
           }
         }
       }
@@ -409,7 +411,7 @@ async function computeCustomPayloadForResult(
       workerCustomBaselineCache = { epoch: workerBaselineEpoch, codeKey, files: afterMap };
     }
     const customMs = Math.max(1, Math.round(performance.now() - t0));
-    return packCustomPluginDiff(beforeMap, afterMap, customMs);
+    return packCustomPluginDiff(beforeMap ?? null, afterMap, customMs, afterExec.sandbox);
   } catch (err) {
     const customMs = Math.max(1, Math.round(performance.now() - t0));
     const msg = err instanceof Error ? err.message : String(err);

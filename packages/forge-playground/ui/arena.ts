@@ -16,6 +16,7 @@ import {
   NODES_MAGIC,
   ZeroCopyArenaView,
 } from './arena_host.ts';
+import { type PlaygroundSandboxConfig, parseSandboxConfig } from './sandbox.ts';
 export type { ZeroCopyArenaView };
 const utf8Decoder = new TextDecoder();
 const utf8Encoder = new TextEncoder();
@@ -71,6 +72,7 @@ export interface PlaygroundResult {
     totalAddedLines: number;
     totalRemovedLines: number;
   };
+  readonly customSandbox?: PlaygroundSandboxConfig;
   readonly view: ZeroCopyArenaView;
 }
 
@@ -426,7 +428,7 @@ export function transpileCustomPluginCode(source: string): string {
     return `function ${name}(${stripped})`;
   });
 
-  code += `\nreturn typeof __exports !== 'undefined' ? __exports : (typeof __default !== 'undefined' ? __default : { generate: typeof generate !== 'undefined' ? generate : undefined, generateGroup: typeof generateGroup !== 'undefined' ? generateGroup : undefined });\n`;
+  code += `\nconst __rawRes = typeof __exports !== 'undefined' ? __exports : (typeof __default !== 'undefined' ? (typeof __default === 'function' ? { generate: __default } : __default) : { generate: typeof generate !== 'undefined' ? generate : undefined, generateGroup: typeof generateGroup !== 'undefined' ? generateGroup : undefined });\nif (typeof sandbox !== 'undefined' && __rawRes && typeof __rawRes === 'object' && !('sandbox' in __rawRes)) { return { ...__rawRes, sandbox }; }\nreturn __rawRes;\n`;
   return code;
 }
 
@@ -518,14 +520,20 @@ function compileCustomPluginFunction(argNames: readonly string[], body: string):
   return new Function(...argNames, body) as (...args: unknown[]) => unknown;
 }
 
+export interface CustomPluginExecutionResult {
+  readonly files: Map<string, string>;
+  readonly sandbox?: PlaygroundSandboxConfig;
+}
+
 /**
- * Executes a custom JS/TS plugin against a `ZeroCopyArenaView` and returns a `Map<path, content>`.
+ * Executes a user-written custom JS/TS plugin against a `ZeroCopyArenaView` and returns
+ * both its generated `Map<path, content>` and optional exported `sandbox` descriptor.
  */
-export function executeCustomPluginOnView(
+export function executeCustomPluginWithMetaOnView(
   view: ZeroCopyArenaView,
   pluginCode: string,
   pretranspiled?: PretranspiledCustomPlugin | undefined,
-): Map<string, string> {
+): CustomPluginExecutionResult {
   if (pretranspiled?.syntaxError) {
     throw new SyntaxError(pretranspiled.syntaxError);
   }
@@ -580,7 +588,19 @@ export function executeCustomPluginOnView(
     const runner = compileCustomPluginFunction(['require', 'exports', 'module'], cjsCode);
     runner(customRequire, modExports, mod);
     const modVal = mod.exports && typeof mod.exports === 'object' ? (mod.exports as Record<string, unknown>) : {};
-    return modVal.default && typeof modVal.default === 'object' ? (modVal.default as Record<string, unknown>) : modVal;
+    if (typeof modVal.default === 'function') {
+      return {
+        generate: modVal.default,
+        ...(modVal.sandbox !== undefined ? { sandbox: modVal.sandbox } : {}),
+      };
+    }
+    if (modVal.default && typeof modVal.default === 'object') {
+      const defObj = modVal.default as Record<string, unknown>;
+      return modVal.sandbox !== undefined && defObj.sandbox === undefined
+        ? { ...defObj, sandbox: modVal.sandbox }
+        : defObj;
+    }
+    return modVal;
   };
 
   let rawExports: Record<string, unknown> | undefined;
@@ -637,7 +657,19 @@ export function executeCustomPluginOnView(
       typeof (f.content as unknown) === 'string' ? (f.content as unknown as string) : decoder.decode(f.content);
     out.set(f.path, text);
   }
-  return out;
+  const exportedSandbox = parseSandboxConfig(rawExports?.sandbox ?? resolvedExports?.sandbox);
+  return { files: out, ...(exportedSandbox ? { sandbox: exportedSandbox } : {}) };
+}
+
+/**
+ * Executes a user-written custom JS/TS plugin against a `ZeroCopyArenaView` and returns a `Map<path, content>`.
+ */
+export function executeCustomPluginOnView(
+  view: ZeroCopyArenaView,
+  pluginCode: string,
+  pretranspiled?: PretranspiledCustomPlugin | undefined,
+): Map<string, string> {
+  return executeCustomPluginWithMetaOnView(view, pluginCode, pretranspiled).files;
 }
 
 function countLineDiff(before: string, after: string): { added: number; removed: number } {
@@ -830,6 +862,7 @@ export interface SerializedCustomPluginPayload {
   readonly filesMeta?: SerializedCustomFileMeta[];
   readonly diffStats?: PlaygroundResult['diffStats'];
   readonly textBuffer?: ArrayBuffer;
+  readonly sandbox?: PlaygroundSandboxConfig;
 }
 
 /**
@@ -840,6 +873,7 @@ export function packCustomPluginDiff(
   beforeMap: Map<string, string> | null,
   afterMap: Map<string, string>,
   customMs: number,
+  sandbox?: PlaygroundSandboxConfig,
 ): SerializedCustomPluginPayload {
   const { files, diffStats } = computeJsDiffFiles(beforeMap, afterMap);
   const encodedChunks: Uint8Array[] = [];
@@ -897,6 +931,7 @@ export function packCustomPluginDiff(
     filesMeta,
     diffStats,
     textBuffer,
+    ...(sandbox ? { sandbox } : {}),
   };
 }
 
@@ -958,5 +993,6 @@ export function applyCustomPluginPayload(
     generateMs: result.generateMs + payload.customMs,
     files,
     diffStats: payload.diffStats ?? result.diffStats,
+    ...(payload.sandbox ? { customSandbox: payload.sandbox } : {}),
   };
 }

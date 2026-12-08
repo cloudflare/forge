@@ -199,14 +199,17 @@ type HeadersInit = Headers | Record<string, string> | [string, string][];
 type BodyInit = Blob | Uint8Array | ArrayBuffer | ReadableStream | string;
 interface AbortSignal { readonly aborted: boolean; }
 interface RequestInit { method?: string; headers?: HeadersInit; body?: BodyInit | null; signal?: AbortSignal | null; }
+interface Request { readonly url: string; readonly method: string; readonly headers: Headers; readonly body: ReadableStream<Uint8Array> | null; json(): Promise<unknown>; text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer>; }
 interface Response { readonly ok: boolean; readonly status: number; readonly statusText: string; readonly headers: Headers; readonly body: ReadableStream<Uint8Array> | null; json(): Promise<unknown>; text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer>; blob(): Promise<Blob>; }
-declare function fetch(input: string | URL, init?: RequestInit): Promise<Response>;
+declare function fetch(input: string | URL | Request, init?: RequestInit): Promise<Response>;
 interface URL { href: string; pathname: string; search: string; searchParams: URLSearchParams; toString(): string; }
 interface URLConstructor { new (url: string | URL, base?: string | URL): URL; }
 declare var URL: URLConstructor;
 interface URLSearchParams { get(name: string): string | null; set(name: string, value: string): void; append(name: string, value: string): void; toString(): string; }
-interface URLSearchParamsConstructor { new (init?: string | Record<string, string>): URLSearchParams; }
+interface URLSearchParamsConstructor { new (init?: string | Record<string, string> | [string, string][]): URLSearchParams; }
 declare var URLSearchParams: URLSearchParamsConstructor;
+interface SymbolConstructor { readonly dispose: unique symbol; readonly asyncDispose: unique symbol; }
+declare var Symbol: SymbolConstructor;
 interface JSON { parse(text: string): any; stringify(value: any, replacer?: any, space?: string | number): string; }
 declare var JSON: JSON;
 interface Console { log(...args: unknown[]): void; warn(...args: unknown[]): void; error(...args: unknown[]): void; }
@@ -274,6 +277,16 @@ function normalizeVirtualPath(p: string): string {
   return `/${parts.join('/')}`;
 }
 
+export interface TsScratchpadRuntimeOptions {
+  readonly ambientDts?: string;
+  readonly moduleAliases?: Readonly<Record<string, string>>;
+}
+
+export interface TsScratchpadStarterOptions {
+  readonly starterCode?: string;
+  readonly label?: string;
+}
+
 export class TsScratchpadService {
   private ts: TsApi;
   private ls: TsLanguageService;
@@ -282,6 +295,9 @@ export class TsScratchpadService {
   private fileVersions = new Map<string, number>();
   private prevNonUnchanged = new Set<string>();
   private lastBaselineIdentity: unknown = undefined;
+  private ambientDts = '';
+  private moduleAliases: Readonly<Record<string, string>> = {};
+  private moduleAliasesKey = '';
   private playgroundCode = '';
   private playgroundVersion = 1;
   private snapshotCache = new Map<string, { version: string; text: string; snapshot: unknown }>();
@@ -299,7 +315,8 @@ export class TsScratchpadService {
         noLib: true,
         skipLibCheck: true,
       }),
-      getScriptFileNames: () => ['/playground.ts', '/lib.d.ts'],
+      getScriptFileNames: () =>
+        this.ambientDts ? ['/playground.ts', '/lib.d.ts', '/ambient.d.ts'] : ['/playground.ts', '/lib.d.ts'],
       getScriptVersion: (fileName: string) => {
         const norm = this.resolveVfsKey(fileName);
         if (norm === '/playground.ts') {
@@ -307,6 +324,9 @@ export class TsScratchpadService {
         }
         if (norm === '/lib.d.ts') {
           return '1';
+        }
+        if (norm === '/ambient.d.ts') {
+          return `${this.sdkEpoch}-ambient`;
         }
         return `${this.sdkEpoch}-${this.fileVersions.get(norm) ?? 1}`;
       },
@@ -340,13 +360,15 @@ export class TsScratchpadService {
         const slashIdx = normContaining.lastIndexOf('/');
         const containingDir = slashIdx > 0 ? normContaining.slice(0, slashIdx) : '';
         return moduleNames.map((modName) => {
-          const joined = modName.startsWith('.') ? `${containingDir}/${modName}` : `/${modName}`;
+          const aliased = this.applyModuleAlias(modName);
+          const joined = aliased ?? (modName.startsWith('.') ? `${containingDir}/${modName}` : `/${modName}`);
           const resolved = this.resolveVfsKey(joined);
           if (this.hasVfsFile(resolved)) {
+            const ext = resolved.endsWith('.d.ts') ? '.d.ts' : resolved.endsWith('.tsx') ? '.tsx' : '.ts';
             return {
               resolvedFileName: resolved,
               isExternalLibraryImport: false,
-              extension: '.ts',
+              extension: ext,
             };
           }
           return undefined;
@@ -356,9 +378,35 @@ export class TsScratchpadService {
     this.ls = ts.createLanguageService(host, ts.createDocumentRegistry());
   }
 
+  private applyModuleAlias(modName: string): string | null {
+    const entries = Object.entries(this.moduleAliases);
+    if (entries.length === 0) {
+      return null;
+    }
+    let bestPrefix = '';
+    let bestTarget = '';
+    for (const [rawPrefix, rawTarget] of entries) {
+      const prefix = rawPrefix.replace(/\/+$/, '');
+      if (!prefix) {
+        continue;
+      }
+      if (modName === prefix || modName.startsWith(`${prefix}/`)) {
+        if (prefix.length > bestPrefix.length) {
+          bestPrefix = prefix;
+          bestTarget = rawTarget.replace(/\/+$/, '');
+        }
+      }
+    }
+    if (!bestPrefix) {
+      return null;
+    }
+    const rest = modName.slice(bestPrefix.length);
+    return `${bestTarget || ''}${rest || ''}` || '/';
+  }
+
   private resolveVfsKey(fileName: string): string {
     const norm = normalizeVirtualPath(fileName);
-    if (norm === '/playground.ts' || norm === '/lib.d.ts') {
+    if (norm === '/playground.ts' || norm === '/lib.d.ts' || norm === '/ambient.d.ts') {
       return norm;
     }
     const candidates = [norm, `/src${norm}`];
@@ -367,18 +415,24 @@ export class TsScratchpadService {
         return base;
       }
       if (base.endsWith('.js')) {
-        const asTs = `${base.slice(0, -3)}.ts`;
-        if (this.sdkEntries.has(asTs)) {
-          return asTs;
+        const stem = base.slice(0, -3);
+        for (const ext of ['.ts', '.d.ts', '.tsx']) {
+          const candidate = `${stem}${ext}`;
+          if (this.sdkEntries.has(candidate)) {
+            return candidate;
+          }
         }
-      } else if (!base.endsWith('.ts')) {
-        const asTs = `${base}.ts`;
-        if (this.sdkEntries.has(asTs)) {
-          return asTs;
-        }
-        const asIndex = `${base}/index.ts`;
-        if (this.sdkEntries.has(asIndex)) {
-          return asIndex;
+      } else if (!base.endsWith('.ts') && !base.endsWith('.tsx')) {
+        for (const candidate of [
+          `${base}.ts`,
+          `${base}.d.ts`,
+          `${base}.tsx`,
+          `${base}/index.ts`,
+          `${base}/index.d.ts`,
+        ]) {
+          if (this.sdkEntries.has(candidate)) {
+            return candidate;
+          }
         }
       }
     }
@@ -386,7 +440,13 @@ export class TsScratchpadService {
   }
 
   private hasVfsFile(norm: string): boolean {
-    return norm === '/playground.ts' || norm === '/lib.d.ts' || this.sdkEntries.has(norm);
+    if (norm === '/playground.ts' || norm === '/lib.d.ts') {
+      return true;
+    }
+    if (norm === '/ambient.d.ts') {
+      return this.ambientDts.length > 0;
+    }
+    return this.sdkEntries.has(norm);
   }
 
   private readVfsFile(norm: string): string | undefined {
@@ -396,10 +456,27 @@ export class TsScratchpadService {
     if (norm === '/lib.d.ts') {
       return MINIMAL_LIB_DTS;
     }
+    if (norm === '/ambient.d.ts') {
+      return this.ambientDts.length > 0 ? this.ambientDts : undefined;
+    }
     return this.sdkEntries.get(norm)?.();
   }
 
-  updateSdkEntries(entries: readonly LazySdkFileEntry[], baselineIdentity?: unknown): void {
+  updateSdkEntries(
+    entries: readonly LazySdkFileEntry[],
+    baselineIdentity?: unknown,
+    options?: TsScratchpadRuntimeOptions,
+  ): void {
+    const nextAmbientDts = options?.ambientDts ?? '';
+    const nextModuleAliases = options?.moduleAliases ?? {};
+    const nextAliasesKey = JSON.stringify(Object.entries(nextModuleAliases).sort(([a], [b]) => a.localeCompare(b)));
+    const optionsChanged = nextAmbientDts !== this.ambientDts || nextAliasesKey !== this.moduleAliasesKey;
+    this.ambientDts = nextAmbientDts;
+    this.moduleAliases = nextModuleAliases;
+    this.moduleAliasesKey = nextAliasesKey;
+    if (optionsChanged) {
+      this.snapshotCache.delete('/ambient.d.ts');
+    }
     const nextEntries = new Map<string, () => string>();
     const currNonUnchanged = new Set<string>();
     for (const entry of entries) {
@@ -421,7 +498,7 @@ export class TsScratchpadService {
       }
     }
 
-    if (baselineIdentity === undefined || baselineIdentity !== this.lastBaselineIdentity) {
+    if (optionsChanged || baselineIdentity === undefined || baselineIdentity !== this.lastBaselineIdentity) {
       this.sdkEpoch++;
       this.fileVersions.clear();
       for (const key of this.snapshotCache.keys()) {
@@ -641,9 +718,14 @@ interface ParsedInterfaceInfo {
 }
 
 export function buildDefaultScratchpadCode(
-  selectedFilePath: string | null,
+  selectedFilePath: string,
   ctxOrMap: Map<string, string> | TsScratchpadContext,
+  isChanged: boolean,
+  options?: TsScratchpadStarterOptions,
 ): string {
+  if (options?.starterCode && options.starterCode.trim().length > 0) {
+    return options.starterCode;
+  }
   let filePaths: string[];
   let changedPaths: Set<string>;
   let findAfter: (rel: string) => string | undefined;
@@ -716,7 +798,8 @@ export function buildDefaultScratchpadCode(
   }
 
   // Determine group directory from `selectedFilePath` or from the first changed TS SDK file
-  const isInternalDir = (dir: string): boolean => dir === '_' || dir.startsWith('_/') || dir === 'commands';
+  const isInternalDir = (dir: string): boolean =>
+    dir === '_' || dir.startsWith('_/') || dir === '_sdk' || dir.startsWith('_sdk/') || dir === 'commands';
   let requestedDir = '';
   let explicitlySelectedRoot = false;
   if (selectedFilePath) {
@@ -792,7 +875,13 @@ export function buildDefaultScratchpadCode(
   const modelsSource = findFile(`${dirPrefix}models.ts`) ?? '';
   const beforeModelsSource = findBefore(`${dirPrefix}models.ts`) ?? '';
   const clientSource = findFile(`${dirPrefix}client.ts`) ?? '';
-  // Parse all `export interface <Name> { ... }` blocks and their properties in `<groupDir>/models.ts`
+  if (!modelsSource && !clientSource) {
+    const capnwebCode = buildCapnwebStarterCode(selectedFilePath, filePaths, findAfter);
+    if (capnwebCode) {
+      return capnwebCode;
+    }
+    return buildGenericTsStarterCode(selectedFilePath, filePaths, findAfter, options?.label);
+  }
   const interfaces: ParsedInterfaceInfo[] = [];
   const ifaceRegex = /export\s+interface\s+([A-Za-z0-9_]+)\s*\{([\s\S]*?)\n\}/g;
   let m: RegExpExecArray | null;
@@ -1135,6 +1224,130 @@ export function buildDefaultScratchpadCode(
     } else {
       lines.push('export const clientRef = client;');
     }
+  }
+  return lines.join('\n');
+}
+
+function buildCapnwebStarterCode(
+  selectedFilePath: string,
+  filePaths: readonly string[],
+  findAfter: (rel: string) => string | undefined,
+): string | null {
+  const serverPaths = filePaths
+    .map((p) => p.replace(/^\/?(?:src\/)?/, ''))
+    .filter((p) => p === 'server.ts' || p.endsWith('/server.ts'));
+  if (serverPaths.length === 0) {
+    return null;
+  }
+  const cleanSel = selectedFilePath.replace(/^\/?(?:src\/)?/, '');
+  const selDir = cleanSel.includes('/') ? cleanSel.slice(0, cleanSel.lastIndexOf('/')) : '';
+  const preferredServer =
+    (cleanSel.endsWith('server.ts') && serverPaths.includes(cleanSel) ? cleanSel : null) ??
+    (selDir && serverPaths.includes(`${selDir}/server.ts`) ? `${selDir}/server.ts` : null) ??
+    (serverPaths.includes('server.ts') ? 'server.ts' : serverPaths[0]!);
+  const src = findAfter(preferredServer) ?? '';
+  if (!src.includes('RpcTarget') && !src.includes('capnweb')) {
+    return null;
+  }
+  const classMatch = /export\s+class\s+([A-Za-z0-9_]+)\s+extends\s+RpcTarget/.exec(src);
+  const className = classMatch?.[1] ?? 'Api';
+  const nonMethodKeywords = new Set([
+    'constructor',
+    'super',
+    'if',
+    'for',
+    'while',
+    'switch',
+    'catch',
+    'return',
+    'new',
+    'function',
+    'typeof',
+    'throw',
+    'delete',
+    'void',
+  ]);
+  const methodNames: string[] = [];
+  const methodRe =
+    /^[ \t]+(?:(?:public|private|protected|readonly|override)\s+)*(?:async\s+)?([a-z][A-Za-z0-9_]*)\s*\(/gm;
+  let mm: RegExpExecArray | null;
+  while ((mm = methodRe.exec(src)) !== null) {
+    const name = mm[1]!;
+    if (!nonMethodKeywords.has(name) && !methodNames.includes(name)) {
+      methodNames.push(name);
+    }
+  }
+  const lines: string[] = [
+    `// Interactive Cap'n Web RPC TypeScript Scratchpad (${preferredServer})`,
+    "// Full typechecking & autocomplete against the generated Cap'n Web server + mounted #sdk types.",
+    "import { newHttpBatchRpcSession } from 'capnweb';",
+    `import type { ${className} } from './${preferredServer}';`,
+    '',
+    `const rpc = newHttpBatchRpcSession<${className}>('https://api.example.com/rpc');`,
+  ];
+  if (methodNames.length > 0) {
+    lines.push(`// Try typing \`rpc.\` below (methods: ${methodNames.slice(0, 6).join(', ')}):`);
+    lines.push(`export type FirstMethod = typeof rpc.${methodNames[0]};`);
+  } else {
+    lines.push("// Try typing `rpc.` below to explore the generated Cap'n Web RPC stub:");
+  }
+  lines.push('export const rpcStub = rpc;');
+  return lines.join('\n');
+}
+
+function buildGenericTsStarterCode(
+  selectedFilePath: string,
+  filePaths: readonly string[],
+  findAfter: (rel: string) => string | undefined,
+  label?: string,
+): string {
+  const tsPaths = filePaths
+    .map((p) => p.replace(/^\/?(?:src\/)?/, ''))
+    .filter((p) => /\.(?:ts|tsx|mts|d\.ts)$/i.test(p) && !p.startsWith('_sdk/'));
+  if (tsPaths.length === 0) {
+    return [
+      `// ${label ?? 'TypeScript Scratchpad'}`,
+      '// No generated .ts files found in the active plugin output yet.',
+      'export const ready = true;',
+    ].join('\n');
+  }
+  const cleanSel = selectedFilePath.replace(/^\/?(?:src\/)?/, '');
+  const target = tsPaths.includes(cleanSel) ? cleanSel : tsPaths[0]!;
+  const src = findAfter(target) ?? '';
+  const typeExports: string[] = [];
+  const valueExports: string[] = [];
+  const typeRe = /export\s+(?:interface|type)\s+([A-Za-z0-9_]+)/g;
+  const valRe = /export\s+(?:async\s+function|function|class|const|let|enum)\s+([A-Za-z0-9_]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = typeRe.exec(src)) !== null && typeExports.length < 4) {
+    if (!typeExports.includes(m[1]!)) {
+      typeExports.push(m[1]!);
+    }
+  }
+  while ((m = valRe.exec(src)) !== null && valueExports.length < 4) {
+    if (!valueExports.includes(m[1]!)) {
+      valueExports.push(m[1]!);
+    }
+  }
+  const lines: string[] = [
+    `// ${label ?? 'Interactive TypeScript Scratchpad'} (${target})`,
+    "// Live typechecking & autocomplete against the active plugin's generated TypeScript output.",
+  ];
+  if (valueExports.length > 0) {
+    lines.push(`import { ${valueExports.join(', ')} } from './${target}';`);
+  } else if (typeExports.length > 0) {
+    lines.push(`import type { ${typeExports.join(', ')} } from './${target}';`);
+  } else {
+    lines.push(`import type * as Generated from './${target}';`);
+  }
+  lines.push('');
+  if (valueExports.length > 0) {
+    lines.push(`export const sample = ${valueExports[0]};`);
+  } else if (typeExports.length > 0) {
+    lines.push(`declare const sample: ${typeExports[0]};`);
+    lines.push('export const inspected = sample;');
+  } else {
+    lines.push('export type GeneratedModule = typeof Generated;');
   }
   return lines.join('\n');
 }
