@@ -112,7 +112,6 @@ assert_is_empty                    = "allow"
 default_trait_access               = "allow"
 elidable_lifetime_names            = "allow"
 enum_glob_use                      = "allow"
-items_after_statements             = "allow"
 unnecessary_debug_formatting       = "allow"
 
 allow_attributes                   = "deny"
