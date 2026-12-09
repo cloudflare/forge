@@ -33,7 +33,7 @@ pub struct Args {
     out: Option<PathBuf>,
 }
 
-pub fn run(args: Args) -> Result<(), Err> {
+pub fn run(args: &Args) -> Result<(), Err> {
     let Some((first, rest)) = args.inputs.split_first() else {
         return Err(
             "no input given; `forge openapi overlay` requires an overlay or a spec. \
