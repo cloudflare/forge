@@ -251,7 +251,7 @@ fn parse_overlay(value: Value) -> Result<Overlay, Err> {
     // ---- components (1.2 only; rejected above as an unknown key in 1.0/1.1) ----
     let components_actions = match obj.shift_remove("components") {
         Some(c) => parse_components(c)?,
-        None => Default::default(),
+        None => std::collections::BTreeMap::new(),
     };
 
     // ---- actions ----
