@@ -1895,7 +1895,11 @@ impl<'de> Deserialize<'de> for Count {
             fn visit_f64<E: de::Error>(self, v: f64) -> Result<Count, E> {
                 // 2^64 is the first float that does not fit in a `u64`.
                 if v >= 0.0 && v.fract() == 0.0 && v < 18_446_744_073_709_552_000.0 {
-                    #[expect(clippy::cast_possible_truncation, reason = "v is a whole number below 2^64")]
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "v is a whole number from 0 to below 2^64"
+                    )]
                     Ok(Count(v as u64))
                 } else {
                     Err(E::invalid_value(de::Unexpected::Float(v), &self))
