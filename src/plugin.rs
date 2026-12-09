@@ -17,6 +17,10 @@ pub trait Plugin {
     type File: File; // Might be too restrictive, but we can box the file if needed.
 
     /// Generates files for the given forge.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the plugin can't generate files for `forge`.
     fn generate(&self, forge: &Forge) -> Result<impl Iterator<Item = Self::File>, Err>;
 }
 
@@ -25,6 +29,11 @@ pub trait File: Send {
     /// Path of the file relative to the output directory, using `/` as a separator.
     fn path(&self) -> &str;
     /// Content of the file. [`write()`] skips a file with no content.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the content can't be rendered. [`write()`]
+    /// returns it after the file's path.
     fn content(&self) -> Result<Cow<'_, [u8]>, Err>;
 }
 
@@ -32,9 +41,11 @@ pub trait File: Send {
 /// files need. It skips files with no content, overwrites files that
 /// already exist, and leaves everything else in `dir` alone.
 ///
-/// Before writing anything, it checks that every path is relative, uses `/`
-/// as a separator, and has no empty, `.` or `..` parts, and that no two
-/// files share a path.
+/// # Errors
+///
+/// Before writing anything, it fails unless every path is relative, uses
+/// `/` as a separator, and has no empty, `.` or `..` parts, and no two files
+/// share a path.
 ///
 /// It renders every file's content in parallel before writing any of them,
 /// so a failing [`File::content`] leaves `dir` untouched. The writes run in
