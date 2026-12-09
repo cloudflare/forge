@@ -1,6 +1,6 @@
 ---
 import Icon from '@cloudflare/nimbus-docs/components/Icon.astro';
-// Unaltered logo from https://www.python.org/community/logos/.
+// Adapted from the logo at https://www.python.org/community/logos/.
 import pythonLogo from '../assets/python-logo.svg';
 import CopyButton from './CopyButton.astro';
 import { LayerCard, LayerCardContent, LayerCardHeader } from '@/components/ui/layer-card';
@@ -43,13 +43,7 @@ const libraries = [
         <LayerCard class="library-card" data-library={library.id}>
           <LayerCardHeader class="library-head">
             <span class="library-logo" aria-hidden="true">
-              {
-                library.id === 'python' ? (
-                  <span class="python-logo"><img src={pythonLogo.src} alt="" /></span>
-                ) : (
-                  <Icon name={library.icon} />
-                )
-              }
+              {library.id === 'python' ? <img src={pythonLogo.src} alt="" /> : <Icon name={library.icon} />}
             </span>
             <h3>{library.name}</h3>
           </LayerCardHeader>
@@ -101,38 +95,6 @@ const libraries = [
   [data-library='typescript'] .library-logo {
     color: #3178c6;
     background: linear-gradient(white, white) center / 90% 90% no-repeat;
-  }
-
-  .python-logo {
-    position: relative;
-    height: 100%;
-    aspect-ratio: 83.371017 / 101.00108;
-  }
-
-  /* White backing aligned with the transparent eyes in the official SVG. */
-  .python-logo::before,
-  .python-logo::after {
-    position: absolute;
-    width: 9.1%;
-    aspect-ratio: 1;
-    border-radius: 50%;
-    background: white;
-    content: '';
-    transform: translate(-50%, -50%);
-  }
-
-  .python-logo::before {
-    top: 9.91%;
-    left: 36.36%;
-  }
-
-  .python-logo::after {
-    top: 73.07%;
-    left: 63.49%;
-  }
-
-  .python-logo img {
-    position: relative;
   }
 
   [data-library='go'] .library-logo {

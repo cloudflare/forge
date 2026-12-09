@@ -133,73 +133,42 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(logo.locator('svg')).toHaveCSS('color', 'rgb(49, 120, 198)');
   });
 
-  test(`the Python logo uses both official colors in ${theme} mode`, async ({ page }) => {
+  test(`the Python logo is square, with white eyes and no shadow in ${theme} mode`, async ({ page }) => {
     await page.addInitScript((mode) => localStorage.setItem('ui-mode', mode), theme);
     await page.goto('/api/');
     const logo = page.locator('[data-library="python"] .library-logo img');
     await expect(logo).toBeVisible();
-    const colors = await logo.evaluate((image: HTMLImageElement) => {
+    const result = await logo.evaluate((image: HTMLImageElement) => {
       const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 16;
+      canvas.width = canvas.height = 128;
       const context = canvas.getContext('2d')!;
-      context.drawImage(image, 0, 0, 16, 16);
-      const pixels = context.getImageData(0, 0, 16, 16).data;
+      context.drawImage(image, 0, 0, 128, 128);
+      const pixels = context.getImageData(0, 0, 128, 128).data;
       let blue = 0;
       let yellow = 0;
+      let shadow = 0;
       for (let i = 0; i < pixels.length; i += 4) {
         const [r, g, b, a] = pixels.subarray(i, i + 4);
         if (a! > 128 && b! > r! && b! > g!) blue++;
         if (a! > 128 && r! > 180 && g! > 150 && b! < 150) yellow++;
+        if (a! > 10 && r! < 240 && Math.abs(r! - g!) < 3 && Math.abs(g! - b!) < 3) shadow++;
       }
-      return { blue, yellow };
-    });
-    expect(colors.blue).toBeGreaterThan(0);
-    expect(colors.yellow).toBeGreaterThan(0);
-
-    const container = page.locator('[data-library="python"] .library-logo');
-    await container.evaluate((element) => {
-      element.style.width = '128px';
-      element.style.height = '128px';
-      element.style.background = 'black';
-    });
-    const bounds = await container.evaluate((element) => {
-      const containerBox = element.getBoundingClientRect();
-      const imageBox = element.querySelector('img')!.getBoundingClientRect();
       return {
-        x: imageBox.x - containerBox.x,
-        y: imageBox.y - containerBox.y,
-        width: imageBox.width,
-        height: imageBox.height,
+        square: image.naturalWidth === image.naturalHeight,
+        blue,
+        yellow,
+        shadow,
+        eyes: [
+          [0.3651, 0.1187],
+          [0.6334, 0.8756],
+        ].map(([x, y]) => Array.from(context.getImageData(Math.floor(x! * 128), Math.floor(y! * 128), 1, 1).data)),
       };
     });
-    const screenshot = await container.screenshot();
-    const eyes = await page.evaluate(
-      async ({ png, bounds }) => {
-        const image = new Image();
-        image.src = `data:image/png;base64,${png}`;
-        await image.decode();
-        const canvas = document.createElement('canvas');
-        canvas.width = image.width;
-        canvas.height = image.height;
-        const context = canvas.getContext('2d')!;
-        context.drawImage(image, 0, 0);
-        return [
-          [0.3636, 0.0991],
-          [0.6349, 0.7307],
-        ].map(([x, y]) =>
-          Array.from(
-            context.getImageData(
-              Math.floor(bounds.x + bounds.width * x!),
-              Math.floor(bounds.y + bounds.height * y!),
-              1,
-              1,
-            ).data,
-          ),
-        );
-      },
-      { png: screenshot.toString('base64'), bounds },
-    );
-    expect(eyes).toEqual([
+    expect(result.square).toBe(true);
+    expect(result.blue).toBeGreaterThan(0);
+    expect(result.yellow).toBeGreaterThan(0);
+    expect(result.shadow).toBe(0);
+    expect(result.eyes).toEqual([
       [255, 255, 255, 255],
       [255, 255, 255, 255],
     ]);
