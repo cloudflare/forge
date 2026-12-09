@@ -155,6 +155,54 @@ for (const theme of ['light', 'dark'] as const) {
     });
     expect(colors.blue).toBeGreaterThan(0);
     expect(colors.yellow).toBeGreaterThan(0);
+
+    const container = page.locator('[data-library="python"] .library-logo');
+    await container.evaluate((element) => {
+      element.style.width = '128px';
+      element.style.height = '128px';
+      element.style.background = 'black';
+    });
+    const bounds = await container.evaluate((element) => {
+      const containerBox = element.getBoundingClientRect();
+      const imageBox = element.querySelector('img')!.getBoundingClientRect();
+      return {
+        x: imageBox.x - containerBox.x,
+        y: imageBox.y - containerBox.y,
+        width: imageBox.width,
+        height: imageBox.height,
+      };
+    });
+    const screenshot = await container.screenshot();
+    const eyes = await page.evaluate(
+      async ({ png, bounds }) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${png}`;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        return [
+          [0.3636, 0.0991],
+          [0.6349, 0.7307],
+        ].map(([x, y]) =>
+          Array.from(
+            context.getImageData(
+              Math.floor(bounds.x + bounds.width * x!),
+              Math.floor(bounds.y + bounds.height * y!),
+              1,
+              1,
+            ).data,
+          ),
+        );
+      },
+      { png: screenshot.toString('base64'), bounds },
+    );
+    expect(eyes).toEqual([
+      [255, 255, 255, 255],
+      [255, 255, 255, 255],
+    ]);
   });
 }
 
