@@ -84,6 +84,6 @@ f.doc('A comment.');
 // @ts-expect-error A file's module can't be replaced.
 f.module = m;
 // @ts-expect-error Nor can what it printed be reached.
-f.body;
+const body = f.body;
 
-export { metadata, printed, parts, notModule, notIdent, typeOnly, dir, fn, bound, path, content };
+export { metadata, printed, parts, notModule, notIdent, typeOnly, dir, fn, bound, path, content, body };
