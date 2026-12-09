@@ -92,7 +92,7 @@ pub(super) fn normalize(document: &[u8], syntax: Syntax, options: &Options) -> R
         return Ok(Normalized { document: None, report });
     }
     let document = match syntax {
-        Syntax::Json => encode(&value, document),
+        Syntax::Json => encode_json(&value, document)?,
         Syntax::Yaml => encode_yaml(&value, document)?,
     };
     Ok(Normalized {
@@ -121,21 +121,19 @@ fn encode_yaml(document: &Value, original: &[u8]) -> Result<Vec<u8>, Err> {
 /// known: with its indentation, which is that of the first line that is
 /// indented, on one line if it was, and with a newline at the end if it had
 /// one.
-fn encode(document: &Value, original: &[u8]) -> Vec<u8> {
+fn encode_json(document: &Value, original: &[u8]) -> Result<Vec<u8>, Err> {
     let mut out = Vec::with_capacity(original.len() + original.len() / 16);
     match indentation(original) {
         Some(indent) => {
             let mut serializer = serde_json::Serializer::with_formatter(&mut out, PrettyFormatter::with_indent(indent));
-            document
-                .serialize(&mut serializer)
-                .expect("a document is written as JSON to the memory");
+            document.serialize(&mut serializer)?;
         }
-        None => serde_json::to_writer(&mut out, document).expect("a document is written as JSON to the memory"),
+        None => serde_json::to_writer(&mut out, document)?,
     }
     if original.ends_with(b"\n") {
         out.push(b'\n');
     }
-    out
+    Ok(out)
 }
 
 /// Returns what `original` is indented with, or none if it is on one line.
@@ -165,7 +163,7 @@ mod tests {
     fn a_document_on_one_line_is_written_on_one_line() {
         assert_eq!(indentation(br#"{"a":1}"#), None);
         assert_eq!(
-            encode(&serde_json::json!({"a": 1, "b": [1, 2]}), br#"{"a":1}"#),
+            encode_json(&serde_json::json!({"a": 1, "b": [1, 2]}), br#"{"a":1}"#).unwrap(),
             br#"{"a":1,"b":[1,2]}"#
         );
     }
@@ -193,7 +191,7 @@ mod tests {
     #[test]
     fn the_newline_at_the_end_is_kept_if_there_was_one() {
         let document = serde_json::json!({"a": 1});
-        assert!(encode(&document, b"{\n  \"a\": 1\n}\n").ends_with(b"}\n"));
-        assert!(encode(&document, b"{\n  \"a\": 1\n}").ends_with(b"}"));
+        assert!(encode_json(&document, b"{\n  \"a\": 1\n}\n").unwrap().ends_with(b"}\n"));
+        assert!(encode_json(&document, b"{\n  \"a\": 1\n}").unwrap().ends_with(b"}"));
     }
 }
