@@ -288,7 +288,9 @@ fn place_models(forge: &mut Forge) {
             .and_then(|shared| shared.last().copied())
             .unwrap_or(GroupId::ROOT);
         models[m].group = group;
-        groups[group.index()].models.push(ModelId(m as u32));
+        groups[group.index()]
+            .models
+            .push(ModelId(u32::try_from(m).expect("fewer than 2^32 models")));
     }
 }
 
@@ -1224,7 +1226,7 @@ impl<'d> Builder<'d> {
         let mut json = None;
         let mut json_is_exact = false;
         for (media_type, object) in entries {
-            let i = contents.len() as u32;
+            let i = u32::try_from(contents.len()).expect("fewer than 2^32 contents");
             let schema = object.schema;
             self.start_extensions(object.extensions);
             let ty = self.ty(schema);
