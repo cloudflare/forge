@@ -17,7 +17,8 @@ pub(super) fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Json,
-    Yaml,
+    /// YAML, indented as the style says, which it is written back in.
+    Yaml(YamlStyle),
 }
 
 impl Format {
@@ -30,10 +31,10 @@ impl Format {
             match b {
                 b' ' | b'\t' | b'\r' | b'\n' => {}
                 b'{' | b'[' => return Format::Json,
-                _ => return Format::Yaml,
+                _ => return Format::Yaml(YamlStyle::of(bytes)),
             }
         }
-        Format::Yaml
+        Format::Yaml(YamlStyle::default())
     }
 }
 
@@ -42,9 +43,6 @@ impl Format {
 pub struct Document {
     value: Value,
     format: Format,
-    /// How the document is indented, when it is YAML, which it is written
-    /// back in.
-    yaml_style: YamlStyle,
     /// Original input bytes, kept only until the first mutation so a no-op
     /// round-trips byte-identically without re-serializing and a mutated
     /// document releases the raw buffer immediately.
@@ -73,13 +71,13 @@ pub(super) fn parse_value(bytes: &[u8], format: Format, label: &str) -> Result<(
         Format::Json => match serde_json::from_slice::<Value>(content) {
             Ok(v) => Ok((v, Format::Json)),
             Err(json_err) => match parse_yaml(content) {
-                Ok(v) => Ok((v, Format::Yaml)),
+                Ok(v) => Ok((v, Format::Yaml(YamlStyle::of(content)))),
                 Err(yaml_err) => Err(format!("could not parse {label}JSON ({json_err}) or YAML ({yaml_err})").into()),
             },
         },
-        Format::Yaml => Ok((
+        Format::Yaml(style) => Ok((
             parse_yaml(content).map_err(|e| format!("could not parse {label}YAML: {e}"))?,
-            Format::Yaml,
+            Format::Yaml(style),
         )),
     }
 }
@@ -88,14 +86,9 @@ impl Document {
     pub fn parse(bytes: Vec<u8>, format: Format) -> Result<Document, Err> {
         let (value, format) = parse_value(&bytes, format, "")?;
         let original_len = bytes.len();
-        let yaml_style = match format {
-            Format::Json => YamlStyle::default(),
-            Format::Yaml => YamlStyle::of(&bytes),
-        };
         Ok(Document {
             value,
             format,
-            yaml_style,
             original: Some(bytes),
             original_len,
             mutated: false,
@@ -157,8 +150,8 @@ impl Document {
                     .map_err(|e| format!("could not serialize JSON: {e}"))?;
                 Ok(Cow::Owned(buf))
             }
-            Format::Yaml => Ok(Cow::Owned(
-                self.yaml_style
+            Format::Yaml(style) => Ok(Cow::Owned(
+                style
                     .write(&self.value)
                     .map_err(|e| format!("could not serialize YAML: {e}"))?
                     .into_bytes(),
