@@ -51,6 +51,7 @@ f`${() => 'x'}`;
 
 // Modules and identifiers come only from module and ident: one shaped like
 // them, without the key only they have, is neither.
+// oxlint-disable-next-line typescript/unbound-method -- Never called: it only has the shape of a Module.
 const fakeModule = { path: 'm.ts', generated: true, ident: m.ident, sub: m.sub, equals: m.equals };
 // @ts-expect-error
 const notModule: Module = fakeModule;
@@ -58,6 +59,7 @@ const notModule: Module = fakeModule;
 file(fakeModule);
 // @ts-expect-error
 ident('Pet', fakeModule);
+// oxlint-disable-next-line typescript/unbound-method -- Never called: it only has the shape of an Ident.
 const fakeIdent = { name: 'Pet', module: m, typeOnly: false, alias: undefined, ty: pet.ty, as: pet.as };
 // @ts-expect-error
 const notIdent: Ident = fakeIdent;
