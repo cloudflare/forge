@@ -225,6 +225,12 @@
       }
     },
     {
+      "files": ["packages/forge/src/**", "src/bin/forge/capnweb/options.ts"],
+      "rules": {
+        "typescript/no-redundant-type-constituents": "off"
+      }
+    },
+    {
       "files": ["packages/docs/src/**"],
       "rules": {
         "typescript/no-misused-promises": "off"

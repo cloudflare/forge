@@ -289,7 +289,7 @@ export function discriminated(
 
 // attempt returns the result of fn, or fallback when the value is not in the
 // form fn expects. A missing global, such as Temporal, is still thrown.
-function attempt<T>(fn: () => T, fallback: unknown): T | unknown {
+function attempt(fn: () => unknown, fallback: unknown): unknown {
   try {
     return fn();
   } catch (e) {
