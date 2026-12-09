@@ -223,6 +223,12 @@
       "rules": {
         "typescript/no-unsafe-type-assertion": "off"
       }
+    },
+    {
+      "files": ["packages/docs/src/**"],
+      "rules": {
+        "typescript/no-misused-promises": "off"
+      }
     }
   ]
 }
