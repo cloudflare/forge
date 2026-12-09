@@ -14,8 +14,8 @@ use super::types::{
 };
 use super::{request_options, runtime};
 
-/// Returns the client.ts of `group`: its ClientOptions and Client,
-/// createClient and bind, the request and response types of each method,
+/// Returns the client.ts of `group`: its `ClientOptions` and `Client`,
+/// `createClient` and `bind`, the request and response types of each method,
 /// then the operation of each method. The library has already rejected
 /// methods and subgroups with no name and duplicate methods, and equal
 /// group names are one group.
@@ -71,8 +71,8 @@ pub(super) fn client(group: Group<'_>) -> File {
     f
 }
 
-/// Declares the ClientOptions of a group: the options every client takes,
-/// and baseUrl, which is required.
+/// Declares the `ClientOptions` of a group: the options every client takes,
+/// and `baseUrl`, which is required.
 fn client_options(f: &mut File) {
     p!(
         f,
