@@ -27,10 +27,9 @@ The following table lists the Cargo features provided by `cloudflare-forge`:
 
 | Feature | Default | Enables |
 | --- | --- | --- |
-| `cli` | Yes | The `forge` CLI binary. Disable with `default-features = false` when embedding Forge as a library. Enables `yaml`. |
-| `yaml` | No | `forge::Syntax`, which reads a document written in YAML or JSON. |
+| `cli` | Yes | The `forge` CLI binary. Disable with `default-features = false` when embedding Forge as a library. |
 | `wasm` | No | `forge::wasm`, which executes WebAssembly plugins using Wasmtime. |
-| `library` | No | The WebAssembly Interface Type (WIT) `library` world compiled by `@cloudflare/forge` for [`parse`](/guides/parse/). Enables `yaml`, and adds no other public Rust API. |
+| `library` | No | The WebAssembly Interface Type (WIT) `library` world compiled by `@cloudflare/forge` for [`parse`](/guides/parse/). Adds no public Rust API. |
 
 ## Read a document
 
@@ -42,7 +41,7 @@ Deserialize a document into `Forge` with `serde_json`:
 let forge: forge::Forge = serde_json::from_slice(&bytes)?;
 ```
 
-With the `yaml` feature, `Syntax` reads YAML or JSON the way the `forge` command does. `Syntax::of` says which syntax a document is in: JSON if it starts with `{` or `[`, and YAML if not. `read` reads it, and an error says the line and column:
+`Syntax` reads YAML or JSON the way the `forge` command does. `Syntax::of` says which syntax a document is in: JSON if it starts with `{` or `[`, and YAML if not. `read` reads it, and an error says the line and column:
 
 ```rust
 use forge::{Forge, Syntax};

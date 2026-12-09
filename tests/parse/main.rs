@@ -13,5 +13,4 @@ mod models;
 mod requests;
 mod responses;
 mod types;
-#[cfg(feature = "yaml")]
 mod yaml;

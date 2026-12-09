@@ -29,8 +29,7 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
   start with `{` or `[`, and YAML if not. YAML is read as YAML 1.2, so only
   `true` and `false` are booleans, and an error says its line and column.
   `forge normalize` writes a YAML document back as YAML, indented as it
-  was. In Rust, the `yaml` feature adds `forge::Syntax`, which reads a
-  document in either syntax.
+  was. In Rust, `forge::Syntax` reads a document in either syntax.
 
 ### Deprecated
 
