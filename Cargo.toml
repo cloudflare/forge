@@ -107,6 +107,9 @@ similar_names                      = "allow"
 struct_excessive_bools             = "allow"
 struct_field_names                 = "allow"
 too_many_lines                     = "allow"
+# Taking a small Copy type by value isn't always faster, and some APIs take
+# &self on purpose.
+trivially_copy_pass_by_ref         = "allow"
 
 allow_attributes                   = "deny"
 cfg_not_test                       = "warn"
