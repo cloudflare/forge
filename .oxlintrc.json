@@ -233,7 +233,8 @@
     {
       "files": ["packages/docs/src/**"],
       "rules": {
-        "typescript/no-misused-promises": "off"
+        "typescript/no-misused-promises": "off",
+        "unicorn/no-new-array": "off"
       }
     }
   ]
