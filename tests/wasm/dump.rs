@@ -103,7 +103,7 @@ fn method(o: &mut String, method: Method<'_>) {
         format_args!(
             "deprecated {} availability {:?} hidden {} confirmation {:?}",
             method.is_deprecated(),
-            method.availability().map(|a| a.as_str()),
+            method.availability().map(forge::Availability::as_str),
             method.is_hidden(),
             method.confirmation(),
         ),
@@ -128,7 +128,7 @@ fn method(o: &mut String, method: Method<'_>) {
             ),
         );
         extensions(o, 3, body.extensions().collect(), |name| body.extension(name));
-        let json = body.json().map(|c| c.media_type());
+        let json = body.json().map(forge::Content::media_type);
         line(o, 3, format_args!("json {json:?}"));
         for content in body.contents() {
             self::content(o, content);
@@ -139,7 +139,7 @@ fn method(o: &mut String, method: Method<'_>) {
         ("error", method.errors().collect()),
     ] {
         for response in responses {
-            let json = response.json().map(|c| c.media_type());
+            let json = response.json().map(forge::Content::media_type);
             line(
                 o,
                 2,
@@ -194,7 +194,7 @@ fn ty(o: &mut String, depth: usize, method: Option<Method<'_>>, ty: Type<'_>) {
             line(o, depth, format_args!("union exclusive {}", union.is_exclusive()));
             if let Some(d) = union.discriminator() {
                 let cases: Vec<&str> = d.cases().map(|(value, _)| value).collect();
-                let default = d.default().map(|m| m.schema_name());
+                let default = d.default().map(forge::Model::schema_name);
                 line(
                     o,
                     depth + 1,

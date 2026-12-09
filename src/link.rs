@@ -2262,7 +2262,7 @@ impl<'d> Builder<'d> {
                 return Err(points_to_nothing());
             };
             let object = doc.get(object);
-            let next = rest.peek().map(|next| next.as_ref());
+            let next = rest.peek().map(std::convert::AsRef::as_ref);
             // The child, and whether it is named by the next segment.
             let (child, named) = match (key.as_ref(), next) {
                 ("properties", Some(next)) => (entry(doc, object.properties, next), true),

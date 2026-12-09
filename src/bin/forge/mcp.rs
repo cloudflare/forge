@@ -160,7 +160,7 @@ fn path_names(m: Method<'_>) -> Vec<&str> {
     parameters(m.request())
         .into_iter()
         .filter(|&f| m.location(f) == Some(Location::Path))
-        .map(|f| f.wire_name())
+        .map(forge::Field::wire_name)
         .collect()
 }
 
@@ -170,16 +170,21 @@ fn input_types(m: Method<'_>) -> Vec<Type<'_>> {
     let mut types: Vec<Type<'_>> = parameters(m.request())
         .into_iter()
         .filter(|&f| m.location(f).is_some())
-        .map(|f| f.ty())
+        .map(forge::Field::ty)
         .collect();
     types.extend(
         m.headers()
             .into_iter()
-            .flat_map(|h| h.fields())
+            .flat_map(forge::Object::fields)
             .filter(|f| !f.is_read_only())
-            .map(|f| f.ty()),
+            .map(forge::Field::ty),
     );
-    types.extend(m.body().into_iter().flat_map(|b| b.contents()).map(|c| c.ty()));
+    types.extend(
+        m.body()
+            .into_iter()
+            .flat_map(forge::Body::contents)
+            .map(forge::Content::ty),
+    );
     types
 }
 
@@ -188,7 +193,7 @@ fn input_types(m: Method<'_>) -> Vec<Type<'_>> {
 fn output_types(m: Method<'_>) -> Vec<Type<'_>> {
     m.responses()
         .chain(m.errors())
-        .filter_map(|r| r.json().map(|c| c.ty()))
+        .filter_map(|r| r.json().map(forge::Content::ty))
         .collect()
 }
 
@@ -278,7 +283,7 @@ impl<'f> Tool<'f> {
         for field in m
             .headers()
             .into_iter()
-            .flat_map(|h| h.fields())
+            .flat_map(forge::Object::fields)
             .filter(|f| !f.is_read_only())
         {
             // Header names are case-insensitive; lower case is how HTTP/2
@@ -290,7 +295,7 @@ impl<'f> Tool<'f> {
 
         // A body in more than one media type is in the one the
         // `content-type` header names, or else the one its value fits.
-        let contents: Vec<Content<'_>> = m.body().into_iter().flat_map(|b| b.contents()).collect();
+        let contents: Vec<Content<'_>> = m.body().into_iter().flat_map(forge::Body::contents).collect();
         if contents.len() > 1 && !headers.iter().any(|h| h == "content-type") {
             let types: Vec<&str> = contents.iter().map(|c| c.media_type()).collect();
             header_params.properties.insert(
@@ -823,7 +828,7 @@ fn index(forge: &Forge, groups: &[Group<'_>]) -> ts::File {
             let alias = if group.parent().is_none() {
                 "root".to_owned()
             } else {
-                let names: Vec<String> = group.path().map(|name| name.camel()).collect();
+                let names: Vec<String> = group.path().map(forge::Name::camel).collect();
                 ts_identifier(&names.join("_"))
             };
             let ident = Module::group(*group)
