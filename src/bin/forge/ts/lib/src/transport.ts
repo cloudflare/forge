@@ -241,7 +241,7 @@ export class Transport {
     request: Fields,
     options: RequestOptions | undefined,
     first: Promise<unknown>,
-  ): AsyncGenerator<unknown> {
+  ): AsyncGenerator {
     const pagination = operation.pagination!;
     let current = request;
     let response = await first;
