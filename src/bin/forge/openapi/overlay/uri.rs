@@ -5,6 +5,7 @@
 //! module turns a successfully validated reference into a local file path
 //! (or an error naming the resolved URI).
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use forge::Err;
@@ -321,7 +322,9 @@ fn percent_encode_path(s: &str) -> String {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
                 out.push(b as char);
             }
-            _ => out.push_str(&format!("%{b:02X}")),
+            _ => {
+                let _ = write!(out, "%{b:02X}");
+            }
         }
     }
     out
