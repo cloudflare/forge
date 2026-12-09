@@ -28,6 +28,10 @@ pub mod wit_forge {
     impl<T, D: wasmtime::component::HasData> HostWithStore<T> for D {}
 
     #[expect(dead_code, reason = "referenced by wasmtime::component::bindgen!")]
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "wasmtime::component::bindgen! calls it with this signature"
+    )]
     pub fn add_to_linker<T, D>(
         _linker: &mut wasmtime::component::Linker<T>,
         _host_getter: fn(&mut T) -> D::Data<'_>,

@@ -117,7 +117,6 @@ match_wildcard_for_single_variants = "allow"
 same_length_and_capacity           = "allow"
 semicolon_if_nothing_returned      = "allow"
 unnecessary_debug_formatting       = "allow"
-unnecessary_wraps                  = "allow"
 
 allow_attributes                   = "deny"
 cfg_not_test                       = "warn"
