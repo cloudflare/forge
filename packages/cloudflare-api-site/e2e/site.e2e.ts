@@ -132,6 +132,47 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(logo).toHaveCSS('background-size', '90% 90%');
     await expect(logo.locator('svg')).toHaveCSS('color', 'rgb(49, 120, 198)');
   });
+
+  test(`the Python logo is square, with white eyes and no shadow in ${theme} mode`, async ({ page }) => {
+    await page.addInitScript((mode) => localStorage.setItem('ui-mode', mode), theme);
+    await page.goto('/api/');
+    const logo = page.locator('[data-library="python"] .library-logo img');
+    await expect(logo).toBeVisible();
+    const result = await logo.evaluate((image: HTMLImageElement) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 128;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0, 128, 128);
+      const pixels = context.getImageData(0, 0, 128, 128).data;
+      let blue = 0;
+      let yellow = 0;
+      let shadow = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const [r, g, b, a] = pixels.subarray(i, i + 4);
+        if (a! > 128 && b! > r! && b! > g!) blue++;
+        if (a! > 128 && r! > 180 && g! > 150 && b! < 150) yellow++;
+        if (a! > 10 && r! < 240 && Math.abs(r! - g!) < 3 && Math.abs(g! - b!) < 3) shadow++;
+      }
+      return {
+        square: image.naturalWidth === image.naturalHeight,
+        blue,
+        yellow,
+        shadow,
+        eyes: [
+          [0.3651, 0.1187],
+          [0.6334, 0.8756],
+        ].map(([x, y]) => Array.from(context.getImageData(Math.floor(x! * 128), Math.floor(y! * 128), 1, 1).data)),
+      };
+    });
+    expect(result.square).toBe(true);
+    expect(result.blue).toBeGreaterThan(0);
+    expect(result.yellow).toBeGreaterThan(0);
+    expect(result.shadow).toBe(0);
+    expect(result.eyes).toEqual([
+      [255, 255, 255, 255],
+      [255, 255, 255, 255],
+    ]);
+  });
 }
 
 test("the home's Copy prompt copies its prompt, and its marks follow the site's theme", async ({ page, context }) => {

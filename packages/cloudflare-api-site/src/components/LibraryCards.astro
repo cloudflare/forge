@@ -1,5 +1,7 @@
 ---
 import Icon from '@cloudflare/nimbus-docs/components/Icon.astro';
+// Adapted from the logo at https://www.python.org/community/logos/.
+import pythonLogo from '../assets/python-logo.svg';
 import CopyButton from './CopyButton.astro';
 import { LayerCard, LayerCardContent, LayerCardHeader } from '@/components/ui/layer-card';
 
@@ -15,7 +17,6 @@ const libraries = [
     id: 'python',
     name: 'Python',
     install: 'pip install cloudflare',
-    icon: 'simple-icons:python',
   },
   {
     id: 'go',
@@ -42,7 +43,7 @@ const libraries = [
         <LayerCard class="library-card" data-library={library.id}>
           <LayerCardHeader class="library-head">
             <span class="library-logo" aria-hidden="true">
-              <Icon name={library.icon} />
+              {library.id === 'python' ? <img src={pythonLogo.src} alt="" /> : <Icon name={library.icon} />}
             </span>
             <h3>{library.name}</h3>
           </LayerCardHeader>
@@ -84,18 +85,16 @@ const libraries = [
     place-items: center;
   }
 
-  .library-logo :global(svg) {
+  .library-logo :global(svg),
+  .library-logo img {
     width: 100%;
     height: 100%;
+    object-fit: contain;
   }
 
   [data-library='typescript'] .library-logo {
     color: #3178c6;
     background: linear-gradient(white, white) center / 90% 90% no-repeat;
-  }
-
-  [data-library='python'] .library-logo {
-    color: #3776ab;
   }
 
   [data-library='go'] .library-logo {
