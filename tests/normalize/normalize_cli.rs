@@ -440,6 +440,27 @@ fn a_yaml_file_is_rewritten_in_place_as_yaml_indented_as_it_was() {
 }
 
 #[test]
+fn a_block_scalar_does_not_change_how_yaml_is_indented() {
+    let with_text_and_tags = |document: &str| {
+        document
+            .replace(
+                "    title: t\n",
+                "    title: t\n    description: |\n        Examples:\n        - one\n",
+            )
+            .replace(
+                "        get:\n",
+                "        get:\n            tags:\n                - pets\n",
+            )
+    };
+    let (fern, native) = (with_text_and_tags(FERN_YAML), with_text_and_tags(NATIVE_YAML));
+
+    let out = normalize(&["-"], &fern);
+
+    succeeded(&out);
+    assert_eq!(text(&out.stdout), native);
+}
+
+#[test]
 fn a_yaml_file_is_named_by_its_extension_and_standard_input_by_its_content() {
     let dir = dir("yaml-named");
     let json = dir.join("spec.json");

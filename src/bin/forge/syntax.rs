@@ -56,14 +56,32 @@ impl YamlStyle {
     /// written as the default has it: two spaces, and items further in.
     pub fn of(document: &[u8]) -> YamlStyle {
         let text = String::from_utf8_lossy(document);
-        let lines: Vec<(usize, &str)> = text
-            .lines()
-            .map(|line| {
-                let content = line.trim_start_matches(' ');
-                (line.len() - content.len(), content.trim_end())
-            })
-            .filter(|(_, content)| !content.is_empty() && !content.starts_with('#'))
-            .collect();
+        // The lines that are structure: not blank, not comments, and not the
+        // text of a block scalar, which is any line further in than the one
+        // that opens it with `|` or `>`.
+        let mut lines: Vec<(usize, &str)> = Vec::new();
+        let mut block = None;
+        for line in text.lines() {
+            let content = line.trim_start_matches(' ');
+            let indent = line.len() - content.len();
+            let content = content.trim_end();
+            if content.is_empty() {
+                continue;
+            }
+            if let Some(opener) = block {
+                if indent > opener {
+                    continue;
+                }
+                block = None;
+            }
+            if content.starts_with('#') {
+                continue;
+            }
+            if opens_block_scalar(content) {
+                block = Some(indent);
+            }
+            lines.push((indent, content));
+        }
         let (mut indent, mut compact_lists) = (None, None);
         for pair in lines.windows(2) {
             let [(parent, key), (child, content)] = [pair[0], pair[1]];
@@ -102,6 +120,17 @@ impl YamlStyle {
         options.folded_wrap_chars = usize::MAX;
         Ok(serde_saphyr::to_string_with_options(value, options)?)
     }
+}
+
+/// Reports whether `line` ends with the indicator of a block scalar, as in
+/// `description: |`, `- >-` or `text: |2 # comment`.
+fn opens_block_scalar(line: &str) -> bool {
+    let line = line.find(" #").map_or(line, |at| line[..at].trim_end());
+    let (before, indicator) = line.rsplit_once(' ').unwrap_or(("", line));
+    let mut chars = indicator.chars();
+    matches!(chars.next(), Some('|' | '>'))
+        && chars.all(|c| matches!(c, '-' | '+' | '1'..='9'))
+        && (before.is_empty() || before.ends_with(':') || before.ends_with('-'))
 }
 
 #[cfg(test)]
@@ -164,6 +193,67 @@ mod tests {
             }
         );
         assert_eq!(style("{}"), YamlStyle::default());
+    }
+
+    #[test]
+    fn the_text_of_a_block_scalar_is_not_structure() {
+        let style = |document: &str| YamlStyle::of(document.as_bytes());
+        let lists = "\
+info:
+  description: |
+    Examples:
+    - one
+    - two
+  tags:
+    - a
+";
+        assert_eq!(
+            style(lists),
+            YamlStyle {
+                indent: 2,
+                compact_lists: false
+            }
+        );
+        let mappings = "\
+description: >-
+  Fields:
+        name: the name
+paths:
+    /a: {}
+";
+        assert_eq!(
+            style(mappings),
+            YamlStyle {
+                indent: 4,
+                compact_lists: false
+            }
+        );
+        let items = "\
+tags:
+- |2 # kept
+    Indented:
+        text
+- b
+x:
+   y: 1
+";
+        assert_eq!(
+            style(items),
+            YamlStyle {
+                indent: 3,
+                compact_lists: true
+            }
+        );
+    }
+
+    #[test]
+    fn a_block_scalar_indicator_is_after_a_key_or_a_dash() {
+        for line in ["a: |", "a: >", "- |-", "a: |+", "a: >2", "a: | # c", "|"] {
+            assert!(opens_block_scalar(line), "{line}");
+        }
+        for line in ["a: b", "a: x |", "a: '|'", "a: |x", "a"] {
+            assert!(!opens_block_scalar(line), "{line}");
+        }
     }
 
     #[test]
