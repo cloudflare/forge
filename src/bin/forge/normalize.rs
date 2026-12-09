@@ -96,7 +96,7 @@ pub fn run(args: Args) -> Result<(), Err> {
     // One file at a time: each is held as a tree of several times its size.
     for input in files {
         let name = input.shown.display().to_string();
-        let result = rewrite(&input.real, &options, say).map_err(|err| format!("{name}: {err}"));
+        let result = rewrite(&input, &options, say).map_err(|err| format!("{name}: {err}"));
         match result {
             Ok(report) => {
                 if report.changed() {
@@ -161,7 +161,7 @@ fn filter(options: &Options, say: Say) -> Result<(), Err> {
 fn print_file(input: &Input, options: &Options, say: Say) -> Result<(), Err> {
     let name = input.shown.display().to_string();
     let document = fs::read(&input.real).map_err(|err| format!("{name}: {err}"))?;
-    let syntax = crate::syntax::of(&input.real, &document);
+    let syntax = crate::syntax::of(&input.shown, &document).map_err(|err| format!("{name}: {err}"))?;
     print_document(&document, syntax, &name, options, say)
 }
 
@@ -230,16 +230,16 @@ impl Identity {
     }
 }
 
-/// Rewrites the file at `path`, if it has a key to rewrite, and says what it
+/// Rewrites the file `input`, if it has a key to rewrite, and says what it
 /// found, which is all it does when it is only checking.
-fn rewrite(path: &Path, options: &Options, say: Say) -> Result<Report, Err> {
-    let document = fs::read(path)?;
-    let syntax = crate::syntax::of(path, &document);
+fn rewrite(input: &Input, options: &Options, say: Say) -> Result<Report, Err> {
+    let document = fs::read(&input.real)?;
+    let syntax = crate::syntax::of(&input.shown, &document)?;
     let Normalized { document, report } = normalize(&document, syntax, options)?;
     if let Some(edited) = &document
         && !say.check
     {
-        crate::file::replace_in_place(path, edited)?;
+        crate::file::replace_in_place(&input.real, edited)?;
     }
     Ok(report)
 }

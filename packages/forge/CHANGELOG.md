@@ -24,9 +24,9 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
   first, with each key kept once per schema it is on.
 - OpenAPI documents in YAML. `forge generate`, `forge inspect methods`,
   `forge normalize` and `parse` from `@cloudflare/forge` read YAML as well
-  as JSON. A `.yaml` or `.yml` file is YAML and a `.json` file is JSON; any
-  other file, standard input and the text given to `parse` are JSON if they
-  start with `{` or `[`, and YAML if not. YAML is read as YAML 1.2, so only
+  as JSON. A `.yaml` or `.yml` file is YAML and a `.json` file is JSON, and
+  a file with any other extension is an error. Standard input and the text
+  given to `parse` are JSON if they start with `{` or `[`, and YAML if not. YAML is read as YAML 1.2, so only
   `true` and `false` are booleans, and an error says its line and column.
   `forge normalize` writes a YAML document back as YAML, indented as it
   was. In Rust, `forge::Syntax` reads a document in either syntax.

@@ -8,16 +8,26 @@ use serde::Serialize;
 use serde_saphyr::SerializerOptions;
 
 /// Returns the syntax of `document`, read from `path`: YAML for a `.yaml` or
-/// `.yml` file, JSON for a `.json` file, and otherwise, as for standard
-/// input, what [`Syntax::of`] says.
-pub fn of(path: &Path, document: &[u8]) -> Syntax {
-    let extension = path.extension().and_then(|extension| extension.to_str());
-    match extension {
+/// `.yml` file and JSON for a `.json` file. A file with any other extension,
+/// or none, is an error. Standard input, which `path` is when it is `-`, has
+/// no name to say, so its syntax is what [`Syntax::of`] says.
+pub fn of(path: &Path, document: &[u8]) -> Result<Syntax, Err> {
+    if path == Path::new("-") {
+        return Ok(Syntax::of(document));
+    }
+    let Some(extension) = path.extension() else {
+        return Err("a document is named .yaml, .yml or .json, to say its syntax".into());
+    };
+    match extension.to_str() {
         Some(extension) if extension.eq_ignore_ascii_case("yaml") || extension.eq_ignore_ascii_case("yml") => {
-            Syntax::Yaml
+            Ok(Syntax::Yaml)
         }
-        Some(extension) if extension.eq_ignore_ascii_case("json") => Syntax::Json,
-        _ => Syntax::of(document),
+        Some(extension) if extension.eq_ignore_ascii_case("json") => Ok(Syntax::Json),
+        _ => Err(format!(
+            "a document is named .yaml, .yml or .json, to say its syntax, not .{}",
+            extension.to_string_lossy()
+        )
+        .into()),
     }
 }
 
@@ -102,12 +112,24 @@ mod tests {
 
     #[test]
     fn the_extension_says_which_syntax_a_file_is_in_before_its_content_does() {
-        assert_eq!(of(Path::new("a.yaml"), b"{}"), Syntax::Yaml);
-        assert_eq!(of(Path::new("a.YML"), b"{}"), Syntax::Yaml);
-        assert_eq!(of(Path::new("a.json"), b"openapi: 3.1.0"), Syntax::Json);
-        assert_eq!(of(Path::new("a.txt"), b"openapi: 3.1.0"), Syntax::Yaml);
-        assert_eq!(of(Path::new("-"), b" {}"), Syntax::Json);
-        assert_eq!(of(Path::new("-"), b"openapi: 3.1.0"), Syntax::Yaml);
+        let of = |path: &str, document: &[u8]| of(Path::new(path), document).map_err(|err| err.to_string());
+        assert_eq!(of("a.yaml", b"{}"), Ok(Syntax::Yaml));
+        assert_eq!(of("a.YML", b"{}"), Ok(Syntax::Yaml));
+        assert_eq!(of("a.json", b"openapi: 3.1.0"), Ok(Syntax::Json));
+        assert_eq!(of("-", b" {}"), Ok(Syntax::Json));
+        assert_eq!(of("-", b"openapi: 3.1.0"), Ok(Syntax::Yaml));
+    }
+
+    #[test]
+    fn a_file_with_another_extension_or_none_is_an_error() {
+        assert_eq!(
+            of(Path::new("a.txt"), b"{}").unwrap_err().to_string(),
+            "a document is named .yaml, .yml or .json, to say its syntax, not .txt"
+        );
+        assert_eq!(
+            of(Path::new("openapi"), b"{}").unwrap_err().to_string(),
+            "a document is named .yaml, .yml or .json, to say its syntax"
+        );
     }
 
     #[test]

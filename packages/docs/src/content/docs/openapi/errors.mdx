@@ -41,6 +41,7 @@ The following table covers errors in top-level document structure, version, and 
 | `unclosed bracket '[' at line 8, column 13` | **Cause**: The input is not valid YAML, such as a truncated file. **Fix**: Fix the syntax at the reported line and column. |
 | `EOF while parsing an object at line 2 column 0` | **Cause**: The input is not valid JSON, such as a truncated file. A file named `.json` is always read as JSON. **Fix**: Fix the syntax at the reported line and column, or rename a YAML file to `.yaml`. |
 | `a second YAML document starts at line 3, column 1: only one is read` | **Cause**: The file has more than one YAML document, separated by `---`. **Fix**: Keep one document per file. |
+| `a document is named .yaml, .yml or .json, to say its syntax, not .txt` | **Cause**: The file's extension doesn't say whether it is YAML or JSON. **Fix**: Rename the file to `.yaml`, `.yml`, or `.json`, or pipe it to standard input with `-`. |
 | `server url "https://{region}.x.com": variable "region" is not defined` | **Cause**: The first server URL references a template variable missing from its `variables` map. **Fix**: Declare the variable with a `default` value. |
 
 ### Method errors

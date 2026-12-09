@@ -444,11 +444,8 @@ fn a_yaml_file_is_named_by_its_extension_and_standard_input_by_its_content() {
     let dir = dir("yaml-named");
     let json = dir.join("spec.json");
     fs::write(&json, FERN_YAML).unwrap();
-    let other = dir.join("spec.openapi");
-    fs::write(&other, FERN_YAML).unwrap();
 
     let json_out = rewrite(&[json.to_str().unwrap()], "");
-    let other_out = rewrite(&[other.to_str().unwrap()], "");
     let stdin = normalize(&["-"], FERN_YAML);
 
     let err = failed(&json_out);
@@ -456,10 +453,48 @@ fn a_yaml_file_is_named_by_its_extension_and_standard_input_by_its_content() {
         err.contains("spec.json: expected value at line 1 column 1"),
         "a .json file is JSON: {err}"
     );
-    succeeded(&other_out);
-    assert_eq!(fs::read_to_string(&other).unwrap(), NATIVE_YAML);
     succeeded(&stdin);
     assert_eq!(text(&stdin.stdout), NATIVE_YAML);
+}
+
+#[test]
+fn a_file_with_another_extension_or_none_is_an_error_and_is_left_as_it_is() {
+    let dir = dir("unknown-extension");
+    for (name, said) in [
+        (
+            "spec.openapi",
+            "spec.openapi: a document is named .yaml, .yml or .json, to say its syntax, not .openapi",
+        ),
+        (
+            "spec",
+            "spec: a document is named .yaml, .yml or .json, to say its syntax\n",
+        ),
+    ] {
+        let file = dir.join(name);
+        fs::write(&file, FERN_YAML).unwrap();
+
+        let written = rewrite(&[file.to_str().unwrap()], "");
+        let printed = normalize(&[file.to_str().unwrap()], "");
+
+        assert!(failed(&written).contains(said), "{name}: {}", text(&written.stderr));
+        assert!(failed(&printed).contains(said), "{name}: {}", text(&printed.stderr));
+        assert_eq!(fs::read_to_string(&file).unwrap(), FERN_YAML, "{name} is left as it is");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_name_a_file_is_given_by_says_its_syntax_not_the_file_it_links_to() {
+    let dir = dir("yaml-link");
+    let target = dir.join("spec");
+    fs::write(&target, FERN_YAML).unwrap();
+    let link = dir.join("spec.yaml");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let out = rewrite(&[link.to_str().unwrap()], "");
+
+    succeeded(&out);
+    assert_eq!(fs::read_to_string(&target).unwrap(), NATIVE_YAML);
 }
 
 #[test]

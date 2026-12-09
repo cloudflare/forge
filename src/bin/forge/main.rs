@@ -236,7 +236,7 @@ fn read(path: &Path) -> Result<Forge, Err> {
         } else {
             fs::read(path)?
         };
-        syntax::of(path, &document).read(&document)
+        syntax::of(path, &document)?.read(&document)
     };
     parse().map_err(|err| format!("{}: {err}", path.display()).into())
 }

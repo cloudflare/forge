@@ -408,3 +408,26 @@ fn inspect_methods_of_a_yaml_document() {
     assert_eq!(methods[0]["group"], serde_json::json!(["a"]));
     assert_eq!(methods[0]["name"], "get");
 }
+
+#[test]
+fn a_file_with_another_extension_is_an_error() {
+    let dir = dir("unknown-extension");
+    std::fs::write(dir.join("openapi.txt"), SPEC_YAML).unwrap();
+
+    let err = failure(generate(
+        &[
+            "--input",
+            dir.join("openapi.txt").to_str().unwrap(),
+            "--target",
+            "ts",
+            "--out",
+            "sdk",
+        ],
+        "",
+    ));
+
+    assert!(
+        err.ends_with("openapi.txt: a document is named .yaml, .yml or .json, to say its syntax, not .txt\n"),
+        "{err}"
+    );
+}
