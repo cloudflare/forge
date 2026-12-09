@@ -961,10 +961,12 @@ impl Read for Literal {
                 Ok(Literal::Boolean(v))
             }
 
+            #[expect(clippy::cast_precision_loss, reason = "JSON numbers are f64s, as in JavaScript")]
             fn visit_i64<E: de::Error>(self, v: i64) -> Result<Literal, E> {
                 Ok(Literal::Number(v as f64))
             }
 
+            #[expect(clippy::cast_precision_loss, reason = "JSON numbers are f64s, as in JavaScript")]
             fn visit_u64<E: de::Error>(self, v: u64) -> Result<Literal, E> {
                 Ok(Literal::Number(v as f64))
             }
