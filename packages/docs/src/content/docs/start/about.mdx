@@ -8,16 +8,21 @@ sidebar:
 
 Forge is an open-source, schema-first code generator built around one typed, language-neutral API model. It passes that model to **plugins** that write files, including SDKs, CLIs, Model Context Protocol (MCP) servers, and documentation.
 
-Forge is licensed under Apache 2.0. Cloudflare uses it to generate its own API surfaces, starting with the [`cf` CLI](https://blog.cloudflare.com/cloudflare-cf-cli-launch/).
+All aspects of Forge are completely free, open source, and licensed under Apache 2.0. Cloudflare uses it to generate its own API surfaces, starting with the [`cf` CLI](https://blog.cloudflare.com/cloudflare-cf-cli-launch/).
 
-## The problem
+## Why Forge is useful
 
-Large APIs need multiple developer surfaces that stay in sync with every change: language SDKs, CLIs, MCP servers, and reference documentation. Standalone generators each parse the API description differently, disagree on edge cases, and are difficult to extend beyond their built-in targets.
+Large APIs need multiple developer surfaces that stay in sync with every change: language SDKs, CLIs, MCP servers, and all with up-to-date reference documentation.  Most generators do this in a very "OpenAPI-centric" way, but Forge isn't like these run-of-the-mill OpenAPI SDK generators.  OpenAPI is definitely an important input, but so is AsyncAPI (WebSockets), Protobuf (gRPC), Cap'n Proto, and even custom inputs.
 
-Forge splits generation into two layers:
+## Why Forge is different
 
-- **Shared core**: Forge parses the API description once. It resolves every `$ref`, groups operations into methods, normalizes schemas into types, places each model in the group that uses it, and reports all input errors at once.
-- **Pluggable targets**: Plugins do not parse the source format. Each plugin reads groups, methods, models, and types from the shared model and returns a list of files.
+Many of the tools in the ecosystem today pull tricks like keeping their code generator hidden behind an API and charging you for every generation run.  That means that if they happen to have downtime in the middle of a critical incident, you suddenly won't be able to generate _your own SDKs_.  It also means that even if you have a support contract, the ownership or product direction of that generator can suddenly shift, again leaving you unable to generate your own SDKs.
+
+Forge, being completely free, doesn't have any of these issues.  You're free to run it wherever you'd like, as often as you'd like.  You might be surprised how much this one project-level decision affects the code.  Other generators' business model may be largely derived from a margin on CI-time it takes to generate code, which leads to a perverse incentive to be _slow_, rather than fast.
+
+In Cloudflare's case, we saw this clearly - we used other prominent SDK generators on the market and three of the top options took 17 minutes, 10 minutes, and 3 minutes respectively.  Forge, for the same OpenAPI spec, takes 400 _milliseconds_.
+
+Similarly, no other tool on the market has an open and pluggable architecture for both the inputs and the outputs.  Why would they?  It would completely undermine their business if you didn't depend on them to implement the features you require.  With Forge, you're in charge.  We provide wide support for many inputs and outputs, but if you want to make an OCaml target, you don't have to wait for the Forge team to do it.  You can do it now in private or in public - and you can write it in OCaml, too.
 
 ## Pluggable by design
 
@@ -25,10 +30,8 @@ The generators that ship with Forge are plugins like any other. The TypeScript S
 
 You can write a plugin in two ways:
 
-- **WebAssembly component**: Write a plugin in any language that compiles to a WebAssembly component. For TypeScript and JavaScript, `forge-plugin build` handles bundling and compilation. Run the component with `--target wasm://plugin.wasm`.
-- **Rust library**: Depend on Forge as a Rust crate and run your plugin inside your own binary.
-
-A WebAssembly plugin cannot read files, access the network, or inspect environment variables. It receives the model and returns files, and Forge writes those files only under `--out`. For more information, refer to [Plugins](/plugins/overview/).
+1. **WebAssembly component**: Write a plugin in any language that compiles to a WebAssembly component. For TypeScript and JavaScript, `forge-plugin build` handles bundling and compilation. Run the component with `--target wasm://plugin.wasm`.
+1. **Rust library**: Depend on Forge as a Rust crate and run your plugin inside your own binary.
 
 ## Input and output
 

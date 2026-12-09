@@ -103,6 +103,12 @@ Rules:
   `LinkCard`, `Steps`, `Tabs`, `PackageManagers`, and the rest from `nimbus-docs add`). A site
   component needs a reason no Nimbus component meets, written in the README's table of changes.
 - **Commands are `<PackageManagers>`.** Never hard-code `npm install` or `npx`.
+- **Never use short flags.** Write `--save-dev`, not `-D`, and `--recursive`, not `-r`, in every
+  command, for every tool and package manager. Documentation exists to teach people who don't
+  already know what to do, let alone the shortcuts, and a single-letter flag hides what the command
+  does. A reference page that lists a flag's short alias (`-o`, `--out`) is documenting it, so it
+  stays. `<PackageManagers>` gets its long flags from a pnpm patch of Nimbus's `lib/pkgm.js` (see the
+  README's table of changes).
 - **Don't remove `<AgentDirective />` from `BaseLayout.astro`.** It points agents at `/llms.txt`.
 
 - **Other generators live under Compatibility Modes.** Forge's own conventions (methods named by a

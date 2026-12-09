@@ -19,6 +19,8 @@ Every WebAssembly plugin must satisfy four host requirements:
 
 Every language runs under the same [sandbox](/concepts/sandbox/): access to the model, standard error, clocks, and random numbers, and nothing else.
 
+A WebAssembly plugin cannot read files, access the network, or inspect environment variables. It receives the model and returns files, and Forge validates their relative paths before writing them under `--out`. Existing symbolic links can redirect those writes outside the output directory, so use a directory you control without untrusted symlinks. Refer to [Sandbox](/concepts/sandbox/#what-forge-checks).
+
 ## Common plugin structure
 
 Every WebAssembly plugin contains the same three parts:
