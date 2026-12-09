@@ -45,7 +45,7 @@ const libraries = [
             <span class="library-logo" aria-hidden="true">
               {library.id === 'python' ? <img src={pythonLogo.src} alt="" /> : <Icon name={library.icon} />}
             </span>
-            <h3>{library.name}{library.id === 'python' && <sup>™</sup>}</h3>
+            <h3>{library.name}</h3>
           </LayerCardHeader>
           <LayerCardContent class="library-install-command">
             <code>{library.install}</code>

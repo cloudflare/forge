@@ -155,7 +155,6 @@ for (const theme of ['light', 'dark'] as const) {
     });
     expect(colors.blue).toBeGreaterThan(0);
     expect(colors.yellow).toBeGreaterThan(0);
-    await expect(page.locator('[data-library="python"] h3 sup')).toHaveText('™');
   });
 }
 
