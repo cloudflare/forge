@@ -123,6 +123,17 @@ test("home keeps its title and description, opens with its hero, and keeps the s
   await expect(nav.locator('a[href="/api/zero-trust/"]').first()).toBeAttached();
 });
 
+for (const theme of ['light', 'dark'] as const) {
+  test(`the TypeScript logo has white lettering in ${theme} mode`, async ({ page }) => {
+    await page.addInitScript((mode) => localStorage.setItem('ui-mode', mode), theme);
+    await page.goto('/api/');
+    const logo = page.locator('[data-library="typescript"] .library-logo');
+    await expect(logo).toHaveCSS('background-image', 'linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255))');
+    await expect(logo).toHaveCSS('background-size', '90% 90%');
+    await expect(logo.locator('svg')).toHaveCSS('color', 'rgb(49, 120, 198)');
+  });
+}
+
 test("the home's Copy prompt copies its prompt, and its marks follow the site's theme", async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.emulateMedia({ colorScheme: 'dark' });
