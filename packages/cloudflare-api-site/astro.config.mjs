@@ -63,6 +63,7 @@ export default defineConfig({
       icons: {
         include: {
           ph: [
+            'arrow-up-right',
             'caret-down',
             'caret-right',
             'check',
@@ -78,11 +79,12 @@ export default defineConfig({
             'moon',
             'pencil-simple',
             'sun',
+            'terminal-window',
             'warning',
             'warning-circle',
             'x',
           ],
-          'simple-icons': ['go', 'terraform', 'typescript'],
+          'simple-icons': ['go', 'modelcontextprotocol', 'terraform', 'typescript'],
         },
       },
       validateMdx: false,

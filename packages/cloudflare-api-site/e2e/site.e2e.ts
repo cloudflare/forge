@@ -127,7 +127,7 @@ for (const theme of ['light', 'dark'] as const) {
   test(`the TypeScript logo has white lettering in ${theme} mode`, async ({ page }) => {
     await page.addInitScript((mode) => localStorage.setItem('ui-mode', mode), theme);
     await page.goto('/api/');
-    const logo = page.locator('[data-library="typescript"] .library-logo');
+    const logo = page.locator('[data-install-card="typescript"] .install-logo');
     await expect(logo).toHaveCSS('background-image', 'linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255))');
     await expect(logo).toHaveCSS('background-size', '90% 90%');
     await expect(logo.locator('svg')).toHaveCSS('color', 'rgb(49, 120, 198)');
@@ -136,7 +136,7 @@ for (const theme of ['light', 'dark'] as const) {
   test(`the Python logo is square, with white eyes and no shadow in ${theme} mode`, async ({ page }) => {
     await page.addInitScript((mode) => localStorage.setItem('ui-mode', mode), theme);
     await page.goto('/api/');
-    const logo = page.locator('[data-library="python"] .library-logo img');
+    const logo = page.locator('[data-install-card="python"] .install-logo img');
     await expect(logo).toBeVisible();
     const result = await logo.evaluate((image: HTMLImageElement) => {
       const canvas = document.createElement('canvas');
