@@ -37,7 +37,7 @@ Keeping preparation outside the core parser keeps the model pure and filesystem-
 
 The input reader deserializes the source document into internal representations of its paths, operations, parameters, schemas, and other components. Forge keeps only the fields it uses, so large documents carry minimal overhead. Extensions that Forge does not interpret are preserved whole so plugins can read them.
 
-This stage catches **structural** errors where a value has the wrong type, such as `yes` where a boolean is expected (YAML reads only `true` and `false` as booleans), a non-array `x-forge-aliases`, or a duplicate key that Forge reads. Forge stops at the first structural error and prints its line and column:
+This stage catches **structural** errors where a value has the wrong type, such as `yes` where a boolean is expected (YAML 1.2 reads only `true` and `false`, in lowercase, title case, or uppercase, as booleans), a non-array `x-forge-aliases`, or a duplicate key that Forge reads. Forge stops at the first structural error and prints its line and column:
 
 ```text
 forge: openapi.yaml: invalid boolean (strict mode expects true/false) at line 9, column 19

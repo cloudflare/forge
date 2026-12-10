@@ -24,7 +24,8 @@ pub enum Syntax {
     /// YAML 1.2, read with `serde-saphyr`.
     ///
     /// Plain scalars are read with the YAML 1.2 core schema, so `yes`, `no`,
-    /// `on` and `off` are strings, and only `true` and `false` are booleans.
+    /// `on` and `off` are strings, and the only booleans are `true`, `True`
+    /// and `TRUE`, and `false`, `False` and `FALSE`.
     /// A key written more than once in a mapping is read as it is in JSON,
     /// where forge decides. Anchors, aliases and `<<` merge keys are
     /// expanded. Only one document is read, and a document has no limit on
@@ -137,10 +138,12 @@ paths:
     }
 
     #[test]
-    fn only_true_and_false_are_booleans() {
+    fn only_the_core_schema_booleans_are_booleans() {
         assert_eq!(
-            yaml("[true, false, yes, no, on, off, y, n, True]").unwrap(),
-            json!([true, false, "yes", "no", "on", "off", "y", "n", true])
+            yaml("[true, True, TRUE, false, False, FALSE, yes, no, on, off, y, n, tRUE]").unwrap(),
+            json!([
+                true, true, true, false, false, false, "yes", "no", "on", "off", "y", "n", "tRUE"
+            ])
         );
     }
 
