@@ -135,7 +135,8 @@ fn without_comment(line: &str) -> &str {
 /// `description: |`, `- >-` or `text: |2 # comment`.
 fn opens_block_scalar(line: &str) -> bool {
     let line = without_comment(line);
-    let (before, indicator) = line.rsplit_once(' ').unwrap_or(("", line));
+    let (before, indicator) = line.rsplit_once([' ', '\t']).unwrap_or(("", line));
+    let before = before.trim_end();
     let mut chars = indicator.chars();
     matches!(chars.next(), Some('|' | '>'))
         && chars.all(|c| matches!(c, '-' | '+' | '1'..='9'))
@@ -272,7 +273,9 @@ x:
 
     #[test]
     fn a_block_scalar_indicator_is_after_a_key_or_a_dash() {
-        for line in ["a: |", "a: >", "- |-", "a: |+", "a: >2", "a: | # c", "|"] {
+        for line in [
+            "a: |", "a: >", "- |-", "a: |+", "a: >2", "a: | # c", "|", "a:  |", "-\t>",
+        ] {
             assert!(opens_block_scalar(line), "{line}");
         }
         for line in ["a: b", "a: x |", "a: '|'", "a: |x", "a"] {
