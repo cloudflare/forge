@@ -74,7 +74,8 @@ impl YamlStyle {
                 }
                 block = None;
             }
-            if content.starts_with('#') {
+            let content = without_comment(content);
+            if content.is_empty() {
                 continue;
             }
             if opens_block_scalar(content) {
@@ -122,10 +123,18 @@ impl YamlStyle {
     }
 }
 
+/// Returns `line` without the comment at its end, if it has one: a `#` at
+/// its start, or after a space or a tab.
+fn without_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let at = (0..bytes.len()).find(|&at| bytes[at] == b'#' && (at == 0 || matches!(bytes[at - 1], b' ' | b'\t')));
+    at.map_or(line, |at| line[..at].trim_end())
+}
+
 /// Reports whether `line` ends with the indicator of a block scalar, as in
 /// `description: |`, `- >-` or `text: |2 # comment`.
 fn opens_block_scalar(line: &str) -> bool {
-    let line = line.find(" #").map_or(line, |at| line[..at].trim_end());
+    let line = without_comment(line);
     let (before, indicator) = line.rsplit_once(' ').unwrap_or(("", line));
     let mut chars = indicator.chars();
     matches!(chars.next(), Some('|' | '>'))
@@ -244,6 +253,21 @@ x:
                 compact_lists: true
             }
         );
+    }
+
+    #[test]
+    fn a_comment_after_a_key_does_not_hide_it() {
+        let style = |document: &str| YamlStyle::of(document.as_bytes());
+        assert_eq!(
+            style("tags: # top-level tags\n- name: pets\ninfo:\t# about\n    title: t\n"),
+            YamlStyle {
+                indent: 4,
+                compact_lists: true
+            }
+        );
+        assert_eq!(without_comment("a: b # c"), "a: b");
+        assert_eq!(without_comment("a: b#c"), "a: b#c");
+        assert_eq!(without_comment("# c"), "");
     }
 
     #[test]
