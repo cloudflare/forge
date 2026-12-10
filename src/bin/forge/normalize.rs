@@ -42,10 +42,33 @@ pub struct Args {
     /// anything to rewrite, to check that documents are normalized.
     #[arg(long)]
     check: bool,
-    /// Write the document in this format. Without it, each document is kept
-    /// in the format it was read in.
-    #[arg(long = "output-format", value_name = "FORMAT")]
-    output_format: Option<Format>,
+    /// Write the document in this format. The default, `json`, converts
+    /// YAML inputs to JSON, matching Forge's historical behavior; `preserve`
+    /// keeps each document in the format it was read in.
+    #[arg(long = "output-format", value_name = "FORMAT", default_value = "json")]
+    output_format: OutputFormat,
+}
+
+/// What `--output-format` accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum OutputFormat {
+    /// Write JSON.
+    Json,
+    /// Write YAML.
+    Yaml,
+    /// Keep the input format.
+    Preserve,
+}
+
+impl OutputFormat {
+    /// Returns the concrete [`Format`] to write in, given the input format.
+    fn resolve(self, input: Format) -> Format {
+        match self {
+            OutputFormat::Json => Format::Json,
+            OutputFormat::Yaml => Format::Yaml,
+            OutputFormat::Preserve => input,
+        }
+    }
 }
 
 /// A file to rewrite.
@@ -87,7 +110,6 @@ pub fn run(args: Args) -> Result<(), Err> {
         }
         return filter(&options, say, output_format);
     }
-
     let files = unique_files(&args.inputs)?;
     if !args.write && !args.check {
         // Nothing is changed, so there is one document to print.
@@ -154,7 +176,7 @@ fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
 }
 
 /// Rewrites the document read from standard input to standard output.
-fn filter(options: &Options, say: Say, output: Option<Format>) -> Result<(), Err> {
+fn filter(options: &Options, say: Say, output: OutputFormat) -> Result<(), Err> {
     let mut bytes = Vec::new();
     io::stdin().read_to_end(&mut bytes)?;
     document(&bytes, "stdin", options, say, output)
@@ -162,7 +184,7 @@ fn filter(options: &Options, say: Say, output: Option<Format>) -> Result<(), Err
 
 /// Prints the document in the file to standard output, rewritten, and leaves
 /// the file as it is.
-fn print_file(input: &Input, options: &Options, say: Say, output: Option<Format>) -> Result<(), Err> {
+fn print_file(input: &Input, options: &Options, say: Say, output: OutputFormat) -> Result<(), Err> {
     let name = input.shown.display().to_string();
     let bytes = fs::read(&input.real).map_err(|err| format!("{name}: {err}"))?;
     document(&bytes, &name, options, say, output)
@@ -170,9 +192,9 @@ fn print_file(input: &Input, options: &Options, say: Say, output: Option<Format>
 
 /// Rewrites `bytes`, the document called `name` (also used to detect its
 /// format by extension), to standard output.
-fn document(bytes: &[u8], name: &str, options: &Options, say: Say, output: Option<Format>) -> Result<(), Err> {
+fn document(bytes: &[u8], name: &str, options: &Options, say: Say, output: OutputFormat) -> Result<(), Err> {
     let input = Format::of(name, bytes);
-    let output = output.unwrap_or(input);
+    let output = output.resolve(input);
     let normalized = normalize(bytes, input, output, options).map_err(|err| format!("{name}: {err}"))?;
     if say.check {
         print(name, &normalized.report, say);
@@ -237,10 +259,10 @@ impl Identity {
 
 /// Rewrites the file at `path`, if it has a key to rewrite, and says what it
 /// found, which is all it does when it is only checking.
-fn rewrite(path: &Path, options: &Options, say: Say, output: Option<Format>) -> Result<Report, Err> {
+fn rewrite(path: &Path, options: &Options, say: Say, output: OutputFormat) -> Result<Report, Err> {
     let bytes = fs::read(path)?;
     let input = Format::of(path.to_str().unwrap_or(""), &bytes);
-    let output = output.unwrap_or(input);
+    let output = output.resolve(input);
     let Normalized { bytes: edited, report } = normalize(&bytes, input, output, options)?;
     if let Some(edited) = &edited
         && !say.check

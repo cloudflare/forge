@@ -25,7 +25,7 @@ use super::vendor::{Change, Detail, Source};
 use super::{walk, yaml};
 
 /// The syntax a document is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Format {
     Json,
     Yaml,

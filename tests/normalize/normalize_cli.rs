@@ -388,20 +388,21 @@ fn check_on_standard_input_writes_nothing_and_fails_when_there_is_something_to_r
 }
 
 #[test]
-fn a_yaml_file_is_rewritten_in_place_as_yaml() {
+fn a_yaml_file_is_rewritten_in_place_as_yaml_with_preserve() {
     let dir = dir("yaml");
     for name in ["spec.yml", "spec.YAML"] {
         let file = dir.join(name);
         let written = "openapi: 3.0.3\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /a:\n    get:\n      x-fern-sdk-group-name:\n      - a\n      x-fern-sdk-method-name: get\n      responses:\n        \"204\":\n          description: ok\n";
         fs::write(&file, written).unwrap();
 
-        let out = rewrite(&[file.to_str().unwrap()], "");
+        let out = rewrite(&["--output-format", "preserve", file.to_str().unwrap()], "");
 
         succeeded(&out);
         let got = fs::read_to_string(&file).unwrap();
         assert!(got.contains("x-forge-group-name"), "{name}: {got}");
         assert!(got.contains("x-forge-method-name"), "{name}: {got}");
         assert!(!got.contains("x-fern-"), "{name}: {got}");
+        assert!(!got.trim_start().starts_with('{'), "{name}: still YAML: {got}");
         assert!(
             text(&out.stderr).contains("rewrote 2 keys"),
             "{name}: {}",
@@ -417,7 +418,7 @@ fn a_yaml_rewrite_keeps_comments_quoting_and_surrounding_lines_intact() {
     let written = "# top comment\nopenapi: 3.0.3\ninfo:\n  title: Example # inline\n  version: \"1\"\npaths:\n  /a:\n    get:\n      x-fern-sdk-method-name: list\n      responses:\n        \"204\":\n          description: ok\n";
     fs::write(&file, written).unwrap();
 
-    succeeded(&rewrite(&[file.to_str().unwrap()], ""));
+    succeeded(&rewrite(&["--output-format", "preserve", file.to_str().unwrap()], ""));
 
     let got = fs::read_to_string(&file).unwrap();
     let expected = written.replace("x-fern-sdk-method-name", "x-forge-method-name");
@@ -431,7 +432,7 @@ fn a_yaml_group_collapse_rewrites_the_value_without_touching_adjacent_lines() {
     let written = "openapi: 3.0.3\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /a:\n    get:\n      x-fern-sdk-group-name:\n      - things\n      x-fern-sdk-method-name: list\n      responses:\n        \"204\":\n          description: ok\n";
     fs::write(&file, written).unwrap();
 
-    succeeded(&rewrite(&[file.to_str().unwrap()], ""));
+    succeeded(&rewrite(&["--output-format", "preserve", file.to_str().unwrap()], ""));
 
     let got = fs::read_to_string(&file).unwrap();
     assert!(got.contains("x-forge-group-name: things\n"), "{got}");
@@ -447,7 +448,7 @@ fn a_yaml_conflict_removal_drops_the_compat_line_and_keeps_the_native_one() {
     let written = "openapi: 3.0.3\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /a:\n    get:\n      x-fern-sdk-method-name: old\n      x-forge-method-name: new\n      responses:\n        \"204\":\n          description: ok\n";
     fs::write(&file, written).unwrap();
 
-    succeeded(&rewrite(&[file.to_str().unwrap()], ""));
+    succeeded(&rewrite(&["--output-format", "preserve", file.to_str().unwrap()], ""));
 
     let got = fs::read_to_string(&file).unwrap();
     assert!(!got.contains("x-fern-sdk-method-name"), "removed: {got}");
@@ -461,7 +462,15 @@ fn a_yaml_leave_old_extensions_inserts_the_native_key_before_the_old_one() {
     let written = "openapi: 3.0.3\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /a:\n    get:\n      x-fern-sdk-method-name: list\n      responses:\n        \"204\":\n          description: ok\n";
     fs::write(&file, written).unwrap();
 
-    succeeded(&rewrite(&["--leave-old-extensions", file.to_str().unwrap()], ""));
+    succeeded(&rewrite(
+        &[
+            "--output-format",
+            "preserve",
+            "--leave-old-extensions",
+            file.to_str().unwrap(),
+        ],
+        "",
+    ));
 
     let got = fs::read_to_string(&file).unwrap();
     let forge_at = got.find("x-forge-method-name: list").unwrap();
@@ -470,14 +479,14 @@ fn a_yaml_leave_old_extensions_inserts_the_native_key_before_the_old_one() {
 }
 
 #[test]
-fn a_yaml_file_that_needs_nothing_is_passed_through_byte_for_byte() {
+fn a_yaml_file_that_needs_nothing_is_passed_through_byte_for_byte_with_preserve() {
     let dir = dir("yaml-native");
     let file = dir.join("spec.yaml");
     // Native YAML with a block comment that serde_saphyr would not round-trip.
     let written = "# a header\nopenapi: 3.0.3\ninfo:\n  title: t\n  version: \"1\"\n";
     fs::write(&file, written).unwrap();
 
-    let out = rewrite(&[file.to_str().unwrap()], "");
+    let out = rewrite(&["--output-format", "preserve", file.to_str().unwrap()], "");
 
     succeeded(&out);
     assert_eq!(fs::read_to_string(&file).unwrap(), written, "the comment is kept");
@@ -531,10 +540,10 @@ fn output_format_json_on_a_json_file_is_the_default_shape() {
 }
 
 #[test]
-fn standard_input_detects_yaml_by_content() {
+fn standard_input_detects_yaml_by_content_with_preserve() {
     let yaml = "openapi: 3.0.3\ninfo:\n  title: t\n  version: \"1\"\npaths:\n  /a:\n    get:\n      x-fern-sdk-method-name: get\n      responses:\n        \"204\":\n          description: ok\n";
 
-    let out = normalize(&["-"], yaml);
+    let out = normalize(&["--output-format", "preserve", "-"], yaml);
 
     succeeded(&out);
     assert!(
@@ -1209,34 +1218,48 @@ fn matrix_json_in_yaml_out_writes_yaml() {
 }
 
 #[test]
-fn matrix_yaml_in_yaml_out_is_the_default_for_yaml() {
+fn matrix_yaml_in_json_out_is_the_default_for_yaml() {
+    // JSON is the default even when the input is YAML. `preserve` is the
+    // opt-in for keeping the input format.
     let out = normalize(&["-"], MATRIX_YAML);
-    asserts_yaml_rewritten(&out);
+    asserts_json_rewritten(&out);
 }
 
 #[test]
-fn matrix_yaml_in_yaml_out_explicit_matches_the_default() {
+fn matrix_yaml_in_json_out_explicit_matches_the_default() {
+    let out = normalize(&["--output-format", "json", "-"], MATRIX_YAML);
+    asserts_json_rewritten(&out);
+}
+
+#[test]
+fn matrix_yaml_in_yaml_out_with_yaml() {
     let out = normalize(&["--output-format", "yaml", "-"], MATRIX_YAML);
     asserts_yaml_rewritten(&out);
 }
 
 #[test]
-fn matrix_yaml_in_json_out_writes_json() {
-    let out = normalize(&["--output-format", "json", "-"], MATRIX_YAML);
+fn matrix_preserve_keeps_the_input_format() {
+    let out = normalize(&["--output-format", "preserve", "-"], MATRIX_JSON);
     asserts_json_rewritten(&out);
+
+    let out = normalize(&["--output-format", "preserve", "-"], MATRIX_YAML);
+    asserts_yaml_rewritten(&out);
 }
 
-/// All four combinations also work on file inputs and `--write`, converting
-/// the file on disk when the output format differs from the input.
+/// Every combination also works on file inputs and `--write`, converting the
+/// file on disk when the resolved output format differs from the input.
 #[test]
 fn matrix_file_inputs_cover_every_combination() {
+    // (input extension, body, --output-format, expect JSON output)
     for (ext, body, output_format, expect_json) in [
         ("json", MATRIX_JSON, None, true),
         ("json", MATRIX_JSON, Some("json"), true),
         ("json", MATRIX_JSON, Some("yaml"), false),
-        ("yaml", MATRIX_YAML, None, false),
-        ("yaml", MATRIX_YAML, Some("yaml"), false),
+        ("json", MATRIX_JSON, Some("preserve"), true),
+        ("yaml", MATRIX_YAML, None, true), // default is json
         ("yaml", MATRIX_YAML, Some("json"), true),
+        ("yaml", MATRIX_YAML, Some("yaml"), false),
+        ("yaml", MATRIX_YAML, Some("preserve"), false),
     ] {
         let dir = dir(&format!("matrix-{ext}-{}", output_format.unwrap_or("default")));
         let file = dir.join(format!("spec.{ext}"));
@@ -1270,8 +1293,8 @@ fn matrix_file_inputs_cover_every_combination() {
     }
 }
 
-/// A clean document still gets converted when the output format differs from
-/// the input, even though there is nothing to rewrite.
+/// A clean document still gets converted when the resolved output format
+/// differs from the input, even though there is nothing to rewrite.
 #[test]
 fn matrix_format_conversion_runs_even_when_no_keys_need_rewriting() {
     let out = normalize(&["--output-format", "yaml", "-"], MATRIX_JSON_CLEAN);
@@ -1287,14 +1310,17 @@ fn matrix_format_conversion_runs_even_when_no_keys_need_rewriting() {
     assert_eq!(parsed["openapi"], "3.0.3");
 }
 
-/// A clean document matched to its own format round-trips byte for byte.
+/// `preserve` on a clean document round-trips byte for byte in either format,
+/// and `--output-format <same>` does the same on JSON input (YAML has no
+/// default-to-same shortcut, so `preserve` is the only no-op path).
 #[test]
-fn matrix_same_format_passes_a_clean_document_through_byte_for_byte() {
+fn matrix_preserve_on_a_clean_document_passes_it_through_byte_for_byte() {
     for (args, body) in [
         (vec!["-"], MATRIX_JSON_CLEAN),
         (vec!["--output-format", "json", "-"], MATRIX_JSON_CLEAN),
-        (vec!["-"], MATRIX_YAML_CLEAN),
+        (vec!["--output-format", "preserve", "-"], MATRIX_JSON_CLEAN),
         (vec!["--output-format", "yaml", "-"], MATRIX_YAML_CLEAN),
+        (vec!["--output-format", "preserve", "-"], MATRIX_YAML_CLEAN),
     ] {
         let out = normalize(&args, body);
         succeeded(&out);
