@@ -110,7 +110,11 @@ fn encode_yaml(document: &Value, original: &[u8]) -> Result<Vec<u8>, Err> {
         .map(|line| line.trim_ascii_end())
         .find(|line| !line.is_empty() && !line.starts_with(b"#"));
     let mut out = Vec::with_capacity(yaml.len() + 4);
-    if starts == Some(b"---") && !yaml.starts_with("---") {
+    let marked = starts.is_some_and(|line| {
+        line.strip_prefix(b"---")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(b" ") || rest.starts_with(b"\t"))
+    });
+    if marked && !yaml.starts_with("---") {
         out.extend_from_slice(b"---\n");
     }
     out.extend_from_slice(yaml.as_bytes());
@@ -186,6 +190,16 @@ mod tests {
             String::from_utf8(encode_yaml(&document, original).unwrap()).unwrap(),
             "---\npaths:\n    /a:\n        get:\n            tags:\n            - a\n            x-forge-hidden: true\n"
         );
+    }
+
+    #[test]
+    fn a_document_marked_with_a_comment_on_the_line_is_still_marked() {
+        let document = serde_json::json!({"a": 1});
+        for original in [&b"--- # pets\na: 1\n"[..], b"---\ta: 1\n", b"---\na: 1\n"] {
+            let yaml = encode_yaml(&document, original).unwrap();
+            assert!(yaml.starts_with(b"---\n"), "{}", String::from_utf8_lossy(&yaml));
+        }
+        assert!(!encode_yaml(&document, b"---x: 1\n").unwrap().starts_with(b"---"));
     }
 
     #[test]
