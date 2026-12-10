@@ -1,4 +1,4 @@
-//! Normalizes one JSON document.
+//! Normalizes one OpenAPI document, in JSON or YAML.
 //!
 //! The key a tool writes is looked up in the sources of [`super::vendor`], at
 //! the kinds of OpenAPI object where its native replacement belongs. A key
@@ -8,19 +8,55 @@
 //! A native key is never replaced. When a document says the same thing with a
 //! native key and another, the native one is kept.
 //!
-//! The document is read with `serde_json` and written again, in the order its
-//! keys were in, with the indentation of its first indented line. That is
-//! simple, but it is not a minimal edit. The package README lists what is lost
-//! under "Known limitations".
+//! JSON is read with `serde_json` and written again, in the order its keys
+//! were in, with the indentation of its first indented line. YAML is read
+//! with `serde_saphyr` into the same tree, walked the same way, and either
+//! handed back untouched (when nothing was rewritten) or re-serialized as
+//! block YAML. Unchanged documents round-trip byte for byte.
 
 use std::collections::BTreeMap;
 
+use forge::Err;
 use serde::Serialize;
 use serde_json::Value;
 use serde_json::ser::PrettyFormatter;
 
 use super::vendor::{Change, Detail, Source};
-use super::walk;
+use super::{walk, yaml};
+
+/// The syntax a document is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(super) enum Format {
+    Json,
+    Yaml,
+}
+
+impl Format {
+    /// Picks a format from the extension of `name`, falling back to the first
+    /// non-whitespace byte of `bytes` (`{`/`[` is JSON, anything else is YAML).
+    pub(super) fn of(name: &str, bytes: &[u8]) -> Format {
+        let extension = std::path::Path::new(name)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase);
+        match extension.as_deref() {
+            Some("json") => Format::Json,
+            Some("yaml" | "yml") => Format::Yaml,
+            _ => sniff(bytes),
+        }
+    }
+}
+
+fn sniff(bytes: &[u8]) -> Format {
+    for &byte in bytes {
+        match byte {
+            b' ' | b'\t' | b'\r' | b'\n' => {}
+            b'{' | b'[' => return Format::Json,
+            _ => return Format::Yaml,
+        }
+    }
+    Format::Json
+}
 
 /// What [`normalize`] does.
 #[derive(Clone, Copy)]
@@ -75,20 +111,32 @@ impl Report {
 #[derive(Debug)]
 pub(super) struct Normalized {
     /// The document, if it is different from what was read.
-    pub(super) json: Option<Vec<u8>>,
+    pub(super) bytes: Option<Vec<u8>>,
     /// What was done to it.
     pub(super) report: Report,
 }
 
-/// Rewrites the keys of the document `json` that a native key replaces.
-pub(super) fn normalize(json: &[u8], options: &Options) -> Result<Normalized, serde_json::Error> {
-    let mut document: Value = serde_json::from_slice(json)?;
-    let report = walk::walk(&mut document, options);
-    if !report.changed() {
-        return Ok(Normalized { json: None, report });
+/// Rewrites the keys of `bytes` (a document in `input`) that a native key
+/// replaces, encoding the result in `output`.
+pub(super) fn normalize(bytes: &[u8], input: Format, output: Format, options: &Options) -> Result<Normalized, Err> {
+    match input {
+        Format::Json => normalize_json(bytes, output, options),
+        Format::Yaml => yaml::normalize(bytes, output, options),
     }
+}
+
+fn normalize_json(json: &[u8], output: Format, options: &Options) -> Result<Normalized, Err> {
+    let mut document: Value = serde_json::from_slice(json).map_err(|err| err.to_string())?;
+    let (report, _ops) = walk::walk(&mut document, options);
+    if !report.changed() && output == Format::Json {
+        return Ok(Normalized { bytes: None, report });
+    }
+    let bytes = match output {
+        Format::Json => encode_json(&document, json),
+        Format::Yaml => yaml::encode(&document)?,
+    };
     Ok(Normalized {
-        json: Some(encode(&document, json)),
+        bytes: Some(bytes),
         report,
     })
 }
@@ -96,7 +144,7 @@ pub(super) fn normalize(json: &[u8], options: &Options) -> Result<Normalized, se
 /// Encodes `document` as `original` was written, as far as that is known: with
 /// its indentation, which is that of the first line that is indented, on one
 /// line if it was, and with a newline at the end if it had one.
-fn encode(document: &Value, original: &[u8]) -> Vec<u8> {
+pub(super) fn encode_json(document: &Value, original: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(original.len() + original.len() / 16);
     match indentation(original) {
         Some(indent) => {
@@ -140,7 +188,7 @@ mod tests {
     fn a_document_on_one_line_is_written_on_one_line() {
         assert_eq!(indentation(br#"{"a":1}"#), None);
         assert_eq!(
-            encode(&serde_json::json!({"a": 1, "b": [1, 2]}), br#"{"a":1}"#),
+            encode_json(&serde_json::json!({"a": 1, "b": [1, 2]}), br#"{"a":1}"#),
             br#"{"a":1,"b":[1,2]}"#
         );
     }
@@ -158,7 +206,21 @@ mod tests {
     #[test]
     fn the_newline_at_the_end_is_kept_if_there_was_one() {
         let document = serde_json::json!({"a": 1});
-        assert!(encode(&document, b"{\n  \"a\": 1\n}\n").ends_with(b"}\n"));
-        assert!(encode(&document, b"{\n  \"a\": 1\n}").ends_with(b"}"));
+        assert!(encode_json(&document, b"{\n  \"a\": 1\n}\n").ends_with(b"}\n"));
+        assert!(encode_json(&document, b"{\n  \"a\": 1\n}").ends_with(b"}"));
+    }
+
+    #[test]
+    fn format_picks_by_extension_then_content() {
+        assert_eq!(Format::of("a.json", b"{}"), Format::Json);
+        assert_eq!(Format::of("a.yaml", b"openapi: 3.0.3"), Format::Yaml);
+        assert_eq!(Format::of("a.YML", b"openapi: 3.0.3"), Format::Yaml);
+        // Unknown extension: content wins.
+        assert_eq!(Format::of("spec", b"{}"), Format::Json);
+        assert_eq!(Format::of("spec", b"openapi: 3.0.3"), Format::Yaml);
+        assert_eq!(Format::of("stdin", b"\n  openapi: 3.0.3"), Format::Yaml);
+        assert_eq!(Format::of("stdin", b"\n  {}"), Format::Json);
+        // Empty content is treated as JSON so the JSON parser reports the empty-input error.
+        assert_eq!(Format::of("stdin", b""), Format::Json);
     }
 }
