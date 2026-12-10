@@ -5,15 +5,15 @@
  * which opens in a new tab.
  *
  * A card's logo is an icon or an image. Icons are rendered by Nimbus's `Icon`,
- * which only knows the icons listed under `icons.include` in astro.config.mjs:
- * add a new one there.
+ * which only knows the icons listed under `icons.include` in astro.config.mjs
+ * and the SVG files in src/icons/: add a new one to either.
  */
 import Icon from '@cloudflare/nimbus-docs/components/Icon.astro';
 import CopyButton from './CopyButton.astro';
 import { LayerCard, LayerCardContent, LayerCardHeader } from '@/components/ui/layer-card';
 
 type Logo =
-  /** A Nimbus icon, such as `simple-icons:go`. */
+  /** A Nimbus icon, such as `simple-icons:go`, or `mcp` for src/icons/mcp.svg. */
   | { icon: string; image?: undefined }
   /** An image's URL, for a logo no icon set draws as it should be. */
   | { image: string; icon?: undefined };

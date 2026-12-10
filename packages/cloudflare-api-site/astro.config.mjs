@@ -84,7 +84,7 @@ export default defineConfig({
             'warning-circle',
             'x',
           ],
-          'simple-icons': ['go', 'modelcontextprotocol', 'terraform', 'typescript'],
+          'simple-icons': ['go', 'terraform', 'typescript'],
         },
       },
       validateMdx: false,
