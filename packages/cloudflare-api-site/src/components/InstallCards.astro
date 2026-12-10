@@ -1,0 +1,195 @@
+---
+/**
+ * InstallCards — a titled grid of cards, each with a value to copy (an install
+ * command, a line of config or a URL) and an optional documentation link,
+ * which opens in a new tab.
+ *
+ * A card's logo is an icon or an image. Icons are rendered by Nimbus's `Icon`,
+ * which only knows the icons listed under `icons.include` in astro.config.mjs
+ * and the SVG files in src/icons/: add a new one to either.
+ */
+import Icon from '@cloudflare/nimbus-docs/components/Icon.astro';
+import CopyButton from './CopyButton.astro';
+import { LayerCard, LayerCardContent, LayerCardHeader } from '@/components/ui/layer-card';
+
+type Logo =
+  /** A Nimbus icon, such as `simple-icons:go`, or `mcp` for src/icons/mcp.svg. */
+  | { icon: string; image?: undefined }
+  /** An image's URL, for a logo no icon set draws as it should be. */
+  | { image: string; icon?: undefined };
+
+type Card = Logo & {
+  id: string;
+  name: string;
+  value: string;
+  /** The copy button's label, such as "Copy TypeScript install command". */
+  copyLabel: string;
+  /** The icon's colour; the text colour when unset. */
+  color?: string;
+  /** A CSS background behind the logo, such as a fill for its transparent parts. */
+  background?: string;
+  docs?: string;
+};
+
+interface Props {
+  /** The section's id, which the heading's id is made from. */
+  id: string;
+  title: string;
+  cards: readonly Card[];
+}
+
+const { id, title, cards } = Astro.props;
+const titleId = `${id}-title`;
+---
+
+<section class="pb-6" aria-labelledby={titleId}>
+  <div class="mb-6 lg:mb-8">
+    <h2 id={titleId} class="text-foreground text-2xl leading-[1.1] font-medium text-balance md:text-3xl">{title}</h2>
+  </div>
+  <div class="install-grid">
+    {
+      cards.map((card) => (
+        <LayerCard class="install-card" data-install-card={card.id}>
+          <LayerCardHeader class="install-head">
+            <span
+              class="install-logo"
+              style={card.color || card.background ? { color: card.color, background: card.background } : undefined}
+              aria-hidden="true"
+            >
+              {card.icon !== undefined ? <Icon name={card.icon} /> : <img src={card.image} alt="" />}
+            </span>
+            <h3>{card.name}</h3>
+            {card.docs && (
+              <a class="install-docs" href={card.docs} target="_blank" rel="noopener">
+                Documentation
+                <span class="sr-only">(opens in a new tab)</span>
+                <Icon name="ph:arrow-up-right" />
+              </a>
+            )}
+          </LayerCardHeader>
+          <LayerCardContent class="install-value">
+            <code>{card.value}</code>
+            <CopyButton class="install-copy-button" value={card.value} label={card.copyLabel} />
+          </LayerCardContent>
+        </LayerCard>
+      ))
+    }
+  </div>
+</section>
+
+<style>
+  .install-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+
+  .install-grid > :global(.install-card) {
+    min-width: 0;
+  }
+
+  .install-grid :global(.install-head) {
+    gap: 0.5rem;
+  }
+
+  .install-logo {
+    display: grid;
+    flex: 0 0 auto;
+    width: 1rem;
+    height: 1rem;
+    place-items: center;
+  }
+
+  .install-logo :global(svg),
+  .install-logo img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  h3 {
+    margin: 0;
+    color: var(--cf-foreground);
+    font-size: 0.8125rem;
+    font-weight: 500;
+  }
+
+  .install-docs {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-inline-start: auto;
+    color: var(--cf-muted-foreground);
+    font-weight: 400;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .install-docs:hover {
+    color: var(--cf-foreground);
+  }
+
+  .install-docs :global(svg) {
+    width: 0.875rem;
+    height: 0.875rem;
+  }
+
+  .install-grid :global(.install-value) {
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0;
+    padding: 0;
+  }
+
+  code {
+    flex: 1;
+    align-self: center;
+    min-width: 0;
+    overflow-x: auto;
+    padding: 0.5rem 0.75rem;
+    color: var(--cf-foreground);
+    background: transparent;
+    font-family: var(--nb-font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    white-space: nowrap;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent);
+  }
+
+  .install-grid :global(.install-copy-button) {
+    --copy-button-width: 2.5rem;
+    --copy-button-height: 100%;
+    --copy-button-border: 0;
+    --copy-button-radius: 0;
+    --copy-button-background: transparent;
+    --copy-button-hover-background: var(--cf-accent);
+
+    min-height: 2.25rem;
+    border-inline-start: 1px solid var(--cf-border);
+  }
+
+  @media (max-width: 40rem) {
+    .install-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media print {
+    .install-grid > :global(.install-card) {
+      break-inside: avoid;
+    }
+
+    .install-grid :global(.install-copy-button),
+    .install-docs :global(svg) {
+      display: none;
+    }
+
+    code {
+      overflow: visible;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+      mask-image: none;
+    }
+  }
+</style>
