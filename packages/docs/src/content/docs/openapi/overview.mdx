@@ -1,13 +1,12 @@
 ---
 title: OpenAPI documents
-description: Forge reads OpenAPI 3.0, 3.1, and 3.2 documents as JSON and needs only a dotted operationId for each method. Extensions and standard fields shape what it generates.
+description: Forge reads OpenAPI 3.0, 3.1, and 3.2 documents in YAML or JSON and needs only a dotted operationId for each method. Extensions and standard fields shape what it generates.
 content_type: concept
 sidebar:
   order: 1
 ---
 
-Forge reads OpenAPI **3.0, 3.1, and 3.2**, as **JSON**. Swagger 2.0 and YAML are not read. Convert a
-YAML document to JSON first, with any YAML tool.
+Forge reads OpenAPI **3.0, 3.1, and 3.2**, in **YAML** or **JSON**. Swagger 2.0 is not read.
 
 It needs very little: for each operation you want in an SDK, the group it is in and its name.
 Everything else is optional, and improves the output.
@@ -16,13 +15,13 @@ Everything else is optional, and improves the output.
 
 An operation becomes a method when its `operationId` is written as `<group>.<method>`:
 
-```json
-"/zones/{zone_id}/dns_records": {
-  "get": {
-    "operationId": "dns.records.list",
-    "responses": { "200": { "description": "The records." } }
-  }
-}
+```yaml
+/zones/{zone_id}/dns_records:
+  get:
+    operationId: dns.records.list
+    responses:
+      "200":
+        description: The records.
 ```
 
 That is a method `list` in group `records` in group `dns`: `client.dns.records.list()` in
@@ -37,7 +36,7 @@ walks through it.
 
 Every method is checked in full. Operations that are not methods are not built, so a dangling `$ref`
 or an unsupported parameter style in a part you have not converted yet does not block you. The
-exception is a value of the wrong JSON type, such as `"deprecated": "no"`, or a negative `maxItems`:
+exception is a value of the wrong type, such as `deprecated: "no"`, or a negative `maxItems`:
 those are caught while reading, anywhere in the document.
 
 If your document is already annotated for another tool, Forge does not read those annotations

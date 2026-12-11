@@ -1,12 +1,12 @@
 ---
 title: Read an API description in JavaScript
-description: Parse a bundled OpenAPI JSON document into Forge's typed model inside your own JavaScript process with parse from @cloudflare/forge. Requires Node.js 18 or later.
+description: Parse a bundled OpenAPI document into Forge's typed model inside your own JavaScript process with parse from @cloudflare/forge. Requires Node.js 18 or later.
 content_type: how-to
 sidebar:
   order: 3
 ---
 
-`parse` from `@cloudflare/forge` reads one supported, bundled JSON document into [the model](/concepts/the-model/) directly in your JavaScript process. It does not bundle external references or combine multiple documents. For accepted formats, refer to [Input support](/start/input-support/).
+`parse` from `@cloudflare/forge` reads one supported, bundled YAML or JSON document into [the model](/concepts/the-model/) directly in your JavaScript process. It does not bundle external references or combine multiple documents. For accepted formats, refer to [Input support](/start/input-support/).
 
 `parse` returns the same `Forge` model object that a [TypeScript plugin](/plugins/typescript/) receives, with identical groups, methods, models, and types. Use it when a tool needs the checked model without generating files, such as a documentation site or linter.
 
@@ -15,7 +15,7 @@ Because `parse` runs Forge compiled to WebAssembly, it requires neither the nati
 ## Prerequisites
 
 - Install Node.js 18 or later.
-- Save a supported OpenAPI document, such as the pet store document from [Get started](/start/get-started/#1-write-a-document), as `openapi.json`.
+- Save a supported OpenAPI document, such as the pet store document from [Get started](/start/get-started/#1-write-a-document), as `openapi.yaml`.
 
 ## 1. Install the package
 
@@ -25,13 +25,13 @@ Install `@cloudflare/forge` as a dependency:
 
 ## 2. Parse the document
 
-Create `routes.mjs` to pass the JSON text to `parse` and iterate over every method in the returned `Forge` model:
+Create `routes.mjs` to pass the document text to `parse` and iterate over every method in the returned `Forge` model:
 
 ```js title="routes.mjs"
 import { readFile } from 'node:fs/promises';
 import { parse } from '@cloudflare/forge';
 
-const forge = parse(await readFile('openapi.json', 'utf8'));
+const forge = parse(await readFile('openapi.yaml', 'utf8'));
 for (const group of forge.groups) {
   for (const method of group.methods) {
     console.log(method.httpMethod, method.path, method.name.camel());

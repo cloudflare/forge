@@ -18,6 +18,21 @@ const SPEC: &str = r#"{
   }
 }"#;
 
+/// [`SPEC`], in YAML.
+const SPEC_YAML: &str = r#"openapi: 3.0.3
+info:
+  title: t
+  version: "1"
+paths:
+  /a:
+    get:
+      x-forge-group-name: [a]
+      x-forge-method-name: get
+      responses:
+        "200":
+          description: ok
+"#;
+
 /// Runs `forge generate` with `args`, writing `stdin` to it.
 fn generate(args: &[&str], stdin: &str) -> Output {
     forge("generate", args, stdin)
@@ -297,4 +312,122 @@ fn inspect_methods_of_an_invalid_document() {
     }"#;
     let err = failure(inspect(&["methods", "-"], spec));
     assert!(err.contains("in the same group"), "{err}");
+}
+
+/// Returns a folder of its own, which is empty.
+fn dir(name: &str) -> std::path::PathBuf {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli").join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Generates the TypeScript SDK of the document given as `arg`, or written
+/// to standard input as `stdin` when `arg` is `-`, and returns the client of
+/// `a`.
+#[track_caller]
+fn client(arg: &str, stdin: &str, out: &std::path::Path) -> String {
+    let result = generate(
+        &["--input", arg, "--target", "ts", "--out", out.to_str().unwrap()],
+        stdin,
+    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    std::fs::read_to_string(out.join("a/client.ts")).unwrap()
+}
+
+#[test]
+fn yaml_generates_what_the_same_json_does() {
+    let dir = dir("yaml");
+    for name in ["openapi.yaml", "openapi.yml"] {
+        std::fs::write(dir.join(name), SPEC_YAML).unwrap();
+    }
+
+    let json = client("-", SPEC, &dir.join("json"));
+    let yaml = client(dir.join("openapi.yaml").to_str().unwrap(), "", &dir.join("yaml"));
+    let yml = client(dir.join("openapi.yml").to_str().unwrap(), "", &dir.join("yml"));
+    let stdin = client("-", SPEC_YAML, &dir.join("stdin"));
+
+    assert!(json.contains("get(request?: GetRequest"), "{json}");
+    assert_eq!(yaml, json);
+    assert_eq!(yml, json);
+    assert_eq!(stdin, json);
+}
+
+#[test]
+fn a_json_file_is_read_as_json_whatever_it_starts_with() {
+    let dir = dir("json-named");
+    std::fs::write(dir.join("openapi.json"), SPEC_YAML).unwrap();
+
+    let err = failure(generate(
+        &[
+            "--input",
+            dir.join("openapi.json").to_str().unwrap(),
+            "--target",
+            "ts",
+            "--out",
+            "sdk",
+        ],
+        "",
+    ));
+
+    assert!(err.contains("openapi.json: expected value at line 1 column 1"), "{err}");
+}
+
+#[test]
+fn a_yaml_error_says_the_line_and_column() {
+    let syntax = "openapi: 3.0.3\npaths:\n  /a:\n    get: {\n";
+    let value = SPEC_YAML.replace("x-forge-method-name: get", "x-forge-method-name: [get]");
+
+    let syntax = failure(generate(&["--input", "-", "--target", "ts", "--out", "sdk"], syntax));
+    let value = failure(generate(&["--input", "-", "--target", "ts", "--out", "sdk"], &value));
+
+    assert_eq!(syntax, "forge: -: unclosed bracket '{' at line 4, column 10\n");
+    assert_eq!(value, "forge: -: expected string scalar at line 9, column 28\n");
+}
+
+#[test]
+fn yes_and_off_are_strings_in_yaml() {
+    let spec = SPEC_YAML.replace(
+        "x-forge-method-name: get",
+        "x-forge-method-name: get\n      deprecated: yes",
+    );
+
+    let err = failure(generate(&["--input", "-", "--target", "ts", "--out", "sdk"], &spec));
+
+    assert_eq!(
+        err,
+        "forge: -: invalid boolean (strict mode expects true/false) at line 10, column 19\n"
+    );
+}
+
+#[test]
+fn inspect_methods_of_a_yaml_document() {
+    let out = inspect(&["methods", "-"], SPEC_YAML);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(methods[0]["group"], serde_json::json!(["a"]));
+    assert_eq!(methods[0]["name"], "get");
+}
+
+#[test]
+fn a_file_with_another_extension_is_an_error() {
+    let dir = dir("unknown-extension");
+    std::fs::write(dir.join("openapi.txt"), SPEC_YAML).unwrap();
+
+    let err = failure(generate(
+        &[
+            "--input",
+            dir.join("openapi.txt").to_str().unwrap(),
+            "--target",
+            "ts",
+            "--out",
+            "sdk",
+        ],
+        "",
+    ));
+
+    assert!(
+        err.ends_with("openapi.txt: a document is named .yaml, .yml or .json, to say its syntax, not .txt\n"),
+        "{err}"
+    );
 }

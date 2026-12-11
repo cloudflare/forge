@@ -4,8 +4,10 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use forge::Err;
+use forge::{Err, Syntax};
 use serde_json::Value;
+
+use crate::syntax::YamlStyle;
 
 /// Strip a leading UTF-8 BOM, if present.
 pub(super) fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
@@ -15,7 +17,8 @@ pub(super) fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Json,
-    Yaml,
+    /// YAML, indented as the style says, which it is written back in.
+    Yaml(YamlStyle),
 }
 
 impl Format {
@@ -28,10 +31,10 @@ impl Format {
             match b {
                 b' ' | b'\t' | b'\r' | b'\n' => {}
                 b'{' | b'[' => return Format::Json,
-                _ => return Format::Yaml,
+                _ => return Format::Yaml(YamlStyle::of(bytes)),
             }
         }
-        Format::Yaml
+        Format::Yaml(YamlStyle::default())
     }
 }
 
@@ -68,13 +71,13 @@ pub(super) fn parse_value(bytes: &[u8], format: Format, label: &str) -> Result<(
         Format::Json => match serde_json::from_slice::<Value>(content) {
             Ok(v) => Ok((v, Format::Json)),
             Err(json_err) => match parse_yaml(content) {
-                Ok(v) => Ok((v, Format::Yaml)),
+                Ok(v) => Ok((v, Format::Yaml(YamlStyle::of(content)))),
                 Err(yaml_err) => Err(format!("could not parse {label}JSON ({json_err}) or YAML ({yaml_err})").into()),
             },
         },
-        Format::Yaml => Ok((
+        Format::Yaml(style) => Ok((
             parse_yaml(content).map_err(|e| format!("could not parse {label}YAML: {e}"))?,
-            Format::Yaml,
+            Format::Yaml(style),
         )),
     }
 }
@@ -147,8 +150,9 @@ impl Document {
                     .map_err(|e| format!("could not serialize JSON: {e}"))?;
                 Ok(Cow::Owned(buf))
             }
-            Format::Yaml => Ok(Cow::Owned(
-                serde_saphyr::to_string(&self.value)
+            Format::Yaml(style) => Ok(Cow::Owned(
+                style
+                    .write(&self.value)
                     .map_err(|e| format!("could not serialize YAML: {e}"))?
                     .into_bytes(),
             )),
@@ -156,11 +160,10 @@ impl Document {
     }
 }
 
-fn parse_yaml(bytes: &[u8]) -> Result<Value, serde_saphyr::Error> {
-    // serde-saphyr deserializes directly into any serde type that implements
-    // Deserialize. serde_json::Value (with preserve_order) uses IndexMap
-    // for objects, so key insertion order survives.
-    serde_saphyr::from_slice::<Value>(bytes)
+fn parse_yaml(bytes: &[u8]) -> Result<Value, Err> {
+    // serde_json::Value (with preserve_order) uses IndexMap for objects, so
+    // key insertion order survives.
+    Syntax::Yaml.read(bytes)
 }
 
 pub(super) fn type_name(v: &Value) -> &'static str {

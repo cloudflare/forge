@@ -21,7 +21,7 @@ The following table summarizes all available commands:
 
 ## forge generate
 
-Generates files from a prepared, self-contained OpenAPI JSON document using the specified target plugin. Upstream transforms such as [`forge normalize`](#forge-normalize) and [`forge openapi overlay`](#forge-openapi-overlay) can pipe into `--input -`. Running `forge` with no arguments prints the command list, and `forge --version` prints the installed version (such as `forge 0.2.0`).
+Generates files from a prepared, self-contained OpenAPI document in YAML or JSON, using the specified target plugin. Upstream transforms such as [`forge normalize`](#forge-normalize) and [`forge openapi overlay`](#forge-openapi-overlay) can pipe into `--input -`. Running `forge` with no arguments prints the command list, and `forge --version` prints the installed version (such as `forge 0.2.0`).
 
 Command syntax:
 
@@ -33,21 +33,21 @@ The following table lists the arguments and options for `forge generate`:
 
 | Argument | Description |
 | --- | --- |
-| `-i`, `--input <SPEC>` | Path to the prepared, self-contained OpenAPI JSON document, or `-` to read from standard input. |
+| `-i`, `--input <SPEC>` | Path to the prepared, self-contained OpenAPI document (YAML or JSON), or `-` to read from standard input. |
 | `--target <TARGET>` | Target plugin: `ts` for the [TypeScript SDK](/targets/typescript/), `capnweb` for a Cap'n Web server over that SDK (imported from `#sdk`), `mcp` for [Model Context Protocol (MCP) tools](/targets/mcp/), or `wasm://PATH` for a [WebAssembly plugin](/plugins/overview/) at `PATH`. |
 | `--out <OUT>` | Output directory. Created automatically if it does not exist. |
 | `--help` | Prints command help. |
 
 `--input`, `--target`, and `--out` are required. `PATH` in `wasm://PATH` accepts either a relative path or an absolute path (such as `wasm:///opt/plugins/docs.wasm`).
 
-For backwards compatibility, the document can also be passed as a positional argument (`forge generate openapi.json --target ts --out sdk`). The positional form is deprecated, prints a warning on standard error, and will be removed in a future release. Use `--input` (or `-i`) instead.
+For backwards compatibility, the document can also be passed as a positional argument (`forge generate openapi.yaml --target ts --out sdk`). The positional form is deprecated, prints a warning on standard error, and will be removed in a future release. Use `--input` (or `-i`) instead.
 
 Example invocations:
 
 ```sh
-forge generate --input openapi.json --target ts --out sdk
-forge generate --input - --target mcp --out tools < openapi.json
-forge generate --input openapi.json --target wasm://plugin.wasm --out out
+forge generate --input openapi.yaml --target ts --out sdk
+forge generate --input - --target mcp --out tools < openapi.yaml
+forge generate --input openapi.yaml --target wasm://plugin.wasm --out out
 ```
 
 ### Output behavior
@@ -99,31 +99,31 @@ The following table lists the arguments and options for `forge normalize`:
 
 | Argument | Description |
 | --- | --- |
-| `<INPUTS>...` | One or more OpenAPI JSON file paths, or `-` to read a single document from standard input. |
+| `<INPUTS>...` | One or more OpenAPI file paths (YAML or JSON), or `-` to read a single document from standard input. |
 | `-w`, `--write` | Rewrites files in place, writing only files that have keys to update. |
 | `--check` | Reports files that need rewriting without modifying disk, exiting with status `1` if changes are needed. |
 | `--from <SOURCE>` | Restricts rewriting to keys from one compatibility source. Run `forge normalize --help` for valid values. Repeatable. |
 | `--leave-old-extensions` | Retains rewritten third-party keys alongside the native `x-forge-*` keys. |
 | `--log-level <LEVEL>` | Sets diagnostic logging on standard error (`warn` logs unsupported extensions from active compatibility sources, `info` also logs each rewritten key). |
 
-Without `--write`, Forge leaves files untouched and prints a single normalized document to standard output, preserving the input indentation. Unsupported extensions belonging to the selected compatibility sources are left unchanged and logged as warnings on standard error (pass `--log-level error` to silence them):
+Without `--write`, Forge leaves files untouched and prints a single normalized document to standard output, preserving the input format and indentation. Unsupported extensions belonging to the selected compatibility sources are left unchanged and logged as warnings on standard error (pass `--log-level error` to silence them):
 
 ```sh
-forge normalize openapi.json > normalized.json
-forge normalize --write specs/*.json
-forge normalize --check specs/*.json
+forge normalize openapi.yaml > normalized.yaml
+forge normalize --write specs/*.yaml
+forge normalize --check specs/*.yaml
 ```
 
 When `--check` finds keys to rewrite, it exits with status `1` so continuous integration (CI) can enforce normalized documents:
 
 ```text
-openapi.json: would rewrite 2 keys
+openapi.yaml: would rewrite 2 keys
 forge: 1 of 1 file would be rewritten
 ```
 
 ## forge openapi overlay
 
-Applies one or more OpenAPI Overlay documents (versions 1.0, 1.1, or 1.2) to an OpenAPI specification in JSON or YAML format. With one positional argument, Forge reads the local specification referenced by the overlay's `extends` field. With two or more arguments, the first argument is the specification (or `-` for standard input) and the remaining arguments are overlays applied in order.
+Applies one or more OpenAPI Overlay documents (versions 1.0, 1.1, or 1.2) to an OpenAPI specification in YAML or JSON. With one positional argument, Forge reads the local specification referenced by the overlay's `extends` field. With two or more arguments, the first argument is the specification (or `-` for standard input) and the remaining arguments are overlays applied in order.
 
 Command syntax:
 
@@ -143,7 +143,7 @@ Without `--out`, the overlaid document prints to standard output so you can pipe
 
 ```sh
 forge openapi overlay overlay.yaml | forge generate --input - --target ts --out sdk
-forge openapi overlay openapi.json a.yaml b.yaml | forge generate --input - --target ts --out sdk
+forge openapi overlay openapi.yaml a.yaml b.yaml | forge generate --input - --target ts --out sdk
 forge openapi overlay openapi.yaml patch.yaml --out merged.yaml
 ```
 
@@ -163,13 +163,13 @@ The following table lists the argument for `forge inspect methods`:
 
 | Argument | Description |
 | --- | --- |
-| `<SPEC>` | Path to the OpenAPI JSON document, or `-` to read from standard input. |
+| `<SPEC>` | Path to the OpenAPI document (YAML or JSON), or `-` to read from standard input. |
 
 Because `forge inspect methods` reads only native Forge extensions, normalize third-party extensions first:
 
 ```sh
-forge inspect methods openapi.json
-forge normalize openapi.json | forge inspect methods -
+forge inspect methods openapi.yaml
+forge normalize openapi.yaml | forge inspect methods -
 ```
 
 Example JSON output:

@@ -9,7 +9,7 @@
 
 use serde_json::{Map, Value};
 
-use super::json::{Options, Report};
+use super::document::{Options, Report};
 use super::vendor::{Change, Native};
 
 /// A kind of object that is read.

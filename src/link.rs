@@ -36,8 +36,9 @@ use openapi::{
 
 /// Reads a `Forge` from an OpenAPI document of version 3.0, 3.1 or 3.2,
 /// in any format serde can read, such as JSON with
-/// `serde_json::from_slice`. Any other version, or a Swagger 2.0 document,
-/// is an error.
+/// `serde_json::from_slice`, or YAML or JSON with
+/// [`Syntax::read`](crate::Syntax::read). Any other version, or a Swagger
+/// 2.0 document, is an error.
 ///
 /// The methods come from the operations under `paths`, including those in
 /// `additionalOperations` and in path items reached by `$ref`, and from

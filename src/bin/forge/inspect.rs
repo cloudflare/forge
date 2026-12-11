@@ -26,7 +26,8 @@ enum Command {
 
 #[derive(clap::Args)]
 struct Spec {
-    /// The OpenAPI JSON document, or - to read it from standard input.
+    /// The OpenAPI document, in YAML or JSON, or - to read it from standard
+    /// input.
     spec: PathBuf,
 }
 
