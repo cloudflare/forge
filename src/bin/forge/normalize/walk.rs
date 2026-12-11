@@ -6,6 +6,10 @@
 //! `securitySchemes` to report unsupported extensions from selected sources.
 //! What is below an object is found by what kind of object it is and what the
 //! key is, in [`child`].
+//!
+//! The walk also records each key rewrite as an [`Op`] carrying the path from
+//! the root. The YAML path uses those to apply byte-level surgical edits so
+//! the diff matches what the JSON walk changed; the JSON path ignores them.
 
 use serde_json::{Map, Value};
 
@@ -85,19 +89,58 @@ fn child(kind: Kind, key: &str, value: &Value) -> Option<Shape> {
     })
 }
 
-/// Walks a document, which is changed, and returns what was done.
-pub(super) fn walk(document: &mut Value, options: &Options) -> Report {
+/// One step of the path from the document root to a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    Key(String),
+    Index(usize),
+}
+
+/// A key rewrite the YAML path can apply surgically.
+#[derive(Debug)]
+pub(super) enum Op {
+    /// Replace the key name of an existing entry; the value is kept.
+    Rename {
+        path: Vec<Step>,
+        old: String,
+        new: &'static str,
+    },
+    /// Replace both the key name and the value of an existing entry.
+    Replace {
+        path: Vec<Step>,
+        old: String,
+        new: &'static str,
+        value: Value,
+    },
+    /// Remove an entry (its native equivalent is already present).
+    Remove { path: Vec<Step>, old: String },
+    /// Insert a new entry right before `before` (`--leave-old-extensions`).
+    Insert {
+        path: Vec<Step>,
+        before: String,
+        new: &'static str,
+        value: Value,
+    },
+}
+
+/// Walks a document, which is changed, and returns what was done and the ops
+/// a surgical rewriter can apply to reproduce the change on the source bytes.
+pub(super) fn walk(document: &mut Value, options: &Options) -> (Report, Vec<Op>) {
     let mut walk = Walk {
         options,
         report: Report::default(),
+        ops: Vec::new(),
+        path: Vec::new(),
     };
     walk.visit(Kind::Document, document);
-    walk.report
+    (walk.report, walk.ops)
 }
 
 struct Walk<'o> {
     options: &'o Options<'o>,
     report: Report,
+    ops: Vec<Op>,
+    path: Vec<Step>,
 }
 
 impl Walk<'_> {
@@ -120,30 +163,46 @@ impl Walk<'_> {
                 continue;
             };
             match shape {
-                Shape::One(kind) => self.visit(kind, member),
+                Shape::One(kind) => {
+                    self.path.push(Step::Key(key.clone()));
+                    self.visit(kind, member);
+                    self.path.pop();
+                }
                 Shape::Values(kind) => {
                     if let Some(members) = member.as_object_mut() {
-                        for member in members.values_mut() {
-                            self.visit(kind, member);
+                        self.path.push(Step::Key(key.clone()));
+                        for (inner_key, inner) in members {
+                            self.path.push(Step::Key(inner_key.clone()));
+                            self.visit(kind, inner);
+                            self.path.pop();
                         }
+                        self.path.pop();
                     }
                 }
                 Shape::Entries(kind) => {
                     if let Some(members) = member.as_object_mut() {
-                        for (key, member) in members {
-                            if key.starts_with("x-") {
-                                self.record_if_unsupported(key);
+                        self.path.push(Step::Key(key.clone()));
+                        for (inner_key, inner) in members {
+                            if inner_key.starts_with("x-") {
+                                self.record_if_unsupported(inner_key);
                             } else {
-                                self.visit(kind, member);
+                                self.path.push(Step::Key(inner_key.clone()));
+                                self.visit(kind, inner);
+                                self.path.pop();
                             }
                         }
+                        self.path.pop();
                     }
                 }
                 Shape::Elements(kind) => {
                     if let Some(elements) = member.as_array_mut() {
-                        for element in elements.iter_mut() {
+                        self.path.push(Step::Key(key.clone()));
+                        for (index, element) in elements.iter_mut().enumerate() {
+                            self.path.push(Step::Index(index));
                             self.visit(kind, element);
+                            self.path.pop();
                         }
+                        self.path.pop();
                     }
                 }
             }
@@ -197,6 +256,10 @@ impl Walk<'_> {
                 if !self.options.leave_old_extensions {
                     members.shift_remove(&original);
                     self.report.record(&original, Change::plain());
+                    self.ops.push(Op::Remove {
+                        path: self.path.clone(),
+                        old: original.clone(),
+                    });
                 }
                 continue;
             }
@@ -211,9 +274,32 @@ impl Walk<'_> {
             } else {
                 members.shift_remove(&original)
             };
+            let has_new_value = value.is_some();
             let value = value.or(removed).unwrap_or_else(|| members[&original].clone());
-            members.shift_insert(at, native.to_owned(), value);
+            members.shift_insert(at, native.to_owned(), value.clone());
             self.report.record(&original, change);
+            let op = if self.options.leave_old_extensions {
+                Op::Insert {
+                    path: self.path.clone(),
+                    before: original.clone(),
+                    new: native,
+                    value,
+                }
+            } else if has_new_value {
+                Op::Replace {
+                    path: self.path.clone(),
+                    old: original.clone(),
+                    new: native,
+                    value,
+                }
+            } else {
+                Op::Rename {
+                    path: self.path.clone(),
+                    old: original.clone(),
+                    new: native,
+                }
+            };
+            self.ops.push(op);
         }
     }
 
