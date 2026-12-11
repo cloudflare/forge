@@ -65,7 +65,8 @@ async function failure(response: Response, errors?: Operation['errors']): Promis
   if (errors !== undefined) {
     operation.errors = errors;
   }
-  const error: unknown = await client(fetch)
+  // One response each: these tests are about the error, not about retrying.
+  const error: unknown = await client(fetch, { maxRetries: 0 })
     .send(operation, undefined, undefined)
     .catch((e: unknown) => e);
   assert.ok(error instanceof ApiError, 'the call rejects with an ApiError');
@@ -485,9 +486,12 @@ describe('Transport response', () => {
 
   test('propagates fetch errors', async () => {
     const cause = new TypeError('network down');
-    const transport = client(async () => {
-      throw cause;
-    });
+    const transport = client(
+      async () => {
+        throw cause;
+      },
+      { maxRetries: 0 },
+    );
     await assert.rejects(transport.send(get, undefined, undefined), cause);
   });
 });
@@ -730,5 +734,100 @@ describe('Transport paginate', () => {
       (error: unknown) => error instanceof ApiError && error.status === 410,
     );
     assert.deepEqual(seen, [1]);
+  });
+});
+
+// A retryable response. Retry-After: 0 keeps the tests from waiting on backoff.
+function busy(status = 503, headers: HeadersInit = { 'retry-after': '0' }): Response {
+  return json({ message: 'busy' }, { status, headers });
+}
+
+describe('Transport retries', () => {
+  test('retries a retryable status, then returns the response', async () => {
+    const { fetch, calls } = fake(busy(503), busy(429), json({ ok: true }));
+    assert.deepEqual(await client(fetch).send(get, undefined, undefined), { ok: true });
+    assert.equal(calls.length, 3);
+  });
+
+  test('retries 408 and 5XX but not other 4XX', async () => {
+    for (const status of [408, 500, 502, 504]) {
+      const { fetch, calls } = fake(busy(status), json({}));
+      await client(fetch).send(get, undefined, undefined);
+      assert.equal(calls.length, 2, `status ${status}`);
+    }
+    for (const status of [400, 404, 409, 422]) {
+      const { fetch, calls } = fake(busy(status));
+      await assert.rejects(client(fetch).send(get, undefined, undefined));
+      assert.equal(calls.length, 1, `status ${status}`);
+    }
+  });
+
+  test('stops after maxRetries and rejects with the last response', async () => {
+    const { fetch, calls } = fake(busy(), busy(), busy(502));
+    await assert.rejects(
+      client(fetch).send(get, undefined, undefined),
+      (error: unknown) => error instanceof ApiError && error.status === 502,
+    );
+    assert.equal(calls.length, 3);
+  });
+
+  test('takes maxRetries from the call, then the client', async () => {
+    const one = fake(busy(), busy());
+    await assert.rejects(client(one.fetch, { maxRetries: 1 }).send(get, undefined, undefined));
+    assert.equal(one.calls.length, 2);
+    const none = fake(busy());
+    await assert.rejects(client(none.fetch, { maxRetries: 5 }).send(get, undefined, { maxRetries: 0 }));
+    assert.equal(none.calls.length, 1);
+  });
+
+  test('follows x-should-retry over the status', async () => {
+    const no = fake(busy(503, { 'retry-after': '0', 'x-should-retry': 'false' }));
+    await assert.rejects(client(no.fetch).send(get, undefined, undefined));
+    assert.equal(no.calls.length, 1);
+    const yes = fake(busy(400, { 'retry-after': '0', 'x-should-retry': 'true' }), json({}));
+    await client(yes.fetch).send(get, undefined, undefined);
+    assert.equal(yes.calls.length, 2);
+  });
+
+  test('retries fetch errors', async () => {
+    let attempts = 0;
+    const transport = client(
+      async () => {
+        attempts++;
+        if (attempts === 1) {
+          throw new TypeError('network down');
+        }
+        return json({ ok: true });
+      },
+      { maxRetries: 1 },
+    );
+    assert.deepEqual(await transport.send(get, undefined, undefined), { ok: true });
+    assert.equal(attempts, 2);
+  });
+
+  test('resends the body', async () => {
+    const post: Operation = { method: 'POST', route: '/things', body: 'nested', response: null };
+    const { fetch, calls } = fake(busy(), json({}));
+    await client(fetch).send(post, { body: { a: 1 } }, undefined);
+    assert.deepEqual(
+      calls.map((c) => c.body),
+      ['{"a":1}', '{"a":1}'],
+    );
+  });
+
+  test('calls onResponse once, with the final response', async () => {
+    const { fetch } = fake(busy(), json({}, { status: 201 }));
+    const seen: number[] = [];
+    await client(fetch).send(get, undefined, { onResponse: (r) => seen.push(r.status) });
+    assert.deepEqual(seen, [201]);
+  });
+
+  test('stops waiting when the signal aborts', async () => {
+    const controller = new AbortController();
+    const { fetch, calls } = fake(busy(503, { 'retry-after': '30' }));
+    const sent = client(fetch).send(get, undefined, { signal: controller.signal });
+    setTimeout(() => controller.abort(new Error('stop')), 10);
+    await assert.rejects(sent, /stop/);
+    assert.equal(calls.length, 1);
   });
 });

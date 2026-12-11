@@ -26,6 +26,11 @@ export interface BaseClientOptions {
    * Query parameters sent with every request.
    */
   query?: URLSearchParams;
+  /**
+   * How many times to retry a request that fails with a connection error or
+   * a retryable status (408, 429, or 5XX). 2 by default; 0 turns retries off.
+   */
+  maxRetries?: number;
 }
 
 /**
@@ -48,6 +53,11 @@ export interface RequestOptions {
    * Called with the response before its body is read.
    */
   onResponse?: (response: Response) => void;
+  /**
+   * How many times to retry the request, in place of the client's
+   * `maxRetries`.
+   */
+  maxRetries?: number;
 }
 
 /**
@@ -187,6 +197,50 @@ async function apiError(operation: Operation, response: Response): Promise<ApiEr
   return new ApiError(message, response, details);
 }
 
+// Whether a response is worth sending the request again for. The server
+// can decide with x-should-retry; otherwise timeouts, rate limits and server
+// errors are.
+function retryable(response: Response): boolean {
+  const should = response.headers.get('x-should-retry');
+  if (should === 'true' || should === 'false') {
+    return should === 'true';
+  }
+  return response.status === 408 || response.status === 429 || response.status >= 500;
+}
+
+// How long to wait before retry number attempt (from 0): the response's
+// Retry-After when it asks for at most a minute, or else exponential backoff
+// from half a second to 8 seconds, less up to a quarter for jitter.
+function retryDelay(attempt: number, response: Response | undefined): number {
+  const after = response?.headers.get('retry-after');
+  if (after) {
+    const seconds = Number(after);
+    const ms = Number.isNaN(seconds) ? Date.parse(after) - Date.now() : seconds * 1000;
+    if (ms >= 0 && ms <= 60_000) {
+      return ms;
+    }
+  }
+  return Math.min(500 * 2 ** attempt, 8000) * (1 - Math.random() * 0.25);
+}
+
+function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal!.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
 /**
  * Sends the requests of the generated clients.
  */
@@ -278,7 +332,24 @@ export class Transport {
       init.signal = options.signal;
     }
     const fetcher = this.#options.fetch ?? fetch;
-    const response = await fetcher(url, init);
+    const maxRetries = options?.maxRetries ?? this.#options.maxRetries ?? 2;
+    let response: Response;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        response = await fetcher(url, init);
+      } catch (e) {
+        if (attempt >= maxRetries || options?.signal?.aborted) {
+          throw e;
+        }
+        await sleep(retryDelay(attempt, undefined), options?.signal);
+        continue;
+      }
+      if (attempt >= maxRetries || !retryable(response)) {
+        break;
+      }
+      await response.body?.cancel();
+      await sleep(retryDelay(attempt, response), options?.signal);
+    }
     options?.onResponse?.(response);
     if (response.status < 200 || response.status > 299) {
       throw await apiError(operation, response);
