@@ -56,6 +56,7 @@ The following table lists the options accepted by `createClient`:
 | `fetch` | Custom `fetch` implementation. Defaults to global `fetch`. |
 | `headers` | Default headers sent on every request. |
 | `query` | Default query parameters sent on every request, as `URLSearchParams`. |
+| `maxRetries` | How many times to retry a request that fails with a connection error or a retryable status. Defaults to `2`; `0` turns retries off. |
 
 Group clients are instantiated lazily on first access so unused groups carry no startup cost. Each group directory also exports its own `createClient` for callers that only need one group.
 
@@ -92,6 +93,11 @@ The following table lists the properties of `RequestOptions`:
 | `headers` | Per-call headers merged over client defaults (per-call values take precedence). |
 | `query` | Per-call query parameters appended after client defaults. |
 | `onResponse` | Callback invoked with the raw `Response` before reading its body. |
+| `maxRetries` | Overrides the client's `maxRetries` for this call. |
+
+## Retries
+
+The runtime retries a request that fails with a connection error, or with status `408`, `429`, or any `5XX`, up to `maxRetries` times. A response header `x-should-retry: true` or `false` overrides the status. Between attempts it waits for the response's `Retry-After` when that asks for at most a minute, and otherwise backs off exponentially from half a second to 8 seconds, with jitter. Aborting the call's `signal` stops the wait. `onResponse` receives only the final response.
 
 ## Models
 
