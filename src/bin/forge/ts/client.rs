@@ -14,8 +14,8 @@ use super::types::{
 };
 use super::{request_options, runtime};
 
-/// Returns the client.ts of `group`: its ClientOptions and Client,
-/// createClient and bind, the request and response types of each method,
+/// Returns the client.ts of `group`: its `ClientOptions` and `Client`,
+/// `createClient` and `bind`, the request and response types of each method,
 /// then the operation of each method. The library has already rejected
 /// methods and subgroups with no name and duplicate methods, and equal
 /// group names are one group.
@@ -71,8 +71,8 @@ pub(super) fn client(group: Group<'_>) -> File {
     f
 }
 
-/// Declares the ClientOptions of a group: the options every client takes,
-/// and baseUrl, which is required.
+/// Declares the `ClientOptions` of a group: the options every client takes,
+/// and `baseUrl`, which is required.
 fn client_options(f: &mut File) {
     p!(
         f,
@@ -332,7 +332,7 @@ pub(super) fn response(m: Method<'_>) -> (Vec<Type<'_>>, bool) {
     let mut optional = false;
     let mut seen: HashSet<Model<'_>> = HashSet::new();
     for response in m.responses() {
-        match response.json().map(|content| content.ty()) {
+        match response.json().map(forge::Content::ty) {
             None => optional = true,
             Some(Type::Model(model)) if !seen.insert(model) => {}
             Some(ty) => types.push(ty),
@@ -384,7 +384,7 @@ impl<'f> Request<'f> {
         };
         let located: Vec<(Field<'f>, Location)> = object
             .into_iter()
-            .flat_map(|object| object.fields())
+            .flat_map(forge::Object::fields)
             .filter_map(|field| Some((field, m.location(field)?)))
             .collect();
 

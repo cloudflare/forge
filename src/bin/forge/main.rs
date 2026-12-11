@@ -182,7 +182,7 @@ fn hint_old_root_form(kind: clap::error::ErrorKind, first_arg: Option<&str>) -> 
 fn run(args: Args) -> Result<(), Err> {
     match args.command {
         Command::Generate(args) => generate(args),
-        Command::Normalize(args) => normalize::run(args),
+        Command::Normalize(args) => normalize::run(&args),
         Command::Inspect(args) => inspect::run(args),
         Command::Openapi(args) => openapi::run(args),
     }

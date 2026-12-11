@@ -62,7 +62,7 @@ struct Say {
     printed: bool,
 }
 
-pub fn run(args: Args) -> Result<(), Err> {
+pub fn run(args: &Args) -> Result<(), Err> {
     let options = Options {
         leave_old_extensions: args.leave_old_extensions,
         sources: if args.from.is_empty() { vendor::ALL } else { &args.from },

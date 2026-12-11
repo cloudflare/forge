@@ -15,7 +15,7 @@ describe('unwrapEnvelope', () => {
     const transport = new Transport({
       token: 'secret',
       baseUrl: 'https://api.test',
-      fetch: (async () => new Response(JSON.stringify(body))) as typeof fetch,
+      fetch: async () => new Response(JSON.stringify(body)),
     });
     const get: Operation = { method: 'GET', route: '/a', response: null };
     assert.deepEqual(await transport.send(get, undefined, undefined), body);

@@ -47,7 +47,7 @@ fn print(value: &Value) -> Result<(), Err> {
 /// Returns every method of `forge` as JSON, in the order of
 /// [`Forge::groups`], and by name within a group.
 fn methods(forge: &Forge) -> Value {
-    forge.groups().flat_map(|group| group.methods()).map(method).collect()
+    forge.groups().flat_map(forge::Group::methods).map(method).collect()
 }
 
 fn method(method: Method<'_>) -> Value {
@@ -58,6 +58,6 @@ fn method(method: Method<'_>) -> Value {
         "path": method.path(),
         "hidden": method.is_hidden(),
         "deprecated": method.is_deprecated(),
-        "availability": method.availability().map(|availability| availability.as_str()),
+        "availability": method.availability().map(forge::Availability::as_str),
     })
 }

@@ -264,7 +264,7 @@ fn subgroup_and_method_can_share_a_name() {
 
 /// Returns every method of `forge`, in every group.
 fn methods(forge: &Forge) -> Vec<Method<'_>> {
-    forge.groups().flat_map(|group| group.methods()).collect()
+    forge.groups().flat_map(forge::Group::methods).collect()
 }
 
 #[test]
@@ -454,7 +454,7 @@ fn skipped_operation_is_not_a_method() {
         }"#,
     );
 
-    let names: Vec<&Name> = group(&forge, "a").methods().map(|method| method.name()).collect();
+    let names: Vec<&Name> = group(&forge, "a").methods().map(forge::Method::name).collect();
     assert_eq!(names, [&Name::new("list")]);
 }
 

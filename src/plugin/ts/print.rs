@@ -96,7 +96,7 @@ impl Fragment {
         if let Some(first) = elements.next() {
             match first {
                 Element::Text(text) => self.text(&text),
-                ident => self.elements.push(ident),
+                ident @ Element::Ident(_) => self.elements.push(ident),
             }
         }
         self.elements.extend(elements);

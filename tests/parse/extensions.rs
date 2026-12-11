@@ -182,7 +182,7 @@ fn extensions_forge_reads_are_still_read() {
     );
 
     assert_eq!(names(&forge, "a.b.list"), ["x-a"]);
-    assert_eq!(forge.groups().flat_map(|group| group.methods()).count(), 1);
+    assert_eq!(forge.groups().flat_map(forge::Group::methods).count(), 1);
 }
 
 #[test]
@@ -483,7 +483,7 @@ fn field_has_the_extensions_of_every_schema_read_in_place_nearest_first() {
 fn properties_inside_a_field_keep_their_own_extensions() {
     let forge = parse(&responding_with_schemas(
         r##"{"$ref": "#/components/schemas/A"}"##,
-        r##"{
+        r#"{
           "A": {
             "type": "object",
             "properties": {
@@ -494,7 +494,7 @@ fn properties_inside_a_field_keep_their_own_extensions() {
               }
             }
           }
-        }"##,
+        }"#,
     ));
 
     let a = model(&forge, "A");

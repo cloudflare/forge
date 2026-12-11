@@ -194,7 +194,7 @@ fn info_title_and_version_are_required() {
     for (name, info) in [
         ("missing-info-title", r#"{"version": "1"}"#),
         ("missing-info-version", r#"{"title": "fix"}"#),
-        ("missing-info", r#"null"#),
+        ("missing-info", r"null"),
     ] {
         let (spec, ov) = files(
             name,
@@ -693,8 +693,8 @@ fn rfc9535_parenthesized_filter_is_accepted() {
 #[test]
 fn non_rfc9535_goessner_syntax_is_rejected() {
     for (name, target) in [
-        ("dot-bracket", r#"$.paths.['/a'].get"#),
-        ("regex-filter", r#"$.paths['/a'].get.parameters[?@.name =~ /x/]"#),
+        ("dot-bracket", r"$.paths.['/a'].get"),
+        ("regex-filter", r"$.paths['/a'].get.parameters[?@.name =~ /x/]"),
     ] {
         let (spec, ov) = files(
             &format!("non-rfc9535-{name}"),
@@ -949,12 +949,12 @@ fn self_with_http_scheme_is_rejected_in_every_mode() {
             &format!("mode-b-self-{scheme}"),
             SPEC,
             &format!(
-                r##"{{
+                r#"{{
   "overlay": "1.2.0",
   "$self": "{url}",
   "info": {{"title": "fix", "version": "1"}},
   "actions": [{{"target": "$.info", "update": {{"description": "d"}}}}]
-}}"##
+}}"#
             ),
         );
         let err = failed(overlay(&[spec.to_str().unwrap(), ov.to_str().unwrap()], ""));
@@ -967,13 +967,13 @@ fn self_with_http_scheme_is_rejected_in_every_mode() {
         std::fs::write(
             d.join("overlay.json"),
             format!(
-                r##"{{
+                r#"{{
   "overlay": "1.2.0",
   "$self": "{url}",
   "info": {{"title": "fix", "version": "1"}},
   "extends": "./spec.json",
   "actions": [{{"target": "$.info", "update": {{"description": "d"}}}}]
-}}"##
+}}"#
             ),
         )
         .unwrap();
@@ -987,7 +987,7 @@ fn self_with_http_scheme_is_rejected_in_every_mode() {
 /// when offered an http(s) `extends`. We bind a TCP listener on a
 /// loopback port and put its URL in `extends`. If forge attempts to
 /// fetch, the listener's accept queue will show it. Forge must reject
-/// before touching the network, so accept() returns `WouldBlock`.
+/// before touching the network, so `accept()` returns `WouldBlock`.
 #[test]
 fn extends_http_is_rejected_before_any_network_connection() {
     use std::net::TcpListener;

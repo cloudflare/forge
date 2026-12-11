@@ -66,8 +66,8 @@ test('source ids hash the kind and coordinate, so they survive a moved page', ()
 test('metadata is cut at 500 code points and content at 3000', () => {
   const long = '😀'.repeat(4_000);
   const [record] = buildSearchManifest([root, { ...operation, title: long, descriptionHtml: long }]).records;
-  assert.equal([...record!.metadata.title].length, 500);
-  assert.equal([...record!.metadata.detail].length, 500);
-  assert.equal([...record!.metadata.crumbs].length, 500);
-  assert.equal([...record!.content].length, 3_000);
+  assert.equal(Array.from(record!.metadata.title).length, 500);
+  assert.equal(Array.from(record!.metadata.detail).length, 500);
+  assert.equal(Array.from(record!.metadata.crumbs).length, 500);
+  assert.equal(Array.from(record!.content).length, 3_000);
 });

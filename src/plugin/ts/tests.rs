@@ -234,8 +234,8 @@ fn doc_wraps() {
                 "The URL the paths of the API are relative to, which defaults to the first server of the description.\n",
                 "  - an item of a list whose words are wrapped under it when they do not fit on the line\n",
                 "See https://developers.cloudflare.com/fundamentals/api/reference/a-very-long-path-that-does-not-fit/ for more.",
-            ))
-        })
+            ));
+        });
     });
     let got = content(&f);
     assert_eq!(
@@ -418,7 +418,7 @@ fn models() {
     let model = |schema_name: &str| {
         forge
             .groups()
-            .flat_map(|group| group.models())
+            .flat_map(crate::Group::models)
             .find(|model| model.schema_name() == schema_name)
             .unwrap()
     };

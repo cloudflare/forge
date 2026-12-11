@@ -18,7 +18,7 @@ export function toolingLoader(
   return {
     name: 'cf-tooling',
     schema: toolingEntrySchema,
-    async load({ store, generateDigest }) {
+    async load(context) {
       const { commands, descriptions } = catalog();
       const visible = commands.filter((command) => command.hideCommand !== true);
       const entries: { id: string; data: z.infer<typeof toolingEntrySchema>; body: string }[] = [
@@ -39,9 +39,9 @@ export function toolingLoader(
           };
         }),
       ];
-      store.clear();
+      context.store.clear();
       for (const entry of entries) {
-        store.set({ ...entry, filePath: `tooling/${entry.id}.md`, digest: generateDigest(entry) });
+        context.store.set({ ...entry, filePath: `tooling/${entry.id}.md`, digest: context.generateDigest(entry) });
       }
     },
   };

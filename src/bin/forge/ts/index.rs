@@ -8,9 +8,9 @@ use forge::ts::{File, Ident, Module, p};
 use super::client::{request_name, response_name, skipped};
 use super::sorted_models;
 
-/// Returns the index.ts of `group`: ApiError and RequestOptions from the
+/// Returns the index.ts of `group`: `ApiError` and `RequestOptions` from the
 /// runtime library, so that every entry point is complete, then
-/// createClient and the types of its client, then its models. A model named
+/// `createClient` and the types of its client, then its models. A model named
 /// like another export is exported with a `$` added.
 pub(super) fn index(group: Group<'_>) -> File {
     let mut f = File::new(Module::group(group).sub("index.ts"));

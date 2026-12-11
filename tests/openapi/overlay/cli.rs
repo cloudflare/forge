@@ -1122,14 +1122,14 @@ fn stdin_spec_from_symlinked_cwd_relativizes_refs() {
     let ov = overlays_dir.join("fix.json");
     fs::write(
         &ov,
-        r##"{
+        r#"{
   "overlay": "1.0.0",
   "info": {"title": "fix", "version": "1"},
   "actions": [{
     "target": "$.paths[\"/a\"].get",
     "update": {"requestBody": {"$ref": "./schemas/Foo.yaml#/X"}}
   }]
-}"##,
+}"#,
     )
     .unwrap();
 

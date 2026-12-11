@@ -6,7 +6,7 @@
   "scripts": {
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
-    "lint": "oxlint .",
+    "lint": "oxlint --type-aware --deny-warnings .",
     "check": "pnpm format:check && pnpm lint",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r run test",
@@ -20,6 +20,7 @@
     "@types/node": "26.0.1",
     "oxfmt": "0.71.0",
     "oxlint": "1.86.0",
+    "oxlint-tsgolint": "7.0.2009",
     "pkg-pr-new": "0.0.91"
   },
   "engines": {

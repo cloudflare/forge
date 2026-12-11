@@ -36,7 +36,7 @@ function fake(...responses: (Response | (() => Response))[]): {
     assert.ok(next !== undefined, `unexpected request to ${input.href}`);
     return typeof next === 'function' ? next() : next;
   };
-  return { fetch: fetcher as typeof fetch, calls };
+  return { fetch: fetcher, calls };
 }
 
 function json(body: unknown, init?: ResponseInit): Response {
