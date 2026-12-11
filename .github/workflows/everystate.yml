@@ -1,0 +1,56 @@
+name: Everystate
+
+on:
+  pull_request:
+    branches: [main, feat/*]
+    paths:
+      - '**/specs/*.tla'
+      - '**/specs/*.cfg'
+      - 'packages/astro-fern/content-collections.ts'
+      - 'packages/astro-fern/artifacts.ts'
+      - '.github/workflows/everystate.yml'
+  push:
+    branches: [main, feat/*]
+    paths:
+      - '**/specs/*.tla'
+      - '**/specs/*.cfg'
+      - 'packages/astro-fern/content-collections.ts'
+      - 'packages/astro-fern/artifacts.ts'
+      - '.github/workflows/everystate.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: everystate-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  model-check:
+    name: TLA+ Model Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 26
+
+      - name: Run everystate model checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          found=0
+          while IFS= read -r -d '' spec; do
+            found=1
+            cfg="${spec%.tla}.cfg"
+            echo "::group::Checking ${spec}"
+            npx --yes everystate@0.4.1 -workers auto -config "${cfg}" "${spec}"
+            echo "::endgroup::"
+          done < <(find packages -path '*/specs/*.tla' -print0 | sort -z)
+          if [ "${found}" -eq 0 ]; then
+            echo "No TLA+ specs found" >&2
+            exit 1
+          fi
