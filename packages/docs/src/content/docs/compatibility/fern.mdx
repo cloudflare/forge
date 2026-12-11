@@ -86,7 +86,7 @@ The following table lists every Fern extension that `forge normalize` rewrites:
 
 | Fern extension | Location | Forge replacement |
 | --- | --- | --- |
-| `x-fern-sdk-group-name` | Operation, alias | [`x-forge-group-name`](/openapi/extensions/#x-forge-method-name-and-x-forge-group-name). An array of names becomes a dotted string unless any item is empty or contains a dot, in which case the array is kept. |
+| `x-fern-sdk-group-name` | Operation, alias | [`x-forge-group-name`](/openapi/extensions/#x-forge-method-name-and-x-forge-group-name). An array of names becomes a dotted string unless any item is empty or contains a dot, in which case the array is kept. A string containing a dot is wrapped in a single-item array, because Fern treats it as one name and the Forge key splits a dotted string into nested groups. |
 | `x-fern-sdk-method-name` | Operation, alias | [`x-forge-method-name`](/openapi/extensions/#x-forge-method-name-and-x-forge-group-name) |
 | `x-fern-ignore` | Operation, alias | [`x-forge-skip`](/openapi/extensions/#x-forge-skip) |
 | `x-fern-availability` | Operation, alias | [`x-forge-availability`](/openapi/extensions/#x-forge-availability) |

@@ -330,6 +330,43 @@ fn a_group_that_cannot_be_a_dotted_string_is_kept_and_nothing_is_said_about_it()
 }
 
 #[test]
+fn a_dotted_fern_group_string_is_wrapped_so_the_native_key_does_not_split_it() {
+    let dir = dir("wrapped");
+    let file = dir.join("spec.json");
+    fs::write(&file, FERN.replace(r#"["a"]"#, r#""a.b""#)).unwrap();
+
+    let out = rewrite(&[file.to_str().unwrap()], "");
+
+    succeeded(&out);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        NATIVE.replace(r#""x-forge-group-name":"a""#, r#""x-forge-group-name":["a.b"]"#),
+        "the string is wrapped in a one-element array, since the native key splits a dotted string",
+    );
+}
+
+#[test]
+fn a_fern_group_string_without_a_dot_is_kept_as_a_string() {
+    let dir = dir("one-name");
+    let file = dir.join("spec.json");
+    fs::write(&file, FERN.replace(r#"["a"]"#, r#""a""#)).unwrap();
+
+    let out = rewrite(&[file.to_str().unwrap()], "");
+
+    succeeded(&out);
+    let err = text(&out.stderr);
+    assert!(
+        !err.contains("note") && !err.contains("warning"),
+        "nothing to say: {err}"
+    );
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        NATIVE,
+        "a one-name string reads back the same, and is kept",
+    );
+}
+
+#[test]
 fn what_it_did_is_a_line_for_each_file_and_the_keys_are_listed_at_info_log_level() {
     let dir = dir("verbose");
     for name in ["a.json", "b.json"] {
@@ -701,6 +738,21 @@ fn info_log_level_says_how_many_group_paths_were_joined() {
 
     assert!(
         text(&out.stderr).contains("  1 group path written as a dotted string"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+#[test]
+fn info_log_level_says_how_many_dotted_group_names_were_wrapped() {
+    let dir = dir("wrapped-info");
+    let file = dir.join("spec.json");
+    fs::write(&file, FERN.replace(r#"["a"]"#, r#""a.b""#)).unwrap();
+
+    let out = rewrite(&["--log-level", "info", file.to_str().unwrap()], "");
+
+    assert!(
+        text(&out.stderr).contains("  1 dotted group name kept as a single name"),
         "{}",
         text(&out.stderr)
     );
