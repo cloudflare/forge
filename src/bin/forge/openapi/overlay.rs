@@ -31,6 +31,33 @@ pub struct Args {
     /// no action mutated it.
     #[arg(short = 'o', long = "out", value_name = "PATH")]
     out: Option<PathBuf>,
+    /// Fail when overlay actions select zero nodes instead of treating them as
+    /// silent no-ops.
+    #[arg(
+        long = "fail-on-no-match",
+        value_enum,
+        default_value_t = FailOnNoMatch::Off,
+        value_name = "MODE",
+    )]
+    fail_on_no_match: FailOnNoMatch,
+}
+
+/// Opt-in strictness for overlay actions whose `target` JSONPath selects no
+/// nodes. The spec (§4.5.4) makes this a silent no-op; `--fail-on-no-match`
+/// raises it to an error at one of two granularities.
+#[derive(clap::ValueEnum, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum FailOnNoMatch {
+    /// Overlay spec behavior: zero-match actions succeed as no-ops.
+    #[default]
+    Off,
+    /// Fail when an overlay document as a whole matched no nodes (every one
+    /// of its actions selected zero). Useful for a defensive overlay meant to
+    /// apply across variants where individual actions may legitimately miss,
+    /// but the overlay must still do something.
+    PerDocument,
+    /// Fail when any individual overlay action's target selected zero nodes.
+    /// The error names the overlay, the action's index, and its target.
+    PerTarget,
 }
 
 pub fn run(args: Args) -> Result<(), Err> {
@@ -43,16 +70,16 @@ pub fn run(args: Args) -> Result<(), Err> {
         );
     };
     let doc = if rest.is_empty() {
-        apply_extends(first)?
+        apply_extends(first, args.fail_on_no_match)?
     } else {
-        apply_to_spec(first, rest)?
+        apply_to_spec(first, rest, args.fail_on_no_match)?
     };
     emit(&doc, args.out.as_deref(), doc.source_path())
 }
 
 /// Mode A: parse `overlay_path` as an overlay, resolve its `extends` to a local
 /// spec file, enforce the 1.2 `$self`/`extends` identity check, and apply it.
-fn apply_extends(overlay_path: &Path) -> Result<Document, Err> {
+fn apply_extends(overlay_path: &Path, fail_on_no_match: FailOnNoMatch) -> Result<Document, Err> {
     let bytes = read_file(overlay_path)?;
     let format = Format::sniff(&bytes);
 
@@ -99,15 +126,20 @@ fn apply_extends(overlay_path: &Path) -> Result<Document, Err> {
     let overlay = overlay.with_base_uri(Some(base));
     let reports = overlay.apply(&mut doc)?;
     log_reports(overlay_path, &reports);
+    check_reports(overlay_path, &reports, fail_on_no_match)?;
     Ok(doc)
 }
 
 /// Mode B: load `spec_path` (or `-` for stdin), validate all `overlay_paths`
 /// up front, and apply them in order.
-fn apply_to_spec(spec_path: &Path, overlay_paths: &[PathBuf]) -> Result<Document, Err> {
+fn apply_to_spec(
+    spec_path: &Path,
+    overlay_paths: &[PathBuf],
+    fail_on_no_match: FailOnNoMatch,
+) -> Result<Document, Err> {
     let spec_bytes = read_file(spec_path)?;
     let mut doc = parse_spec_document(spec_path, spec_bytes)?;
-    apply_overlays_to_doc(&mut doc, overlay_paths)?;
+    apply_overlays_to_doc(&mut doc, overlay_paths, fail_on_no_match)?;
     Ok(doc)
 }
 
@@ -156,7 +188,11 @@ fn retrieval_base_uri(path: &Path) -> Result<String, Err> {
 /// are parsed first so a bad one fails the chain before any mutation. The
 /// 1.2 `$self`/`extends` identity check runs against the target doc's current
 /// `$self`.
-fn apply_overlays_to_doc(doc: &mut Document, overlay_paths: &[PathBuf]) -> Result<(), Err> {
+fn apply_overlays_to_doc(
+    doc: &mut Document,
+    overlay_paths: &[PathBuf],
+    fail_on_no_match: FailOnNoMatch,
+) -> Result<(), Err> {
     // Load and parse all overlays first (transactional validation).
     let mut parsed = Vec::with_capacity(overlay_paths.len());
     for p in overlay_paths {
@@ -185,9 +221,13 @@ fn apply_overlays_to_doc(doc: &mut Document, overlay_paths: &[PathBuf]) -> Resul
     }
 
     // Apply in order; first failure stops the chain and nothing is written.
+    // The no-match check runs per overlay so a per-target error names the
+    // overlay that produced it, and so an earlier overlay's failure short-
+    // circuits later ones (matching the transactional-validation spirit).
     for (ov, path) in parsed.iter().zip(overlay_paths.iter()) {
         let reports = ov.apply(doc)?;
         log_reports(path, &reports);
+        check_reports(path, &reports, fail_on_no_match)?;
     }
     Ok(())
 }
@@ -311,4 +351,47 @@ fn log_reports(path: &Path, reports: &[apply::ActionReport<'_>]) {
     let total = reports.len();
     let noun = if total == 1 { "action" } else { "actions" };
     crate::log::info!("{shown}: applied {total} {noun} ({mutated_actions} mutated)");
+}
+
+/// Raise a zero-match no-op into an error when `--fail-on-no-match` asks for
+/// it. `PerTarget` errors on the first overlay with any zero-match action and
+/// lists every such action it contains; `PerDocument` errors only when every
+/// action in the overlay matched zero nodes.
+fn check_reports(path: &Path, reports: &[apply::ActionReport<'_>], mode: FailOnNoMatch) -> Result<(), Err> {
+    match mode {
+        FailOnNoMatch::Off => Ok(()),
+        FailOnNoMatch::PerTarget => {
+            let shown = path.display();
+            let mut dead: Vec<String> = Vec::new();
+            for (i, r) in reports.iter().enumerate() {
+                if r.matched == 0 {
+                    dead.push(format!("  {shown}:{i} {}", r.format_action()));
+                }
+            }
+            if dead.is_empty() {
+                Ok(())
+            } else {
+                let noun = if dead.len() == 1 { "action" } else { "actions" };
+                Err(format!(
+                    "{shown}: {} overlay {noun} matched no nodes (--fail-on-no-match=per-target):\n{}",
+                    dead.len(),
+                    dead.join("\n"),
+                )
+                .into())
+            }
+        }
+        FailOnNoMatch::PerDocument => {
+            if reports.iter().all(|r| r.matched == 0) {
+                let total = reports.len();
+                let noun = if total == 1 { "action" } else { "actions" };
+                Err(format!(
+                    "{}: overlay matched no nodes across {total} {noun} (--fail-on-no-match=per-document)",
+                    path.display(),
+                )
+                .into())
+            } else {
+                Ok(())
+            }
+        }
+    }
 }
