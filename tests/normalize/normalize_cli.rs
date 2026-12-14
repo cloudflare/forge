@@ -92,7 +92,7 @@ paths:
 "#;
 
 /// A folder of its own to write files in, which is empty.
-fn dir(name: &str) -> PathBuf {
+pub(super) fn dir(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("normalize").join(name);
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -100,7 +100,7 @@ fn dir(name: &str) -> PathBuf {
 }
 
 /// Runs `forge normalize` with `args`, writing `stdin` to it.
-fn normalize(args: &[&str], stdin: &str) -> Output {
+pub(super) fn normalize(args: &[&str], stdin: &str) -> Output {
     forge(&[&["normalize"], args].concat(), stdin)
 }
 

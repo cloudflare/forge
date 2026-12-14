@@ -15,6 +15,10 @@ pub fn of(path: &Path, document: &[u8]) -> Result<Syntax, Err> {
     if path == Path::new("-") {
         return Ok(Syntax::of(document));
     }
+    for_file(path)
+}
+
+pub fn for_file(path: &Path) -> Result<Syntax, Err> {
     let Some(extension) = path.extension() else {
         return Err("a document is named .yaml, .yml or .json, to say its syntax".into());
     };

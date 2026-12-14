@@ -43,6 +43,22 @@ pub struct Args {
     /// anything to rewrite, to check that documents are normalized.
     #[arg(long)]
     check: bool,
+    /// Choose the output syntax. With --write, it must match every input.
+    #[arg(
+        long,
+        value_enum,
+        default_value = "preserve",
+        conflicts_with = "check",
+        value_name = "FORMAT"
+    )]
+    output_format: OutputFormat,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum OutputFormat {
+    Preserve,
+    Json,
+    Yaml,
 }
 
 /// A file to rewrite.
@@ -66,6 +82,11 @@ struct Say {
 
 pub fn run(args: Args) -> Result<(), Err> {
     let options = Options {
+        output: match args.output_format {
+            OutputFormat::Preserve => None,
+            OutputFormat::Json => Some(Syntax::Json),
+            OutputFormat::Yaml => Some(Syntax::Yaml),
+        },
         leave_old_extensions: args.leave_old_extensions,
         sources: if args.from.is_empty() { vendor::ALL } else { &args.from },
     };
@@ -85,6 +106,18 @@ pub fn run(args: Args) -> Result<(), Err> {
     }
 
     let files = unique_files(&args.inputs)?;
+    if args.write
+        && let Some(output) = options.output
+    {
+        for file in &files {
+            let name = file.shown.display();
+            if crate::syntax::for_file(&file.shown).map_err(|err| format!("{name}: {err}"))? != output {
+                return Err(format!(
+                    "{name}: --output-format must match the file syntax with --write. Redirect output to a new file to convert it."
+                ).into());
+            }
+        }
+    }
     if !args.write && !args.check {
         // Nothing is changed, so there is one document to print.
         let [file] = &files[..] else {
@@ -162,7 +195,7 @@ fn filter(options: &Options, say: Say) -> Result<(), Err> {
 fn print_file(input: &Input, options: &Options, say: Say) -> Result<(), Err> {
     let name = input.shown.display().to_string();
     let document = fs::read(&input.real).map_err(|err| format!("{name}: {err}"))?;
-    let syntax = crate::syntax::of(&input.shown, &document).map_err(|err| format!("{name}: {err}"))?;
+    let syntax = crate::syntax::for_file(&input.shown).map_err(|err| format!("{name}: {err}"))?;
     print_document(&document, syntax, &name, options, say)
 }
 
@@ -235,7 +268,7 @@ impl Identity {
 /// found, which is all it does when it is only checking.
 fn rewrite(input: &Input, options: &Options, say: Say) -> Result<Report, Err> {
     let document = fs::read(&input.real)?;
-    let syntax = crate::syntax::of(&input.shown, &document)?;
+    let syntax = crate::syntax::for_file(&input.shown)?;
     let Normalized { document, report } = normalize(&document, syntax, options, say.check)?;
     if let Some(edited) = &document {
         crate::file::replace_in_place(&input.real, edited)?;

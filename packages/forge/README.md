@@ -54,6 +54,9 @@ extensions have no parser effect until they are normalized.
 # Print the document with its keys rewritten. Nothing is changed.
 npx forge normalize openapi.yaml
 
+# Convert to JSON while normalizing. The default is to preserve the input syntax.
+npx forge normalize --output-format json openapi.yaml > normalized.json
+
 # Rewrite the files in place.
 npx forge normalize --write specs/*.yaml
 
@@ -69,6 +72,10 @@ npx forge normalize --check specs/*.yaml
 # Read from standard input and write to standard output.
 cat openapi.yaml | npx forge normalize -
 ```
+
+`--output-format` accepts `json`, `yaml`, or `preserve` (the default). With
+`--write`, the format must match every input. Omit `--output-format` when
+using `--check`.
 
 Without `--write` it changes nothing and prints one document to standard
 output, so several files need `--write` or `--check`. A file with nothing to

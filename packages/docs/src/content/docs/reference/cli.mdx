@@ -101,15 +101,17 @@ The following table lists the arguments and options for `forge normalize`:
 | --- | --- |
 | `<INPUTS>...` | One or more OpenAPI file paths (YAML or JSON), or `-` to read a single document from standard input. |
 | `-w`, `--write` | Rewrites files in place, writing only files that have keys to update. |
+| `--output-format <FORMAT>` | Sets the output syntax to `json`, `yaml`, or `preserve` (default). With `--write`, the format must match every input. Cannot be combined with `--check`. |
 | `--check` | Reports files that need rewriting without modifying disk, exiting with status `1` if changes are needed. |
 | `--from <SOURCE>` | Restricts rewriting to keys from one compatibility source. Run `forge normalize --help` for valid values. Repeatable. |
 | `--leave-old-extensions` | Retains rewritten third-party keys alongside the native `x-forge-*` keys. |
 | `--log-level <LEVEL>` | Sets diagnostic logging on standard error (`warn` logs unsupported extensions from active compatibility sources, `info` also logs each rewritten key). |
 
-Without `--write`, Forge leaves files untouched and prints a single normalized document to standard output, preserving the input format and indentation. Unsupported extensions belonging to the selected compatibility sources are left unchanged and logged as warnings on standard error (pass `--log-level error` to silence them):
+By default, Forge leaves files untouched and prints a single normalized document in its original syntax. To convert a document, redirect standard output to a new file. Unsupported extensions belonging to the selected compatibility sources are left unchanged and logged as warnings on standard error (pass `--log-level error` to silence them):
 
 ```sh
 forge normalize openapi.yaml > normalized.yaml
+forge normalize --output-format json openapi.yaml > normalized.json
 forge normalize --write specs/*.yaml
 forge normalize --check specs/*.yaml
 ```

@@ -5,3 +5,4 @@
 
 #[cfg(feature = "cli")]
 mod normalize_cli;
+mod output_format;
