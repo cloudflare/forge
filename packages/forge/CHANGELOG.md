@@ -5,50 +5,47 @@ Notable changes to `cloudflare-forge` (the Rust crate) and
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Pre-1.0,
 a breaking change bumps the minor and a non-breaking change bumps the patch.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-14
+
+### Breaking changes
+
+- Rebuild WebAssembly plugins against `forge:plugin@0.6.0` to support the
+  new `extensions` fields. ([#187](https://github.com/cloudflare/forge/pull/187))
+- `forge generate`, `forge inspect methods`, and `forge normalize` now
+  require `.json`, `.yaml`, or `.yml` filenames. Rename other files or use
+  `-` for stdin where supported. ([#214](https://github.com/cloudflare/forge/pull/214))
 
 ### Added
 
-- `forge generate --input <SPEC>` (short form `-i`) names the OpenAPI
-  document explicitly, matching the convention used by `openapi-generator`
-  and `swagger-codegen`. The positional argument still works but prints a
-  deprecation warning on standard error and will be removed in a future
-  release.
-- `extensions()` and `extension(name)` on `Forge`, `Field`, `Model`,
-  `Body`, `Response` and `Content`, in Rust and JavaScript. Every `x-` key
-  that Forge does not read itself is kept on the part of the model it
-  belongs to: the document's on the forge, a parameter's and a property's
-  schema on the field, a component schema on the model, and a request
-  body, response or media type on its own part. A schema's extensions
-  include those of the schemas Forge reads in place with it, nearest
-  first, with each key kept once per schema it is on.
-- OpenAPI documents in YAML. `forge generate`, `forge inspect methods`,
-  `forge normalize` and `parse` from `@cloudflare/forge` read YAML as well
-  as JSON. A `.yaml` or `.yml` file is YAML and a `.json` file is JSON, and
-  a file with any other extension is an error. Standard input and the text
-  given to `parse` are JSON if they start with `{` or `[`, and YAML if not. YAML is read as YAML 1.2, so the
-  only booleans are `true`, `True` and `TRUE`, and `false`, `False` and
-  `FALSE`, and an error says its line and column.
-  `forge normalize` writes a YAML document back as YAML, indented as it
-  was. In Rust, `forge::Syntax` reads a document in either syntax.
+- Read YAML 1.2 in `generate`, `inspect methods`, `normalize`, Rust
+  (`forge::Syntax`), and JavaScript (`parse()`). `normalize` preserves
+  YAML indentation. ([#214](https://github.com/cloudflare/forge/pull/214))
+- Access extensions on `Forge`, `Field`, `Model`, `Body`, `Response`, and
+  `Content` in Rust and JavaScript. ([#187](https://github.com/cloudflare/forge/pull/187))
+- `forge openapi overlay` can fail when any action matches nothing
+  (`--fail-on-unmatched-action`) or when an entire overlay matches nothing
+  (`--fail-on-unmatched-overlay`). Both flags default to off.
+  ([#226](https://github.com/cloudflare/forge/pull/226))
 
 ### Deprecated
 
-- Passing the OpenAPI document to `forge generate` as a positional
-  argument. Use `--input <SPEC>` (or `-i <SPEC>`) instead.
+- Replace `forge generate <SPEC>` with `forge generate --input <SPEC>` or
+  `forge generate -i <SPEC>`. The positional form still works but warns.
+  ([#208](https://github.com/cloudflare/forge/pull/208))
 
 ### Changed
 
-- **Breaking:** the WIT is `forge:plugin@0.6.0`. `forge-info`,
-  `field-info`, `model-info`, `body-info`, `response-info` and
-  `content-info` have an `extensions` field. Rebuild WebAssembly plugins
-  against the new WIT.
+- `forge normalize` warns about unsupported extensions from selected
+  sources without changing `--check` exit status.
+  ([#212](https://github.com/cloudflare/forge/pull/212))
+- Updated Wasmtime and `wasmtime-wasi` to 51 and `wit-bindgen` to 0.64.
+  ([#221](https://github.com/cloudflare/forge/pull/221))
 
 ### Fixed
 
-- `forge openapi overlay` reads a YAML spec as YAML 1.2, so `off`, `on`,
-  `yes` and `no` stay strings instead of becoming booleans, and reads specs
-  of more than 250,000 nodes. It writes YAML back indented as it was.
+- `forge openapi overlay` handles YAML specs larger than 250,000 nodes,
+  preserves indentation, and keeps `yes`, `no`, `on`, and `off` as strings.
+  ([#214](https://github.com/cloudflare/forge/pull/214))
 
 ## [0.4.0] - 2026-11-30
 
@@ -83,4 +80,5 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
 Earlier release notes live in the
 [GitHub release list](https://github.com/cloudflare/forge/releases?q=forge%40).
 
+[0.5.0]: https://github.com/cloudflare/forge/compare/forge@0.4.0...forge@0.5.0
 [0.4.0]: https://github.com/cloudflare/forge/compare/forge@0.3.0...forge@0.4.0
