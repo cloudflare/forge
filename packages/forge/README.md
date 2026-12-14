@@ -15,7 +15,7 @@ npx @cloudflare/forge generate --input openapi.yaml --target ts --out sdk
 
 The document can be YAML or JSON. A `.yaml` or `.yml` file is read as YAML
 and a `.json` file as JSON, and a file with any other extension is an error.
-Standard input is JSON if it starts with `{` or `[`, and YAML if not. Pass
+Forge detects JSON and YAML on standard input, including flow-style YAML. Pass
 `--input -` (or `-i -`) to read the document from standard input. Run
 `forge --help` for every option.
 
