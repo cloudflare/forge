@@ -47,15 +47,21 @@ impl Verb {
 }
 
 impl ActionReport<'_> {
-    /// Human-readable summary of one action: "<verb> <target> — <result>",
-    /// prefixed when `ref_name` is set with "ref=<name> ".
-    pub(super) fn format(&self) -> String {
+    /// Action label without outcome: `"<verb> <target>"`, prefixed when
+    /// `ref_name` is set with `"ref=<name> "`.
+    pub(super) fn format_action(&self) -> String {
         let prefix = match self.ref_name {
             Some(n) => format!("ref={n} "),
             None => String::new(),
         };
+        format!("{prefix}{} {}", self.verb.as_str(), self.target)
+    }
+
+    /// Human-readable summary of one action: "<verb> <target> — <result>",
+    /// prefixed when `ref_name` is set with "ref=<name> ".
+    pub(super) fn format(&self) -> String {
         let result = self.describe_result();
-        format!("{prefix}{} {} — {result}", self.verb.as_str(), self.target)
+        format!("{} — {result}", self.format_action())
     }
 
     fn describe_result(&self) -> String {

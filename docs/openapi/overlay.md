@@ -120,3 +120,19 @@ forge openapi overlay spec.yaml fix.yaml --log-level debug
 ```
 
 Log output is for humans and its wording is not a stable format.
+
+## Failing on unmatched actions or overlays
+
+By default, an action whose `target` selects no nodes succeeds without
+changing the document (Overlay specification §4.5.4). Two flags let you treat
+missing matches as errors:
+
+- `--fail-on-unmatched-action` fails if any action matches no nodes. The error
+  lists the overlay file, index, and `target` for each unmatched action.
+- `--fail-on-unmatched-overlay` fails if none of the actions in an overlay
+  match any nodes. Use this when individual actions apply only to some spec
+  variants, but each overlay must match at least once.
+
+Forge checks each overlay separately and stops at the first failure without
+writing output. An action that writes an identical value still counts as a
+match. Passing both flags has the same effect as `--fail-on-unmatched-action`.
