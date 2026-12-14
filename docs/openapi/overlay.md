@@ -121,22 +121,18 @@ forge openapi overlay spec.yaml fix.yaml --log-level debug
 
 Log output is for humans and its wording is not a stable format.
 
-## Failing on zero-match actions
+## Failing on unmatched actions or overlays
 
-The Overlay specification (§4.5.4) says an action whose `target` JSONPath
-selects zero nodes "succeeds without changing the target document" —
-a silent no-op. A caller that wants the opposite can opt in with
-`--fail-on-no-match <MODE>`:
+By default, an action whose `target` selects no nodes succeeds without
+changing the document (Overlay specification §4.5.4). Two flags let you treat
+missing matches as errors:
 
-- `off` (default) — spec behavior. Zero-match actions succeed silently.
-- `per-document` — fail when an overlay matched no nodes across all of its
-  actions. Useful for a defensive overlay meant to apply across variants
-  where individual actions may legitimately miss, but the overlay as a whole
-  must still do something.
-- `per-target` — fail when any single action selects no nodes. The error
-  names the overlay file, the action's index, and its `target`, so stale
-  selectors stand out in CI without scraping `--log-level info` output.
+- `--fail-on-unmatched-action` fails if any action matches no nodes. The error
+  lists the overlay file, index, and `target` for each unmatched action.
+- `--fail-on-unmatched-overlay` fails if none of the actions in an overlay
+  match any nodes. Use this when individual actions apply only to some spec
+  variants, but each overlay must match at least once.
 
-The check runs per overlay, so a chained `forge openapi overlay spec a.yaml
-b.yaml --fail-on-no-match=per-target` stops at the first overlay with any
-dead action and nothing is written.
+Forge checks each overlay separately and stops at the first failure without
+writing output. An action that writes an identical value still counts as a
+match. Passing both flags has the same effect as `--fail-on-unmatched-action`.

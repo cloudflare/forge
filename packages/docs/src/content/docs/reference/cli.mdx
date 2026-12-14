@@ -137,8 +137,11 @@ The following table lists the arguments and options for `forge openapi overlay`:
 | --- | --- |
 | `<INPUTS>...` | Either `<OVERLAY>` (resolved via `extends`) or `<SPEC> <OVERLAY>...`. |
 | `-o`, `--out <PATH>` | Writes the result to `PATH` instead of standard output. Rewrites atomically in place when `PATH` equals the input spec, skipping the write on a no-op. |
-| `--fail-on-no-match <MODE>` | Fails when overlay actions select zero nodes instead of treating them as silent no-ops. Accepts `off` (default), `per-document` (fails when every action in an overlay matches nothing), or `per-target` (fails when any single action matches nothing). Checked per overlay before writing output. |
+| `--fail-on-unmatched-action` | Fails if any action matches no nodes. Reports each unmatched action in the first failing overlay. |
+| `--fail-on-unmatched-overlay` | Fails if no action in an overlay matches any nodes. Forge checks each overlay separately. |
 | `--log-level <LEVEL>` | Sets diagnostic logging on standard error (`info` logs summaries, `debug` logs actions). |
+
+Both checks are off by default. If either check fails, Forge writes no output. Passing both flags has the same effect as `--fail-on-unmatched-action`.
 
 Without `--out`, the overlaid document prints to standard output so you can pipe it directly into `forge generate --input -`:
 

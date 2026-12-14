@@ -1279,19 +1279,13 @@ fn mode_b_out_in_place_preserves_permissions_and_hard_links() {
     );
 }
 
-// --- --fail-on-no-match --------------------------------------------------
-//
-// Opt-in strictness around actions whose target selects zero nodes. The
-// Overlay spec §4.5.4 makes this a silent no-op; these tests cover the three
-// modes exposed on the CLI (`off`, `per-document`, `per-target`).
-
 /// Default is spec behavior: a zero-match action succeeds silently and the
 /// output is byte-identical to the input (confirming the no-op semantics are
-/// still the default when the flag is absent).
+/// still the default when neither flag is set).
 #[test]
-fn fail_on_no_match_default_is_off() {
+fn match_checks_default_is_off() {
     let (spec_path, overlay_path) = files(
-        "fail-on-no-match-default-off",
+        "match-checks-default-off",
         SPEC,
         r#"{
   "overlay": "1.0.0",
@@ -1308,13 +1302,13 @@ fn fail_on_no_match_default_is_off() {
     assert_eq!(output, input, "zero-match no-op must leave the document unchanged");
 }
 
-/// `per-target`: a single zero-match action fails the command. The error
+/// `--fail-on-unmatched-action`: a single zero-match action fails the command. The error
 /// names the overlay, the action index, and the target path so the caller
 /// can locate the broken selector without scraping logs.
 #[test]
-fn fail_on_no_match_per_target_errors_on_single_dead_action() {
+fn fail_on_unmatched_action_errors_on_single_dead_action() {
     let (spec_path, overlay_path) = files(
-        "fail-on-no-match-per-target-single",
+        "fail-on-unmatched-action-single",
         SPEC,
         r#"{
   "overlay": "1.0.0",
@@ -1328,11 +1322,18 @@ fn fail_on_no_match_per_target_errors_on_single_dead_action() {
         &[
             spec_path.to_str().unwrap(),
             overlay_path.to_str().unwrap(),
-            "--fail-on-no-match=per-target",
+            "--fail-on-unmatched-action",
         ],
         "",
     );
-    let err = failed_with(out, &["$.components.schemas.nope", "per-target", "matched no nodes"]);
+    let err = failed_with(
+        out,
+        &[
+            "$.components.schemas.nope",
+            "--fail-on-unmatched-action",
+            "matched no nodes",
+        ],
+    );
     assert!(
         err.contains(":0 "),
         "error must name the action index (expected \":0 \" in {err:?})"
@@ -1348,14 +1349,14 @@ fn fail_on_no_match_per_target_errors_on_single_dead_action() {
     );
 }
 
-/// `per-target`: one dead action mixed with matching actions still fails.
+/// `--fail-on-unmatched-action`: one dead action mixed with matching actions still fails.
 /// This is the scenario that `cmp input output` cannot detect — some actions
 /// land, so the output differs from the input, but one selector is quietly
 /// dead.
 #[test]
-fn fail_on_no_match_per_target_errors_on_one_dead_action_among_many() {
+fn fail_on_unmatched_action_errors_on_one_dead_action_among_many() {
     let (spec_path, overlay_path) = files(
-        "fail-on-no-match-per-target-mixed",
+        "fail-on-unmatched-action-mixed",
         SPEC,
         r#"{
   "overlay": "1.0.0",
@@ -1370,11 +1371,11 @@ fn fail_on_no_match_per_target_errors_on_one_dead_action_among_many() {
         &[
             spec_path.to_str().unwrap(),
             overlay_path.to_str().unwrap(),
-            "--fail-on-no-match=per-target",
+            "--fail-on-unmatched-action",
         ],
         "",
     );
-    let err = failed_with(out, &["$.components.schemas.nope", "per-target"]);
+    let err = failed_with(out, &["$.components.schemas.nope", "--fail-on-unmatched-action"]);
     assert!(
         err.contains(":1 "),
         "error must name the dead action's index (expected \":1 \" in {err:?})"
@@ -1383,14 +1384,26 @@ fn fail_on_no_match_per_target_errors_on_one_dead_action_among_many() {
         !err.contains("$.info"),
         "error must only mention the dead action, not the matching one: {err:?}"
     );
+    failed_with(
+        overlay(
+            &[
+                spec_path.to_str().unwrap(),
+                overlay_path.to_str().unwrap(),
+                "--fail-on-unmatched-action",
+                "--fail-on-unmatched-overlay",
+            ],
+            "",
+        ),
+        &["$.components.schemas.nope", "--fail-on-unmatched-action"],
+    );
 }
 
-/// `per-target`: an overlay whose actions all match succeeds, matching the
+/// `--fail-on-unmatched-action`: an overlay whose actions all match succeeds, matching the
 /// default output byte-for-byte.
 #[test]
-fn fail_on_no_match_per_target_succeeds_when_every_action_matches() {
+fn fail_on_unmatched_action_succeeds_when_every_action_matches() {
     let (spec_path, overlay_path) = files(
-        "fail-on-no-match-per-target-all-match",
+        "fail-on-unmatched-action-all-match",
         SPEC,
         r#"{
   "overlay": "1.0.0",
@@ -1404,7 +1417,7 @@ fn fail_on_no_match_per_target_succeeds_when_every_action_matches() {
         &[
             spec_path.to_str().unwrap(),
             overlay_path.to_str().unwrap(),
-            "--fail-on-no-match=per-target",
+            "--fail-on-unmatched-action",
         ],
         "",
     );
@@ -1413,13 +1426,13 @@ fn fail_on_no_match_per_target_succeeds_when_every_action_matches() {
     assert_eq!(doc["info"]["description"], "d");
 }
 
-/// `per-document`: an overlay where every action matches zero nodes fails,
+/// `--fail-on-unmatched-overlay`: an overlay where every action matches zero nodes fails,
 /// matching the whole-overlay "did nothing" case that `cmp` almost catches
 /// (but not quite — see the test below for why `cmp` is not equivalent).
 #[test]
-fn fail_on_no_match_per_document_errors_when_overlay_matches_nothing() {
+fn fail_on_unmatched_overlay_errors_when_overlay_matches_nothing() {
     let (spec_path, overlay_path) = files(
-        "fail-on-no-match-per-document-all-dead",
+        "fail-on-unmatched-overlay-all-dead",
         SPEC,
         r#"{
   "overlay": "1.0.0",
@@ -1434,21 +1447,24 @@ fn fail_on_no_match_per_document_errors_when_overlay_matches_nothing() {
         &[
             spec_path.to_str().unwrap(),
             overlay_path.to_str().unwrap(),
-            "--fail-on-no-match=per-document",
+            "--fail-on-unmatched-overlay",
         ],
         "",
     );
-    failed_with(out, &["per-document", "matched no nodes", "across 2 actions"]);
+    failed_with(
+        out,
+        &["--fail-on-unmatched-overlay", "matched no nodes", "across 2 actions"],
+    );
 }
 
-/// `per-document`: a single matching action rescues the overlay even when
+/// `--fail-on-unmatched-overlay`: a single matching action rescues the overlay even when
 /// most of its actions are dead. This is the "defensive overlay across
 /// variants" case — some selectors legitimately miss, but the overlay as a
 /// whole must still do something.
 #[test]
-fn fail_on_no_match_per_document_tolerates_dead_actions_when_one_matches() {
+fn fail_on_unmatched_overlay_tolerates_dead_actions_when_one_matches() {
     let (spec_path, overlay_path) = files(
-        "fail-on-no-match-per-document-partial-dead",
+        "fail-on-unmatched-overlay-partial-dead",
         SPEC,
         r#"{
   "overlay": "1.0.0",
@@ -1463,7 +1479,7 @@ fn fail_on_no_match_per_document_tolerates_dead_actions_when_one_matches() {
         &[
             spec_path.to_str().unwrap(),
             overlay_path.to_str().unwrap(),
-            "--fail-on-no-match=per-document",
+            "--fail-on-unmatched-overlay",
         ],
         "",
     );
@@ -1472,17 +1488,10 @@ fn fail_on_no_match_per_document_tolerates_dead_actions_when_one_matches() {
     assert_eq!(doc["info"]["description"], "d");
 }
 
-/// `per-document` catches the no-op-but-not-identical case that an external
-/// `cmp` of input vs output cannot: an action that matches a node but writes
-/// back an identical value still counts as "matched" for this check, while
-/// a bystander dead-targeted action in the same overlay gets reported only
-/// if the overlay matched nothing overall. This test uses the dual to pin
-/// per-document semantics: an `update` with identical contents counts as a
-/// match and the overlay succeeds.
 #[test]
-fn fail_on_no_match_per_document_counts_matched_identical_write_as_a_match() {
+fn fail_on_unmatched_overlay_counts_matched_identical_write_as_a_match() {
     let (spec_path, overlay_path) = files(
-        "fail-on-no-match-per-document-identical-write",
+        "fail-on-unmatched-overlay-identical-write",
         SPEC,
         r#"{
   "overlay": "1.0.0",
@@ -1496,50 +1505,20 @@ fn fail_on_no_match_per_document_counts_matched_identical_write_as_a_match() {
         &[
             spec_path.to_str().unwrap(),
             overlay_path.to_str().unwrap(),
-            "--fail-on-no-match=per-document",
+            "--fail-on-unmatched-overlay",
         ],
         "",
     );
     succeeded(&out);
 }
 
-/// An unknown mode is rejected by Clap before the overlay even runs,
-/// confirming the enum is wired as a `ValueEnum` and misspellings fail
-/// fast with the usual `possible values` error.
-#[test]
-fn fail_on_no_match_rejects_unknown_mode() {
-    let (spec_path, overlay_path) = files(
-        "fail-on-no-match-bad-mode",
-        SPEC,
-        r#"{
-  "overlay": "1.0.0",
-  "info": {"title": "fix", "version": "1"},
-  "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"#,
-    );
-    let out = overlay(
-        &[
-            spec_path.to_str().unwrap(),
-            overlay_path.to_str().unwrap(),
-            "--fail-on-no-match=strict",
-        ],
-        "",
-    );
-    assert!(!out.status.success(), "unknown enum value must fail");
-    let err = text(&out.stderr);
-    assert!(
-        err.contains("possible values") || err.contains("invalid value"),
-        "clap should reject with its usual enum diagnostic, got: {err}"
-    );
-}
-
-/// `per-target`: when an overlay has multiple zero-match actions, every dead
+/// `--fail-on-unmatched-action`: when an overlay has multiple zero-match actions, every dead
 /// action is listed with its index and target, and matching actions are
 /// omitted.
 #[test]
-fn fail_on_no_match_per_target_lists_all_dead_actions() {
+fn fail_on_unmatched_action_lists_all_dead_actions() {
     let (spec_path, overlay_path) = files(
-        "fail-on-no-match-per-target-multiple-dead",
+        "fail-on-unmatched-action-multiple-dead",
         SPEC,
         r#"{
   "overlay": "1.0.0",
@@ -1555,7 +1534,7 @@ fn fail_on_no_match_per_target_lists_all_dead_actions() {
         &[
             spec_path.to_str().unwrap(),
             overlay_path.to_str().unwrap(),
-            "--fail-on-no-match=per-target",
+            "--fail-on-unmatched-action",
         ],
         "",
     );
@@ -1578,10 +1557,10 @@ fn fail_on_no_match_per_target_lists_all_dead_actions() {
 }
 
 /// Mode A (`forge openapi overlay <overlay>` via `extends`) enforces
-/// `--fail-on-no-match` the same way Mode B does.
+/// the match checks the same way Mode B does.
 #[test]
-fn fail_on_no_match_mode_a_extends() {
-    let dir = dir("fail-on-no-match-mode-a");
+fn match_checks_mode_a_extends() {
+    let dir = dir("match-checks-mode-a");
     fs::write(dir.join("spec.json"), SPEC).unwrap();
     let dead_overlay = dir.join("dead.json");
     fs::write(
@@ -1598,8 +1577,12 @@ fn fail_on_no_match_mode_a_extends() {
     .unwrap();
 
     let err = failed_with(
-        overlay(&[dead_overlay.to_str().unwrap(), "--fail-on-no-match=per-target"], ""),
-        &["dead.json", ":0 remove $.components.schemas.nope", "per-target"],
+        overlay(&[dead_overlay.to_str().unwrap(), "--fail-on-unmatched-action"], ""),
+        &[
+            "dead.json",
+            ":0 remove $.components.schemas.nope",
+            "--fail-on-unmatched-action",
+        ],
     );
     assert!(
         !err.contains("silent per spec"),
@@ -1619,7 +1602,7 @@ fn fail_on_no_match_mode_a_extends() {
 }"#,
     )
     .unwrap();
-    let out = overlay(&[ok_overlay.to_str().unwrap(), "--fail-on-no-match=per-target"], "");
+    let out = overlay(&[ok_overlay.to_str().unwrap(), "--fail-on-unmatched-action"], "");
     succeeded(&out);
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(doc["info"]["description"], "d");
@@ -1628,8 +1611,8 @@ fn fail_on_no_match_mode_a_extends() {
 /// Chained overlays check each overlay in order, short-circuiting on the
 /// first failing overlay before anything is written to `--out`.
 #[test]
-fn fail_on_no_match_chained_short_circuits_and_leaves_out_untouched() {
-    let dir = dir("fail-on-no-match-chained");
+fn match_checks_chained_short_circuits_and_leaves_out_untouched() {
+    let dir = dir("match-checks-chained");
     let spec_path = dir.join("spec.json");
     let out_path = dir.join("out.json");
     fs::write(&spec_path, SPEC).unwrap();
@@ -1660,7 +1643,7 @@ fn fail_on_no_match_chained_short_circuits_and_leaves_out_untouched() {
     )
     .unwrap();
 
-    // First overlay fails under `per-target`: stops before the second overlay
+    // First overlay fails under `--fail-on-unmatched-action`: stops before the second overlay
     // and leaves `--out` untouched.
     let err = failed_with(
         overlay(
@@ -1668,7 +1651,7 @@ fn fail_on_no_match_chained_short_circuits_and_leaves_out_untouched() {
                 spec_path.to_str().unwrap(),
                 first_dead.to_str().unwrap(),
                 second_dead.to_str().unwrap(),
-                "--fail-on-no-match=per-target",
+                "--fail-on-unmatched-action",
                 "--out",
                 out_path.to_str().unwrap(),
             ],
@@ -1687,7 +1670,7 @@ fn fail_on_no_match_chained_short_circuits_and_leaves_out_untouched() {
     );
 
     // First overlay matches, second overlay misses everything under
-    // `per-document`: fails naming the second overlay (with singular "1 action")
+    // `--fail-on-unmatched-overlay`: fails naming the second overlay (with singular "1 action")
     // and still leaves `--out` untouched.
     let first_ok = dir.join("first-ok.json");
     fs::write(
@@ -1707,13 +1690,13 @@ fn fail_on_no_match_chained_short_circuits_and_leaves_out_untouched() {
                 spec_path.to_str().unwrap(),
                 first_ok.to_str().unwrap(),
                 second_dead.to_str().unwrap(),
-                "--fail-on-no-match=per-document",
+                "--fail-on-unmatched-overlay",
                 "--out",
                 out_path.to_str().unwrap(),
             ],
             "",
         ),
-        &["second-dead.json", "across 1 action ", "per-document"],
+        &["second-dead.json", "across 1 action ", "--fail-on-unmatched-overlay"],
     );
     assert_eq!(
         fs::read_to_string(&out_path).unwrap(),
