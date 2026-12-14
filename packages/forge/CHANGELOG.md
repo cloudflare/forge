@@ -7,8 +7,14 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
 ### Added
 
+- `forge openapi overlay --fail-on-unmatched-action` fails if any action
+  matches no nodes. `--fail-on-unmatched-overlay` fails only if no action
+  in an overlay matches any nodes. Both flags are off by default.
+  ([#226](https://github.com/cloudflare/forge/pull/226))
 - `forge generate --input <SPEC>` (short form `-i`) names the OpenAPI
   document explicitly, matching the convention used by `openapi-generator`
   and `swagger-codegen`. The positional argument still works but prints a
@@ -43,6 +49,10 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
   `field-info`, `model-info`, `body-info`, `response-info` and
   `content-info` have an `extensions` field. Rebuild WebAssembly plugins
   against the new WIT.
+- `forge normalize` warns once per unsupported extension from a selected
+  `--from` source and reports how often it occurs. These warnings do not
+  affect the exit status of `--check`.
+  ([#212](https://github.com/cloudflare/forge/pull/212))
 
 ### Fixed
 
@@ -83,4 +93,6 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
 Earlier release notes live in the
 [GitHub release list](https://github.com/cloudflare/forge/releases?q=forge%40).
 
+[Unreleased]: https://github.com/cloudflare/forge/compare/forge@0.5.0...main
+[0.5.0]: https://github.com/cloudflare/forge/compare/forge@0.4.0...forge@0.5.0
 [0.4.0]: https://github.com/cloudflare/forge/compare/forge@0.3.0...forge@0.4.0
