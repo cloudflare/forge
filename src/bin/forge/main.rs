@@ -57,10 +57,12 @@ enum Command {
     Generate(GenerateArgs),
     /// Rewrite other tools' extensions into the native x-forge-* ones.
     ///
-    /// One document is printed to standard output, and nothing is changed,
-    /// unless --write is given, which rewrites the files in place. A document
-    /// that has none is left as it is. A native key is never replaced: when a
-    /// document says the same thing twice, the native key is kept.
+    /// By default, print one normalized document to standard output without
+    /// modifying the input. If no keys change, the output is identical to the
+    /// input unless --output-format requests a different syntax.
+    ///
+    /// Use --write to rewrite files in place or --check to report changes
+    /// without printing a document. Existing native keys take precedence.
     Normalize(normalize::Args),
     /// Print what forge reads in a document, as JSON.
     Inspect(inspect::Args),

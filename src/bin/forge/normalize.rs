@@ -20,15 +20,11 @@ use vendor::Source;
 /// What `forge normalize` is given, which says what it does in `main.rs`.
 #[derive(clap::Args)]
 pub struct Args {
-    /// The OpenAPI documents, in YAML or JSON, as paths. A pattern such as
-    /// `specs/*.yaml` is expanded by the shell. Each is written back in the
-    /// syntax it is in. One document is printed to standard output,
-    /// with nothing changed, unless `--write` is given. Or - to read one from
-    /// standard input and print it.
+    /// Paths to YAML or JSON OpenAPI documents. Use - to read one document
+    /// from standard input. Use --write or --check for multiple files.
     #[arg(required = true)]
     inputs: Vec<String>,
-    /// Rewrite the files in place, each only if there is something to rewrite
-    /// in it. Without it nothing is changed, and one document is printed.
+    /// Rewrite files in place in their original syntax, only if keys change.
     #[arg(short, long, conflicts_with = "check")]
     write: bool,
     /// Keep each key that is rewritten, beside the native key that replaces
@@ -39,10 +35,27 @@ pub struct Args {
     /// Without it, keys from every source are rewritten.
     #[arg(long = "from", value_parser = source, value_name = "SOURCE")]
     from: Vec<&'static dyn Source>,
-    /// Say what would be rewritten, and write nothing. It fails if there is
-    /// anything to rewrite, to check that documents are normalized.
+    /// Report what would change without writing files or printing a document.
+    /// Exit with an error if any keys need rewriting.
     #[arg(long)]
     check: bool,
+    /// Choose the output syntax. With --write, json or yaml must match every
+    /// input path. Cannot be combined with --check, even with preserve.
+    #[arg(
+        long,
+        value_enum,
+        default_value = "preserve",
+        conflicts_with = "check",
+        value_name = "FORMAT"
+    )]
+    output_format: OutputFormat,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum OutputFormat {
+    Preserve,
+    Json,
+    Yaml,
 }
 
 /// A file to rewrite.
@@ -66,6 +79,11 @@ struct Say {
 
 pub fn run(args: Args) -> Result<(), Err> {
     let options = Options {
+        output: match args.output_format {
+            OutputFormat::Preserve => None,
+            OutputFormat::Json => Some(Syntax::Json),
+            OutputFormat::Yaml => Some(Syntax::Yaml),
+        },
         leave_old_extensions: args.leave_old_extensions,
         sources: if args.from.is_empty() { vendor::ALL } else { &args.from },
     };
@@ -84,6 +102,17 @@ pub fn run(args: Args) -> Result<(), Err> {
         return filter(&options, say);
     }
 
+    if args.write
+        && let Some(output) = options.output
+    {
+        for name in &args.inputs {
+            if crate::syntax::for_file(Path::new(name)).map_err(|err| format!("{name}: {err}"))? != output {
+                return Err(format!(
+                    "{name}: --output-format must match the file syntax with --write. Redirect output to a new file to convert it."
+                ).into());
+            }
+        }
+    }
     let files = unique_files(&args.inputs)?;
     if !args.write && !args.check {
         // Nothing is changed, so there is one document to print.

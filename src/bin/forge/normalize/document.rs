@@ -25,6 +25,8 @@ use crate::syntax::YamlStyle;
 /// What [`normalize`] does.
 #[derive(Clone, Copy)]
 pub(super) struct Options<'a> {
+    /// When absent, keep the input syntax.
+    pub(super) output: Option<Syntax>,
     /// Keeps each key that is rewritten, beside the native key that replaces
     /// it, for what still reads the old one.
     pub(super) leave_old_extensions: bool,
@@ -93,14 +95,21 @@ pub(super) fn normalize(
         None => Syntax::parse(document)?,
     };
     let mut edits = Vec::new();
-    let record = !check && syntax == Syntax::Yaml;
+    let output = options.output.unwrap_or(syntax);
+    let record = !check && syntax == Syntax::Yaml && output == Syntax::Yaml;
     let report = walk::walk(&mut value, options, record.then_some(&mut edits));
-    if check || !report.changed() {
+    if check || (output == syntax && !report.changed()) {
         return Ok(Normalized { document: None, report });
     }
-    let document = match syntax {
-        Syntax::Json => encode_json(&value, document)?,
-        Syntax::Yaml => match yaml::surgical(document, &edits) {
+    let document = match (syntax, output) {
+        (Syntax::Json, Syntax::Yaml) => YamlStyle::default().write(&value)?.into_bytes(),
+        (Syntax::Yaml, Syntax::Json) => {
+            let mut json = serde_json::to_vec_pretty(&value)?;
+            json.push(b'\n');
+            json
+        }
+        (Syntax::Json, Syntax::Json) => encode_json(&value, document)?,
+        (Syntax::Yaml, Syntax::Yaml) => match yaml::surgical(document, &edits) {
             Some(bytes) if Syntax::Yaml.read::<Value>(&bytes).is_ok_and(|parsed| parsed == value) => bytes,
             _ => encode_yaml(&value, document)?,
         },
