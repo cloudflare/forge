@@ -9,56 +9,80 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
 
 ## [0.5.0] - 2026-12-14
 
+### Breaking changes
+
+- Rebuild WebAssembly plugins against `forge:plugin@0.6.0`. The WIT
+  records `forge-info`, `field-info`, `model-info`, `body-info`,
+  `response-info`, and `content-info` now include `extensions`.
+  ([#187](https://github.com/cloudflare/forge/pull/187))
+- `forge generate`, `forge inspect methods`, and `forge normalize` now
+  determine the input syntax from the filename. Rename extensionless files
+  and files with other extensions to end in `.json`, `.yaml`, or `.yml`,
+  or pass `-` to read from standard input unless using `normalize --write`.
+  Extensions are case-insensitive. For symlinks, the name you pass
+  determines the syntax. `forge openapi overlay` still detects syntax
+  from the contents.
+  ([#214](https://github.com/cloudflare/forge/pull/214))
+
 ### Added
 
-- `forge openapi overlay --fail-on-unmatched-action` fails if any action
-  matches no nodes. `--fail-on-unmatched-overlay` fails only if no action
-  in an overlay matches any nodes. Both flags are off by default.
-  ([#226](https://github.com/cloudflare/forge/pull/226))
-- `forge generate --input <SPEC>` (short form `-i`) names the OpenAPI
-  document explicitly, matching the convention used by `openapi-generator`
-  and `swagger-codegen`. The positional argument still works but prints a
-  deprecation warning on standard error and will be removed in a future
-  release.
-- `extensions()` and `extension(name)` on `Forge`, `Field`, `Model`,
-  `Body`, `Response` and `Content`, in Rust and JavaScript. Every `x-` key
-  that Forge does not read itself is kept on the part of the model it
-  belongs to: the document's on the forge, a parameter's and a property's
-  schema on the field, a component schema on the model, and a request
-  body, response or media type on its own part. A schema's extensions
-  include those of the schemas Forge reads in place with it, nearest
-  first, with each key kept once per schema it is on.
-- OpenAPI documents in YAML. `forge generate`, `forge inspect methods`,
-  `forge normalize` and `parse` from `@cloudflare/forge` read YAML as well
-  as JSON. A `.yaml` or `.yml` file is YAML and a `.json` file is JSON, and
-  a file with any other extension is an error. Standard input and the text
-  given to `parse` are JSON if they start with `{` or `[`, and YAML if not. YAML is read as YAML 1.2, so the
-  only booleans are `true`, `True` and `TRUE`, and `false`, `False` and
-  `FALSE`, and an error says its line and column.
-  `forge normalize` writes a YAML document back as YAML, indented as it
-  was. In Rust, `forge::Syntax` reads a document in either syntax.
+- `forge generate`, `forge inspect methods`, `forge normalize`, and
+  JavaScript's `parse()` now read YAML 1.2 as well as JSON. Rust callers
+  can use `forge::Syntax::of` to detect the syntax and `Syntax::read` to
+  parse the document. Standard input and `parse()` use JSON if the first
+  non-whitespace character after an optional byte order mark is `{` or `[`,
+  and YAML otherwise. YAML parse errors include the line and column.
+  ([#214](https://github.com/cloudflare/forge/pull/214))
+- `forge normalize` preserves the input syntax and YAML indentation. If
+  nothing needs rewriting, it leaves the original bytes, including YAML
+  comments, intact. `--check` also accepts YAML without writing changes.
+  ([#214](https://github.com/cloudflare/forge/pull/214))
+- `forge generate --input <SPEC>` (or `-i <SPEC>`) accepts a file path or
+  `-` for standard input. Use either the flag or the positional argument,
+  not both. ([#208](https://github.com/cloudflare/forge/pull/208))
+- Read extensions with `extensions()` in Rust or the `extensions` property
+  in JavaScript. Both APIs now support `extension(name)` on `Forge`,
+  `Field`, `Model`, `Body`, `Response`, and `Content`. `Forge`
+  returns unconsumed `x-` keys from the document root followed by `info`.
+  Parameter fields include the parameter's extensions before its schema's.
+  Models and fields include extensions from schemas read in place, nearest
+  first, counting each schema once. Request bodies, responses, and media
+  types keep their own extensions. `extension(name)` returns the first match.
+  ([#187](https://github.com/cloudflare/forge/pull/187))
+- `forge openapi overlay --fail-on-unmatched-action` reports every action
+  that matches no nodes in the first failing overlay, with the file, action
+  index, and target. `--fail-on-unmatched-overlay` fails only if no action
+  in an overlay matches any nodes. Both flags default to off. With both
+  enabled, the action check takes precedence. A match still counts if the
+  value is unchanged. Forge stops at the first failing overlay without
+  writing output. ([#226](https://github.com/cloudflare/forge/pull/226))
 
 ### Deprecated
 
-- Passing the OpenAPI document to `forge generate` as a positional
-  argument. Use `--input <SPEC>` (or `-i <SPEC>`) instead.
+- `forge generate <SPEC>` still works but warns on standard error. Switch
+  to `forge generate --input <SPEC>` before the positional argument is
+  removed. ([#208](https://github.com/cloudflare/forge/pull/208))
 
 ### Changed
 
-- **Breaking:** the WIT is `forge:plugin@0.6.0`. `forge-info`,
-  `field-info`, `model-info`, `body-info`, `response-info` and
-  `content-info` have an `extensions` field. Rebuild WebAssembly plugins
-  against the new WIT.
-- `forge normalize` warns once per unsupported extension from a selected
-  `--from` source and reports how often it occurs. These warnings do not
-  affect the exit status of `--check`.
+- `forge normalize` warns once per unsupported or misplaced extension
+  from a selected `--from` source, with an occurrence count. It leaves
+  those keys unchanged. The warnings do not affect `--check` exit status.
+  Use `--log-level error` to suppress them.
   ([#212](https://github.com/cloudflare/forge/pull/212))
+- Rust library builds now include JSON and YAML deserialization even with
+  default features disabled. The `cli` feature enables YAML serialization.
+  ([#214](https://github.com/cloudflare/forge/pull/214))
+- Updated Wasmtime and `wasmtime-wasi` from 49 to 51, and `wit-bindgen`
+  from 0.57 to 0.64. The lockfile also updates `clap` to 4.6.10 and
+  `serde_json` to 1.0.154. ([#221](https://github.com/cloudflare/forge/pull/221))
 
 ### Fixed
 
-- `forge openapi overlay` reads a YAML spec as YAML 1.2, so `off`, `on`,
-  `yes` and `no` stay strings instead of becoming booleans, and reads specs
-  of more than 250,000 nodes. It writes YAML back indented as it was.
+- `forge openapi overlay` now reads YAML specs with more than 250,000
+  nodes, preserves indentation on write, and follows YAML 1.2 so `yes`,
+  `no`, `on`, and `off` remain strings instead of becoming booleans.
+  ([#214](https://github.com/cloudflare/forge/pull/214))
 
 ## [0.4.0] - 2026-11-30
 
