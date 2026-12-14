@@ -5,6 +5,7 @@
 mod document;
 mod vendor;
 mod walk;
+mod yaml;
 
 use std::collections::HashSet;
 use std::fs;
@@ -168,7 +169,7 @@ fn print_file(input: &Input, options: &Options, say: Say) -> Result<(), Err> {
 /// Rewrites `document`, written in `syntax` and called `name`, to standard
 /// output.
 fn print_document(document: &[u8], syntax: Syntax, name: &str, options: &Options, say: Say) -> Result<(), Err> {
-    let normalized = normalize(document, syntax, options).map_err(|err| format!("{name}: {err}"))?;
+    let normalized = normalize(document, syntax, options, say.check).map_err(|err| format!("{name}: {err}"))?;
     if say.check {
         print(name, &normalized.report, say);
         if normalized.report.changed() {
@@ -235,10 +236,8 @@ impl Identity {
 fn rewrite(input: &Input, options: &Options, say: Say) -> Result<Report, Err> {
     let document = fs::read(&input.real)?;
     let syntax = crate::syntax::of(&input.shown, &document)?;
-    let Normalized { document, report } = normalize(&document, syntax, options)?;
-    if let Some(edited) = &document
-        && !say.check
-    {
+    let Normalized { document, report } = normalize(&document, syntax, options, say.check)?;
+    if let Some(edited) = &document {
         crate::file::replace_in_place(&input.real, edited)?;
     }
     Ok(report)

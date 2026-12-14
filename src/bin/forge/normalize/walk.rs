@@ -85,11 +85,47 @@ fn child(kind: Kind, key: &str, value: &Value) -> Option<Shape> {
     })
 }
 
+/// One step of the path from the document root to a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    Key(String),
+    Index(usize),
+}
+
+/// A key rewrite the YAML path can apply surgically.
+#[derive(Debug)]
+pub(super) enum Op {
+    /// Replace the key name of an existing entry; the value is kept.
+    Rename {
+        path: Vec<Step>,
+        old: String,
+        new: &'static str,
+    },
+    /// Replace both the key name and the value of an existing entry.
+    Replace {
+        path: Vec<Step>,
+        old: String,
+        new: &'static str,
+        value: Value,
+    },
+    /// Remove an entry (its native equivalent is already present).
+    Remove { path: Vec<Step>, old: String },
+    /// Insert a new entry right before `before` (`--leave-old-extensions`).
+    Insert {
+        path: Vec<Step>,
+        before: String,
+        new: &'static str,
+        value: Value,
+    },
+}
+
 /// Walks a document, which is changed, and returns what was done.
-pub(super) fn walk(document: &mut Value, options: &Options) -> Report {
+pub(super) fn walk(document: &mut Value, options: &Options, edits: Option<&mut Vec<Op>>) -> Report {
     let mut walk = Walk {
         options,
         report: Report::default(),
+        edits,
+        path: Vec::new(),
     };
     walk.visit(Kind::Document, document);
     walk.report
@@ -98,9 +134,21 @@ pub(super) fn walk(document: &mut Value, options: &Options) -> Report {
 struct Walk<'o> {
     options: &'o Options<'o>,
     report: Report,
+    edits: Option<&'o mut Vec<Op>>,
+    path: Vec<Step>,
 }
 
 impl Walk<'_> {
+    fn at(&mut self, step: impl FnOnce() -> Step, visit: impl FnOnce(&mut Self)) {
+        if self.edits.is_some() {
+            self.path.push(step());
+            visit(self);
+            self.path.pop();
+        } else {
+            visit(self);
+        }
+    }
+
     /// Reads an object of the kind `kind`: its keys that are to be rewritten
     /// are, and then what is in it that is read.
     fn visit(&mut self, kind: Kind, value: &mut Value) {
@@ -119,34 +167,30 @@ impl Walk<'_> {
             let Some(shape) = child(kind, key, member) else {
                 continue;
             };
-            match shape {
-                Shape::One(kind) => self.visit(kind, member),
-                Shape::Values(kind) => {
-                    if let Some(members) = member.as_object_mut() {
-                        for member in members.values_mut() {
-                            self.visit(kind, member);
-                        }
-                    }
-                }
-                Shape::Entries(kind) => {
-                    if let Some(members) = member.as_object_mut() {
-                        for (key, member) in members {
-                            if key.starts_with("x-") {
-                                self.record_if_unsupported(key);
-                            } else {
-                                self.visit(kind, member);
+            self.at(
+                || Step::Key(key.clone()),
+                |walk| match shape {
+                    Shape::One(kind) => walk.visit(kind, member),
+                    Shape::Values(kind) | Shape::Entries(kind) => {
+                        if let Some(members) = member.as_object_mut() {
+                            for (key, member) in members {
+                                if matches!(shape, Shape::Entries(_)) && key.starts_with("x-") {
+                                    walk.record_if_unsupported(key);
+                                } else {
+                                    walk.at(|| Step::Key(key.clone()), |walk| walk.visit(kind, member));
+                                }
                             }
                         }
                     }
-                }
-                Shape::Elements(kind) => {
-                    if let Some(elements) = member.as_array_mut() {
-                        for element in elements.iter_mut() {
-                            self.visit(kind, element);
+                    Shape::Elements(kind) => {
+                        if let Some(elements) = member.as_array_mut() {
+                            for (index, element) in elements.iter_mut().enumerate() {
+                                walk.at(|| Step::Index(index), |walk| walk.visit(kind, element));
+                            }
                         }
                     }
-                }
-            }
+                },
+            );
         }
     }
 
@@ -197,6 +241,12 @@ impl Walk<'_> {
                 if !self.options.leave_old_extensions {
                     members.shift_remove(&original);
                     self.report.record(&original, Change::plain());
+                    if let Some(edits) = &mut self.edits {
+                        edits.push(Op::Remove {
+                            path: self.path.clone(),
+                            old: original,
+                        });
+                    }
                 }
                 continue;
             }
@@ -205,15 +255,39 @@ impl Walk<'_> {
                 .keys()
                 .position(|key| *key == original)
                 .expect("the compatibility key was found in its container");
-            // The value is only copied when the old key keeps it too.
             let removed = if self.options.leave_old_extensions {
                 None
             } else {
                 members.shift_remove(&original)
             };
+            let replace = value.is_some();
             let value = value.or(removed).unwrap_or_else(|| members[&original].clone());
-            members.shift_insert(at, native.to_owned(), value);
             self.report.record(&original, change);
+            if let Some(edits) = &mut self.edits {
+                let path = self.path.clone();
+                edits.push(if self.options.leave_old_extensions {
+                    Op::Insert {
+                        path,
+                        before: original,
+                        new: native,
+                        value: value.clone(),
+                    }
+                } else if replace {
+                    Op::Replace {
+                        path,
+                        old: original,
+                        new: native,
+                        value: value.clone(),
+                    }
+                } else {
+                    Op::Rename {
+                        path,
+                        old: original,
+                        new: native,
+                    }
+                });
+            }
+            members.shift_insert(at, native.to_owned(), value);
         }
     }
 

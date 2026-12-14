@@ -96,9 +96,10 @@ What is rewritten:
 <details>
 <summary>Known limitations</summary>
 
-`forge normalize` reads a document and writes it again, in the syntax it was
-written in, so a file that has a key to rewrite is not a minimal edit. The
-order of its keys is kept.
+`forge normalize` edits YAML keys and values in place when it can preserve the
+rest of the source. It checks the result against the normalized document.
+If an edit cannot be applied safely, for example when a document uses aliases,
+Forge writes the whole document again. The following limits apply to full rewrites.
 
 - **A key written twice** keeps only its last copy, with no error or warning.
 - **Numbers** that do not fit in 64 bits are rounded (`100000000000000000001`
@@ -109,8 +110,8 @@ order of its keys is kept.
   on several, blank lines, spaces at the end of a line and anything before the
   first `{` are dropped, `\r\n` becomes `\n`, and escapes such as `\u00e9` and
   `\/` are written as the characters.
-- **YAML formatting** is the writer's too: the indentation of the first nested
-  mapping, and whether sequence items are further in than their key, are used
+- **YAML formatting** uses the indentation of the first nested
+  mapping and whether sequence items are further in than their key
   for the whole file. Comments and blank lines are dropped, anchors and aliases
   are written out in full, flow collections such as `[a, b]` are written as
   blocks, a string with a line break is written as a `|` block, and any other
@@ -119,8 +120,8 @@ order of its keys is kept.
 - **Errors**: JSON with comments, a byte order mark before JSON, a document
   nested deeper than 128 levels, and a YAML file of more than one document are
   not read.
-- **Memory**: a document is held in memory at about 6.5 times its size, one file
-  at a time.
+- **Memory**: Forge processes one file at a time. Editing YAML also holds source
+  positions in memory and parses the result to verify it.
 
 </details>
 
