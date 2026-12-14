@@ -20,15 +20,11 @@ use vendor::Source;
 /// What `forge normalize` is given, which says what it does in `main.rs`.
 #[derive(clap::Args)]
 pub struct Args {
-    /// The OpenAPI documents, in YAML or JSON, as paths. A pattern such as
-    /// `specs/*.yaml` is expanded by the shell. Each is written back in the
-    /// syntax it is in. One document is printed to standard output,
-    /// with nothing changed, unless `--write` is given. Or - to read one from
-    /// standard input and print it.
+    /// Paths to YAML or JSON OpenAPI documents. Use - to read one document
+    /// from standard input. Use --write or --check for multiple files.
     #[arg(required = true)]
     inputs: Vec<String>,
-    /// Rewrite the files in place, each only if there is something to rewrite
-    /// in it. Without it nothing is changed, and one document is printed.
+    /// Rewrite files in place in their original syntax, only if keys change.
     #[arg(short, long, conflicts_with = "check")]
     write: bool,
     /// Keep each key that is rewritten, beside the native key that replaces
@@ -39,11 +35,12 @@ pub struct Args {
     /// Without it, keys from every source are rewritten.
     #[arg(long = "from", value_parser = source, value_name = "SOURCE")]
     from: Vec<&'static dyn Source>,
-    /// Say what would be rewritten, and write nothing. It fails if there is
-    /// anything to rewrite, to check that documents are normalized.
+    /// Report what would change without writing files or printing a document.
+    /// Exit with an error if any keys need rewriting.
     #[arg(long)]
     check: bool,
-    /// Choose the output syntax. With --write, it must match every input.
+    /// Choose the output syntax. With --write, json or yaml must match every
+    /// input path. Cannot be combined with --check, even with preserve.
     #[arg(
         long,
         value_enum,
@@ -105,19 +102,18 @@ pub fn run(args: Args) -> Result<(), Err> {
         return filter(&options, say);
     }
 
-    let files = unique_files(&args.inputs)?;
     if args.write
         && let Some(output) = options.output
     {
-        for file in &files {
-            let name = file.shown.display();
-            if crate::syntax::for_file(&file.shown).map_err(|err| format!("{name}: {err}"))? != output {
+        for name in &args.inputs {
+            if crate::syntax::for_file(Path::new(name)).map_err(|err| format!("{name}: {err}"))? != output {
                 return Err(format!(
                     "{name}: --output-format must match the file syntax with --write. Redirect output to a new file to convert it."
                 ).into());
             }
         }
     }
+    let files = unique_files(&args.inputs)?;
     if !args.write && !args.check {
         // Nothing is changed, so there is one document to print.
         let [file] = &files[..] else {
@@ -186,8 +182,7 @@ fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
 fn filter(options: &Options, say: Say) -> Result<(), Err> {
     let mut document = Vec::new();
     io::stdin().read_to_end(&mut document)?;
-    let syntax = Syntax::of(&document);
-    print_document(&document, syntax, "stdin", options, say)
+    print_document(&document, None, "stdin", options, say)
 }
 
 /// Prints the document in the file to standard output, rewritten, and leaves
@@ -196,12 +191,12 @@ fn print_file(input: &Input, options: &Options, say: Say) -> Result<(), Err> {
     let name = input.shown.display().to_string();
     let document = fs::read(&input.real).map_err(|err| format!("{name}: {err}"))?;
     let syntax = crate::syntax::for_file(&input.shown).map_err(|err| format!("{name}: {err}"))?;
-    print_document(&document, syntax, &name, options, say)
+    print_document(&document, Some(syntax), &name, options, say)
 }
 
 /// Rewrites `document`, written in `syntax` and called `name`, to standard
 /// output.
-fn print_document(document: &[u8], syntax: Syntax, name: &str, options: &Options, say: Say) -> Result<(), Err> {
+fn print_document(document: &[u8], syntax: Option<Syntax>, name: &str, options: &Options, say: Say) -> Result<(), Err> {
     let normalized = normalize(document, syntax, options, say.check).map_err(|err| format!("{name}: {err}"))?;
     if say.check {
         print(name, &normalized.report, say);
@@ -269,7 +264,7 @@ impl Identity {
 fn rewrite(input: &Input, options: &Options, say: Say) -> Result<Report, Err> {
     let document = fs::read(&input.real)?;
     let syntax = crate::syntax::for_file(&input.shown)?;
-    let Normalized { document, report } = normalize(&document, syntax, options, say.check)?;
+    let Normalized { document, report } = normalize(&document, Some(syntax), options, say.check)?;
     if let Some(edited) = &document {
         crate::file::replace_in_place(&input.real, edited)?;
     }

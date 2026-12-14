@@ -14,7 +14,8 @@ use crate::Err;
 /// use forge::{Forge, Syntax};
 ///
 /// let yaml = b"openapi: 3.1.0\ninfo:\n  title: Pets\n  version: '1'\npaths: {}\n";
-/// let forge: Forge = Syntax::of(yaml).read(yaml)?;
+/// let (syntax, forge) = Syntax::parse::<Forge>(yaml)?;
+/// assert_eq!(syntax, Syntax::Yaml);
 /// # Ok::<(), forge::Err>(())
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,15 +36,33 @@ pub enum Syntax {
 }
 
 impl Syntax {
-    /// Returns the syntax `document` is written in, as its first character
-    /// says: JSON when it is `{` or `[`, after any whitespace, and YAML
-    /// otherwise. A YAML document that starts as JSON does, with a flow
-    /// mapping or sequence, is read as JSON.
+    /// Returns the syntax to try first. A YAML flow mapping or sequence can
+    /// also start with `{` or `[`. Use [`Syntax::parse`] to read either.
     pub fn of(document: &[u8]) -> Syntax {
         let text = document.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(document);
         match text.iter().find(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n')) {
             Some(b'{' | b'[') => Syntax::Json,
             _ => Syntax::Yaml,
+        }
+    }
+
+    /// Reads a document of unknown syntax and returns the syntax that worked.
+    /// JSON takes precedence when both syntaxes accept a mapping or sequence.
+    /// A valid JSON document that fails to deserialize keeps its JSON error.
+    pub fn parse<T: DeserializeOwned>(document: &[u8]) -> Result<(Syntax, T), Err> {
+        let document = document.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(document);
+        if Self::of(document) == Self::Yaml {
+            return Ok((Self::Yaml, Self::Yaml.read(document)?));
+        }
+        match serde_json::from_slice(document) {
+            Ok(value) => Ok((Self::Json, value)),
+            Err(err) if err.is_data() && serde_json::from_slice::<serde::de::IgnoredAny>(document).is_ok() => {
+                Err(err.into())
+            }
+            Err(json_err) => match Self::Yaml.read(document) {
+                Ok(value) => Ok((Self::Yaml, value)),
+                Err(yaml_err) => Err(format!("JSON ({json_err}) or YAML ({yaml_err})").into()),
+            },
         }
     }
 
@@ -107,6 +126,30 @@ mod tests {
         assert_eq!(Syntax::of(b"# {\nopenapi: 3.1.0\n"), Syntax::Yaml);
         assert_eq!(Syntax::of(b"---\n{}\n"), Syntax::Yaml);
         assert_eq!(Syntax::of(b""), Syntax::Yaml);
+    }
+
+    #[test]
+    fn flow_collections_can_switch_to_yaml_after_a_json_prefix() {
+        for document in [r#"{"a": 1, b: 2}"#, r#"[1, {b: 2}]"#] {
+            assert_eq!(
+                Syntax::parse::<Value>(document.as_bytes()).unwrap(),
+                (Syntax::Yaml, yaml(document).unwrap())
+            );
+        }
+        assert_eq!(
+            Syntax::parse::<Value>(b"\xEF\xBB\xBF{}").unwrap(),
+            (Syntax::Json, json!({}))
+        );
+    }
+
+    #[test]
+    fn a_json_type_error_is_not_reinterpreted_as_yaml() {
+        let document = b"[1, false]";
+        let error = Syntax::parse::<Vec<u32>>(document).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            Syntax::Json.read::<Vec<u32>>(document).unwrap_err().to_string()
+        );
     }
 
     #[test]

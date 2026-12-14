@@ -84,8 +84,16 @@ pub(super) struct Normalized {
 
 /// Rewrites the keys of `document`, written in `syntax`, that a native key
 /// replaces.
-pub(super) fn normalize(document: &[u8], syntax: Syntax, options: &Options, check: bool) -> Result<Normalized, Err> {
-    let mut value: Value = syntax.read(document)?;
+pub(super) fn normalize(
+    document: &[u8],
+    syntax: Option<Syntax>,
+    options: &Options,
+    check: bool,
+) -> Result<Normalized, Err> {
+    let (syntax, mut value): (_, Value) = match syntax {
+        Some(syntax) => (syntax, syntax.read(document)?),
+        None => Syntax::parse(document)?,
+    };
     let mut edits = Vec::new();
     let output = options.output.unwrap_or(syntax);
     let record = !check && syntax == Syntax::Yaml && output == Syntax::Yaml;

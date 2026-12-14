@@ -24,7 +24,7 @@ export type * from './forge.js';
 
 /**
  * Parses the OpenAPI document `document`, written in YAML or JSON, and returns
- * its forge. It is JSON if it starts with `{` or `[`, and YAML if not. Throws
+ * its forge. It accepts flow-style YAML as well as block-style YAML. Throws
  * with forge's message when forge doesn't read the document, such as one that
  * is not OpenAPI 3.x, or one with two methods of the same name in a group.
  */

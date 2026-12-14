@@ -55,6 +55,25 @@ fn stdout_converts_clean_and_changed_documents_from_stdin_and_files() {
 }
 
 #[test]
+fn json_to_yaml_preserves_small_multiple_of() {
+    let input = r#"{
+      "openapi": "3.0.3",
+      "info": {"title": "t", "version": "1"},
+      "paths": {},
+      "components": {
+        "schemas": {
+          "Amount": {"type": "number", "multipleOf": 1e-30}
+        }
+      }
+    }"#;
+    let out = normalize(&["--output-format", "yaml", "-"], input);
+    assert!(out.status.success(), "{out:?}");
+    let doc = Syntax::Yaml.read::<Value>(&out.stdout).unwrap();
+    let multiple_of = &doc["components"]["schemas"]["Amount"]["multipleOf"];
+    assert_eq!(multiple_of.as_f64(), Some(1e-30));
+}
+
+#[test]
 fn write_checks_every_file_before_rewriting_any() {
     let dir = dir("conversion-write");
     for (format, first, other, second) in [("json", JSON, "yaml", YAML), ("yaml", YAML, "json", JSON)] {
@@ -77,6 +96,49 @@ fn write_checks_every_file_before_rewriting_any() {
         assert!(out.status.success(), "{out:?}");
         assert!(out.stdout.is_empty());
         assert_eq!(fs::read_to_string(&matching).unwrap(), native(first));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn write_checks_aliases_in_either_order_before_rewriting_any_file() {
+    let dir = dir("conversion-aliases");
+    let first = dir.join("first.json");
+    let target = dir.join("spec.json");
+    fs::write(&first, JSON).unwrap();
+    fs::write(&target, JSON).unwrap();
+    let symlink = dir.join("symlink.yaml");
+    let hard_link = dir.join("hard-link.yaml");
+    std::os::unix::fs::symlink(&target, &symlink).unwrap();
+    fs::hard_link(&target, &hard_link).unwrap();
+
+    for alias in [&symlink, &hard_link] {
+        for paths in [[&target, alias], [alias, &target]] {
+            let mut args = vec!["--write", "--output-format", "json", first.to_str().unwrap()];
+            args.extend(paths.map(|path| path.to_str().unwrap()));
+            let out = normalize(&args, "");
+            assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains(&format!("{}: --output-format", alias.display())), "{err}");
+            assert_eq!(fs::read_to_string(&first).unwrap(), JSON);
+            assert_eq!(fs::read_to_string(&target).unwrap(), JSON);
+        }
+    }
+}
+
+#[test]
+fn help_explains_default_output_conversion_and_check() {
+    let out = normalize(&["--help"], "");
+    assert!(out.status.success(), "{out:?}");
+    let help = String::from_utf8(out.stdout).unwrap();
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    for phrase in [
+        "By default, print one normalized document to standard output",
+        "identical to the input unless --output-format requests a different syntax",
+        "--check to report changes without printing a document",
+        "Cannot be combined with --check, even with preserve",
+    ] {
+        assert!(help.contains(phrase), "{help}");
     }
 }
 

@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
-use forge::{Err, Forge, Plugin};
+use forge::{Err, Forge, Plugin, Syntax};
 use strum::{EnumString, VariantNames};
 
 mod capnweb;
@@ -57,10 +57,12 @@ enum Command {
     Generate(GenerateArgs),
     /// Rewrite other tools' extensions into the native x-forge-* ones.
     ///
-    /// One document is printed to standard output, and nothing is changed,
-    /// unless --write is given, which rewrites the files in place. A document
-    /// that has none is left as it is. A native key is never replaced: when a
-    /// document says the same thing twice, the native key is kept.
+    /// By default, print one normalized document to standard output without
+    /// modifying the input. If no keys change, the output is identical to the
+    /// input unless --output-format requests a different syntax.
+    ///
+    /// Use --write to rewrite files in place or --check to report changes
+    /// without printing a document. Existing native keys take precedence.
     Normalize(normalize::Args),
     /// Print what forge reads in a document, as JSON.
     Inspect(inspect::Args),
@@ -225,18 +227,16 @@ fn run_plugin(plugin: &impl Plugin, spec: &Path, out: &Path) -> Result<(), Err> 
     forge::write(out, plugin.generate(&read(spec)?)?)
 }
 
-/// Reads the document at `path`, or from standard input when `path` is `-`,
-/// in the syntax [`syntax::of`] says it is in.
+/// Reads the document at `path`, detecting its syntax on standard input.
 fn read(path: &Path) -> Result<Forge, Err> {
     let parse = || -> Result<Forge, Err> {
-        let document = if path == Path::new("-") {
+        if path == Path::new("-") {
             let mut document = Vec::new();
             io::stdin().read_to_end(&mut document)?;
-            document
+            Ok(Syntax::parse(&document)?.1)
         } else {
-            fs::read(path)?
-        };
-        syntax::of(path, &document)?.read(&document)
+            syntax::for_file(path)?.read(&fs::read(path)?)
+        }
     };
     parse().map_err(|err| format!("{}: {err}", path.display()).into())
 }
