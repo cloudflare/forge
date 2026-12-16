@@ -1,8 +1,8 @@
 # @cloudflare/redocly-plugin-forge
 
-A [Redocly](https://redocly.com/docs/cli/) plugin that catches a dozen common OpenAPI mistakes on any spec: name collisions after case-folding, GET requests with bodies, schemas whose `default` doesn't match their declared type, boolean extensions with non-boolean values, invalid `required` keys, exploded form-data parameters that aren't arrays, multipart bodies composed with `allOf`, and more.
+A [Redocly](https://redocly.com/docs/cli/) plugin that catches a dozen common OpenAPI mistakes in OpenAPI specs: name collisions after case-folding, GET requests with bodies, schemas whose `default` doesn't match their declared type, boolean extensions with non-boolean values, invalid `required` keys, exploded form-data parameters that aren't arrays, multipart bodies composed with `allOf`, and more.
 
-Twenty-one rules total. All are OAS-native (OpenAPI 2 and 3) except for a small set that additionally validate `x-forge-*` extensions used by [Cloudflare Forge](https://github.com/cloudflare/forge); those fast-path to no-ops on specs that don't use the extensions, so they're free to leave enabled.
+Of the plugin's 21 rules, 20 run only on OpenAPI 3 documents. Only `forge/no-openapi-v2-in-docs` runs on OpenAPI 2 (Swagger) documents. Rules that validate `x-forge-*` extensions used by [Cloudflare Forge](https://github.com/cloudflare/forge) skip documents without those extensions.
 
 Started life as a port of [`dimitropoulos/redocly-plugin-fern`](https://github.com/dimitropoulos/redocly-plugin-fern) with the Fern-specific gating removed. See [`FUTURE.md`](./FUTURE.md) for rules we've considered but not shipped yet.
 
@@ -37,7 +37,7 @@ The plugin exposes one config, `forge/recommended`: every plugin rule except tho
 
 Cloudflare requires literal defaults to match their declared format even when the OpenAPI version does not require it. For example, `Now + 30 minutes` is not an RFC 3339 `date-time`. If the server computes a timestamp relative to the request, explain that behavior in `description` and omit `default`.
 
-Enable format checks independently of type, enum and nullability checks:
+On OpenAPI 3 documents, enable format checks independently of type, enum and nullability checks:
 
 ```yaml
 rules:
