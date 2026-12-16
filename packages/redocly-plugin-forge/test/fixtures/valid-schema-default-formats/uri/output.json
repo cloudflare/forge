@@ -1,0 +1,14 @@
+[
+  {
+    "ruleId": "forge/valid-schema-default-formats",
+    "severity": "error",
+    "message": "Default value does not match format 'uri'.",
+    "location": "openapi.yaml#/components/schemas/Empty/default"
+  },
+  {
+    "ruleId": "forge/valid-schema-default-formats",
+    "severity": "error",
+    "message": "Default value does not match format 'uri'.",
+    "location": "openapi.yaml#/components/schemas/Relative/default"
+  }
+]

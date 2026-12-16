@@ -1,6 +1,6 @@
 # @cloudflare/redocly-plugin-forge
 
-A [Redocly](https://redocly.com/docs/cli/) plugin that catches a dozen common OpenAPI mistakes in OpenAPI specs: name collisions after case-folding, GET requests with bodies, schemas whose `default` doesn't match their declared type, boolean extensions with non-boolean values, invalid `required` keys, exploded form-data parameters that aren't arrays, multipart bodies composed with `allOf`, and more.
+A [Redocly](https://redocly.com/docs/cli/) plugin that catches a dozen common OpenAPI mistakes in OpenAPI specs: name collisions after case-folding, GET requests with bodies, string schemas with non-string defaults, boolean extensions with non-boolean values, invalid `required` keys, exploded form-data parameters that aren't arrays, multipart bodies composed with `allOf`, and more.
 
 Of the plugin's 21 rules, 20 run only on OpenAPI 3 documents. Only `forge/no-openapi-v2-in-docs` runs on OpenAPI 2 (Swagger) documents. Rules that validate `x-forge-*` extensions used by [Cloudflare Forge](https://github.com/cloudflare/forge) skip documents without those extensions.
 
@@ -37,9 +37,14 @@ The plugin exposes one config, `forge/recommended`: every plugin rule except tho
 
 Generated clients may parse a literal default as a typed value. For example, a client that expects a timestamp cannot parse `Now + 30 minutes` as a `date-time`. Cloudflare requires literal defaults to match their declared format even when the OpenAPI version does not require it. If the server computes a timestamp relative to the request, explain that behavior in `description` and omit `default`.
 
-For OpenAPI 3 documents, `forge/recommended` warns when a default has an invalid format (`forge/valid-schema-default-formats`) and reports type, enum and nullability mismatches as errors (`forge/valid-schema-defaults`). Loading the plugin alone does not enable either rule.
+For OpenAPI 3 documents, `forge/recommended` enables two rules for schema defaults. Loading the plugin alone does not enable either rule.
 
-The format rule checks string and numeric defaults using the same [ajv-formats](https://ajv.js.org/packages/ajv-formats.html) validators as Redocly's example checks. It skips unknown formats, nulls and defaults of the wrong type. It also skips `format: regex` because validating that format would compile a pattern supplied by the document. The rule checks `format` and `default` on the same schema object. If `default` is on the outer schema and only an `allOf` member declares `format`, the rule does not check that default.
+- `forge/valid-schema-default-formats` warns when a default has an invalid format.
+- `forge/valid-schema-defaults` reports errors for type mismatches on `string`, `boolean`, `integer`, `number` and `array` schemas. It also checks string enum membership and direct nullability constraints. It skips schemas with multiple non-null types.
+
+The format rule checks string and numeric defaults using the same [ajv-formats](https://ajv.js.org/packages/ajv-formats.html) validators as Redocly's example checks. For `int64`, `ajv-formats` checks that the value is an integer but does not enforce the signed 64-bit range.
+
+The format rule skips unknown formats, nulls and defaults of the wrong type. It also skips `format: regex` because validating that format would compile a pattern supplied by the document. The rule checks `format` and `default` on the same schema object. If `default` is on the outer schema and only an `allOf` member declares `format`, the rule does not check that default.
 
 To disable format warnings without changing type checks, override the format rule in `redocly.yaml`. Use `error` instead of `off` to treat invalid formats as errors.
 

@@ -14,3 +14,4 @@ components:
     Int32: { type: integer, format: int32, default: 42 }
     Regex: { type: string, format: regex, default: '[' }
     InheritedName: { type: string, format: constructor, default: anything }
+    Int64BeyondSignedRange: { type: integer, format: int64, default: 100000000000000000000 }
