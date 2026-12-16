@@ -35,11 +35,11 @@ The plugin exposes one config, `forge/recommended`: every plugin rule except tho
 
 ### Schema defaults
 
-Cloudflare requires literal defaults to match their declared format even when the OpenAPI version does not require it. For example, `Now + 30 minutes` is not an RFC 3339 `date-time`. If the server computes a timestamp relative to the request, explain that behavior in `description` and omit `default`.
+Generated clients may parse a literal default as a typed value. For example, a client that expects a timestamp cannot parse `Now + 30 minutes` as a `date-time`. Cloudflare requires literal defaults to match their declared format even when the OpenAPI version does not require it. If the server computes a timestamp relative to the request, explain that behavior in `description` and omit `default`.
 
 For OpenAPI 3 documents, `forge/recommended` warns when a default has an invalid format (`forge/valid-schema-default-formats`) and reports type, enum and nullability mismatches as errors (`forge/valid-schema-defaults`). Loading the plugin alone does not enable either rule.
 
-The format rule checks string and numeric defaults using the same [ajv-formats](https://ajv.js.org/packages/ajv-formats.html) validators as Redocly's example checks. It skips unknown formats, nulls and defaults of the wrong type. The rule checks `format` and `default` on the same schema object. If `default` is on the outer schema and only an `allOf` member declares `format`, the rule does not check that default.
+The format rule checks string and numeric defaults using the same [ajv-formats](https://ajv.js.org/packages/ajv-formats.html) validators as Redocly's example checks. It skips unknown formats, nulls and defaults of the wrong type. It also skips `format: regex` because validating that format would compile a pattern supplied by the document. The rule checks `format` and `default` on the same schema object. If `default` is on the outer schema and only an `allOf` member declares `format`, the rule does not check that default.
 
 To disable format warnings without changing type checks, override the format rule in `redocly.yaml`. Use `error` instead of `off` to treat invalid formats as errors.
 
@@ -126,7 +126,7 @@ This plugin runs inside the Redocly CLI on CI runners that may hold deploy crede
 - No filesystem writes. The plugin never calls `fs.write*`, never creates or modifies files.
 - No shell execution. The plugin never spawns subprocesses.
 - No dynamic code evaluation. No `eval`, `new Function`, `vm.runInNewContext`, or dynamic `import()` of spec-derived paths.
-- No regular expressions compiled from spec-controlled input. All regexes are literals in the plugin's source, so a hostile spec cannot drive ReDoS via a crafted pattern.
+- No regular expressions compiled from spec-controlled input. The plugin uses only fixed patterns from its source and pinned validators.
 
 Future contributions must preserve these properties. A PR that introduces any of the above should be rejected unless it comes with a specific, bounded justification and the README is updated to match.
 

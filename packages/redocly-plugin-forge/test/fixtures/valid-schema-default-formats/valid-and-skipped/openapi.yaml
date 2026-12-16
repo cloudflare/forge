@@ -11,3 +11,6 @@ components:
     Nullable: { type: [string, 'null'], format: email, default: null }
     WrongType: { type: integer, format: email, default: invalid }
     Fraction: { type: integer, format: int32, default: 1.5 }
+    Int32: { type: integer, format: int32, default: 42 }
+    Regex: { type: string, format: regex, default: '[' }
+    InheritedName: { type: string, format: constructor, default: anything }

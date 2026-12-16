@@ -5,3 +5,5 @@ components:
   schemas:
     NoDeclaredType: { format: ipv4, default: 300.1.2.3 }
     FractionalInteger: { type: integer, format: int32, default: 1.5 }
+    FractionalNumber: { type: number, format: int32, default: 1.5 }
+    NullableEmail: { type: [string, 'null'], format: email, default: invalid }
