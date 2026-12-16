@@ -39,7 +39,7 @@ Cloudflare requires literal defaults to match their declared format even when th
 
 For OpenAPI 3 documents, `forge/recommended` warns when a default has an invalid format (`forge/valid-schema-default-formats`) and reports type, enum and nullability mismatches as errors (`forge/valid-schema-defaults`). Loading the plugin alone does not enable either rule.
 
-The format rule checks string and numeric defaults using the same [ajv-formats](https://ajv.js.org/packages/ajv-formats.html) validators as Redocly's example checks. It skips unknown formats, nulls and defaults of the wrong type.
+The format rule checks string and numeric defaults using the same [ajv-formats](https://ajv.js.org/packages/ajv-formats.html) validators as Redocly's example checks. It skips unknown formats, nulls and defaults of the wrong type. The rule checks `format` and `default` on the same schema object. If `default` is on the outer schema and only an `allOf` member declares `format`, the rule does not check that default.
 
 To disable format warnings without changing type checks, override the format rule in `redocly.yaml`. Use `error` instead of `off` to treat invalid formats as errors.
 

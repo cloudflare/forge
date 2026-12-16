@@ -1,0 +1,14 @@
+[
+  {
+    "ruleId": "forge/valid-schema-defaults",
+    "severity": "error",
+    "message": "Default value '1.5' is not an integer.",
+    "location": "openapi.yaml#/components/schemas/FractionalInteger/default"
+  },
+  {
+    "ruleId": "forge/valid-schema-default-formats",
+    "severity": "warn",
+    "message": "Default value does not match format 'ipv4'.",
+    "location": "openapi.yaml#/components/schemas/NoDeclaredType/default"
+  }
+]

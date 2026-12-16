@@ -1,0 +1,7 @@
+openapi: 3.1.0
+info: { title: Example, version: '1' }
+paths: {}
+components:
+  schemas:
+    NoDeclaredType: { format: ipv4, default: 300.1.2.3 }
+    FractionalInteger: { type: integer, format: int32, default: 1.5 }
