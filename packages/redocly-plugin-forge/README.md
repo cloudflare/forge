@@ -37,15 +37,18 @@ The plugin exposes one config, `forge/recommended`: every plugin rule except tho
 
 Cloudflare requires literal defaults to match their declared format even when the OpenAPI version does not require it. For example, `Now + 30 minutes` is not an RFC 3339 `date-time`. If the server computes a timestamp relative to the request, explain that behavior in `description` and omit `default`.
 
-On OpenAPI 3 documents, enable format checks independently of type, enum and nullability checks:
+For OpenAPI 3 documents, `forge/recommended` warns when a default has an invalid format (`forge/valid-schema-default-formats`) and reports type, enum and nullability mismatches as errors (`forge/valid-schema-defaults`). Loading the plugin alone does not enable either rule.
+
+The format rule checks string and numeric defaults using the same [ajv-formats](https://ajv.js.org/packages/ajv-formats.html) validators as Redocly's example checks. It skips unknown formats, nulls and defaults of the wrong type.
+
+To disable format warnings without changing type checks, override the format rule in `redocly.yaml`. Use `error` instead of `off` to treat invalid formats as errors.
 
 ```yaml
+extends:
+  - forge/recommended
 rules:
-  forge/valid-schema-defaults: error
-  forge/valid-schema-default-formats: warn
+  forge/valid-schema-default-formats: off
 ```
-
-`forge/valid-schema-default-formats` is opt-in. It checks string and numeric defaults using the same [ajv-formats](https://ajv.js.org/packages/ajv-formats.html) validators as Redocly's example checks. It skips unknown formats, nulls and defaults of the wrong type. Set it to `off` to keep only the type, enum and nullability checks.
 
 ### Identifier collisions
 

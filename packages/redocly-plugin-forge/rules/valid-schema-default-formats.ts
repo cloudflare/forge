@@ -16,7 +16,6 @@ export const validSchemaDefaultFormats: RuleDefinition = {
   name: 'valid-schema-default-formats',
   sourceRules: [],
   severity: 'warn',
-  recommended: false,
   description: 'Schema defaults must match recognized formats.',
   rule: () => ({
     Schema(schema: AnyNode, ctx: UserContext) {

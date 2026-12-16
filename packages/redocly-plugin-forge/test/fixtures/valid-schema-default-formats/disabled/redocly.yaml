@@ -1,3 +1,4 @@
+extends:
+  - forge/recommended
 rules:
-  forge/valid-schema-defaults: error
   forge/valid-schema-default-formats: off

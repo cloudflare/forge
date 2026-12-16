@@ -1,3 +1,2 @@
-rules:
-  forge/valid-schema-defaults: error
-  forge/valid-schema-default-formats: warn
+extends:
+  - forge/recommended
