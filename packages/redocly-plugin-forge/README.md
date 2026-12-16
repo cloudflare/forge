@@ -2,7 +2,7 @@
 
 A [Redocly](https://redocly.com/docs/cli/) plugin that catches a dozen common OpenAPI mistakes on any spec: name collisions after case-folding, GET requests with bodies, schemas whose `default` doesn't match their declared type, boolean extensions with non-boolean values, invalid `required` keys, exploded form-data parameters that aren't arrays, multipart bodies composed with `allOf`, and more.
 
-Twenty rules total. All are OAS-native (OpenAPI 2 and 3) except for a small set that additionally validate `x-forge-*` extensions used by [Cloudflare Forge](https://github.com/cloudflare/forge); those fast-path to no-ops on specs that don't use the extensions, so they're free to leave enabled.
+Twenty-one rules total. All are OAS-native (OpenAPI 2 and 3) except for a small set that additionally validate `x-forge-*` extensions used by [Cloudflare Forge](https://github.com/cloudflare/forge); those fast-path to no-ops on specs that don't use the extensions, so they're free to leave enabled.
 
 Started life as a port of [`dimitropoulos/redocly-plugin-fern`](https://github.com/dimitropoulos/redocly-plugin-fern) with the Fern-specific gating removed. See [`FUTURE.md`](./FUTURE.md) for rules we've considered but not shipped yet.
 
@@ -31,7 +31,21 @@ rules:
   forge/no-complex-query-params: off
 ```
 
-The plugin exposes one config, `forge/recommended`: every plugin rule at its declared severity, plus the subset of built-in Redocly rules this plugin relies on. Every rule is named `forge/<rule-name>`.
+The plugin exposes one config, `forge/recommended`: every plugin rule except those marked opt-in, at its declared severity, plus the subset of built-in Redocly rules this plugin relies on. Every rule is named `forge/<rule-name>`.
+
+### Schema defaults
+
+Cloudflare requires literal defaults to match their declared format even when the OpenAPI version does not require it. For example, `Now + 30 minutes` is not an RFC 3339 `date-time`. If the server computes a timestamp relative to the request, explain that behavior in `description` and omit `default`.
+
+Enable format checks independently of type, enum and nullability checks:
+
+```yaml
+rules:
+  forge/valid-schema-defaults: error
+  forge/valid-schema-default-formats: warn
+```
+
+`forge/valid-schema-default-formats` is opt-in. It checks string and numeric defaults using the same [ajv-formats](https://ajv.js.org/packages/ajv-formats.html) validators as Redocly's example checks. It skips unknown formats, nulls and defaults of the wrong type. Set it to `off` to keep only the type, enum and nullability checks.
 
 ### Identifier collisions
 
