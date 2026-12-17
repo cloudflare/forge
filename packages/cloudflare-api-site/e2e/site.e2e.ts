@@ -220,12 +220,17 @@ test("the home's later parts keep the page header, without the hero or the home'
   await expect(page.locator('main > [aria-hidden="true"]')).toHaveCount(0);
 });
 
-test('a product with commands lists its Developer Tooling group', async ({ page }) => {
+test('a product with commands lists its CLI commands after its resources', async ({ page }) => {
   await page.goto('/api/d1/');
   const group = page
-    .locator('details[data-nb-nav-group="tags.d1"] > ul > li > details')
-    .filter({ has: page.locator('summary', { hasText: 'Developer Tooling' }) });
+    .locator('details[data-nb-nav-group="tags.d1"] > ul > li:last-child > details')
+    .filter({ has: page.locator('summary', { hasText: 'CLI commands' }) });
   await expect(group.locator('a[href^="/api/tooling/d1/"]').first()).toBeAttached();
+  await page.goto('/api/');
+  const d1 = page.locator('details[data-nb-nav-group="tags.d1"]');
+  await expect(d1.locator('> ul > li')).toHaveCount(1);
+  await d1.locator('> summary').click();
+  await expect(d1.locator('> ul > li:last-child > details > summary')).toHaveText('CLI commands');
 });
 
 test('operation page renders the operation, its samples, its response example, with no version switcher', async ({
@@ -396,6 +401,13 @@ test('a command page marks itself in the sidebar, its groups open', async ({ pag
     'href',
     '/api/tooling/deploy/',
   );
+});
+
+test('a command page is badged CLI, and the tooling directory is not', async ({ page }) => {
+  await page.goto('/api/tooling/d1/migrations/list/');
+  await expect(page.locator('[data-slot="page-header"] [data-slot="badge"]')).toHaveText('CLI');
+  await page.goto('/api/tooling/');
+  await expect(page.locator('[data-slot="page-header"] [data-slot="badge"]')).toHaveCount(0);
 });
 
 test('command pages have a Markdown version, listed in llms.txt', async ({ page, request }) => {
