@@ -247,6 +247,17 @@ test('operation page renders the operation, its samples, its response example, w
   expect(await groupRow.evaluate((el) => getComputedStyle(el).listStyleType)).toBe('none');
 });
 
+test('the pinned code rail stops above previous/next', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(operation);
+  const card = page.locator('[data-nb-api-coderail]');
+  const bar = page.locator('main [data-slot="pagination-bar"]');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(bar).toBeInViewport();
+  const rail = (await card.boundingBox())!;
+  expect(rail.y + rail.height).toBeLessThanOrEqual((await bar.boundingBox())!.y);
+});
+
 test('code sample picker defaults to the cf CLI and switches samples', async ({ page }) => {
   await page.goto(operation);
   const picker = page.locator('[data-nb-api-coderail] select[data-nb-choice-select]').first();
