@@ -64,7 +64,31 @@ const code = (value: string): string => `<code>${escapeHtml(value)}</code>`;
 const authAnchor = (scheme: string): string =>
   `auth-${scheme.replace(/[^A-Za-z0-9._-]/g, "-")}`;
 
-function toField(a: ApiAuthView, anchor: string): ApiFieldView {
+const SHOWN_PERMISSIONS = 8;
+
+const PERMISSION_LIST = "m-0 inline list-none p-0";
+const MORE = "group/more inline [&[open]::details-content]:inline";
+const MORE_SUMMARY =
+  "inline cursor-pointer list-none whitespace-nowrap text-foreground underline decoration-border-strong underline-offset-3 group-open/more:sr-only [&::-webkit-details-marker]:hidden";
+
+/** Token permissions as a quiet line of names, the first few shown and the rest behind "+N more". */
+function permissionsHtml(names: readonly string[]): string {
+  const items = (list: readonly string[], leading: boolean) =>
+    list
+      .map((name, i) => {
+        const separator = leading || i > 0 ? '<span aria-hidden="true">&nbsp;· </span>' : "";
+        return `<li class="inline">${separator}<span class="whitespace-nowrap">${escapeHtml(name)}</span></li>`;
+      })
+      .join("");
+  const rest = names.slice(SHOWN_PERMISSIONS);
+  const more = rest.length
+    ? `<details class="${MORE}"><summary class="${MORE_SUMMARY}">+${rest.length} more<span class="sr-only"> permissions</span></summary><ul role="list" class="${PERMISSION_LIST}">${items(rest, true)}</ul></details>`
+    : "";
+  const label = names.length === 1 ? "Token permission" : `Token permissions · any one of ${names.length}`;
+  return `<div class="mt-2 flex flex-col gap-1.5"><div class="text-xs">${label}</div><div class="border-y border-border py-2 text-[0.8125rem] leading-[1.7]"><ul role="list" class="${PERMISSION_LIST}">${items(names.slice(0, SHOWN_PERMISSIONS), false)}</ul>${more}</div></div>`;
+}
+
+function toField(a: ApiAuthView, anchor: string, permissions?: readonly string[]): ApiFieldView {
   const example = authExample(a);
   // Built as HTML here rather than rendered from Markdown: this file runs where
   // the page renders, which on a request-rendered site is the server bundle.
@@ -73,6 +97,7 @@ function toField(a: ApiAuthView, anchor: string): ApiFieldView {
     a.scopes.length > 0 ? `Scopes: ${a.scopes.map(code).join(", ")}` : "",
   ].filter(Boolean);
   const paragraphs = [parts.join(" · "), SCHEME_COPY[a.scheme]?.descriptionHtml ?? ""].filter(Boolean);
+  const list = permissions?.length ? permissionsHtml(permissions) : "";
   return {
     coordinate: `auth:${anchor}`,
     // What the reader sends: a header by its name, any other scheme by its key.
@@ -83,7 +108,7 @@ function toField(a: ApiAuthView, anchor: string): ApiFieldView {
     children: [],
     childCount: 0,
     truncated: false,
-    descriptionHtml: paragraphs.length > 0 ? paragraphs.map((p) => `<p>${p}</p>`).join("") : undefined,
+    descriptionHtml: `${paragraphs.map((p) => `<p>${p}</p>`).join("")}${list}` || undefined,
   };
 }
 
@@ -92,9 +117,10 @@ function toField(a: ApiAuthView, anchor: string): ApiFieldView {
  * every scheme of any one alternative. One alternative is its schemes, each
  * required; several are a union, one option per alternative, so a token, or an
  * email and a key, never reads as three optional headers. An empty alternative
- * makes the whole section optional, and a repeated one is listed once.
+ * makes the whole section optional, and a repeated one is listed once. The API
+ * token lists `tokenPermissions`, any one of which is enough.
  */
-export function authSection(auth: ApiAuthView[][]): { fields: ApiFieldView[]; union?: ApiUnionView; optional: boolean } {
+export function authSection(auth: ApiAuthView[][], tokenPermissions?: readonly string[]): { fields: ApiFieldView[]; union?: ApiUnionView; optional: boolean } {
   const seen = new Set<string>();
   const alternatives: ApiAuthView[][] = [];
   for (const alt of auth) {
@@ -104,7 +130,8 @@ export function authSection(auth: ApiAuthView[][]): { fields: ApiFieldView[]; un
     alternatives.push(alt);
   }
   const optional = auth.some((alt) => alt.length === 0);
-  const fields = (alt: ApiAuthView[]) => alt.map((a) => toField(a, authAnchor(a.scheme)));
+  const fields = (alt: ApiAuthView[]) =>
+    alt.map((a) => toField(a, authAnchor(a.scheme), a.scheme === "api_token" ? tokenPermissions : undefined));
   if (alternatives.length < 2) return { fields: fields(alternatives[0] ?? []), optional };
   return {
     fields: [],

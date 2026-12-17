@@ -30,6 +30,7 @@ import {
 } from './stainless-snippets.ts';
 import { TERRAFORM_EXTENSION_NAME, type TerraformOperationData, terraformOperationDataSchema } from './terraform.ts';
 import { cloudflareTerraformExtension } from './terraform-extension.ts';
+import { TOKEN_PERMISSIONS_EXTENSION, TOKEN_PERMISSIONS_LEAD } from './token-permissions.ts';
 import { parseCloudflareApiVersion } from './version.ts';
 
 export const TERRAFORM_EXTENSION = 'x-cloudflare-terraform';
@@ -60,27 +61,20 @@ function sectionPath(productSlug: string, slugs: string[] = []): string {
   return `/${[MOVED_PRODUCT_SLUGS[productSlug] ?? productSlug, ...slugs].join('/')}/`;
 }
 
-const TOKEN_GROUP_EXTENSION = 'x-api-token-group';
-
-const tokenPermissionsSchema = z
-  .array(z.string().trim().min(1))
-  .min(1)
-  .transform((names) => {
-    const coded = names.map((name) => {
-      const fence = '`'.repeat(Math.max(0, ...(name.match(/`+/g) ?? []).map((run) => run.length)) + 1);
-      return name.includes('`') ? `${fence} ${name} ${fence}` : `${fence}${name}${fence}`;
-    });
-    return `Accepted token permissions (at least one required): ${coded.join(', ')}.`;
-  });
+const tokenPermissionsSchema = z.array(z.string().trim().min(1)).min(1);
 
 /**
- * The API token permissions that can call an operation, any one of which is enough, as a sentence
- * for its description. In the description, it reaches the page, its Markdown and `llms-full.txt`,
- * which don't carry vendor extensions.
+ * The API token permissions that can call an operation, any one of which is enough: the names, which
+ * the page lists, and a sentence for its description, which reaches its Markdown and `llms-full.txt`.
  */
-export function tokenPermissions(groups: unknown): string | undefined {
+export function tokenPermissions(groups: unknown): { names: string[]; sentence: string } | undefined {
   const parsed = tokenPermissionsSchema.safeParse(groups);
-  return parsed.success ? parsed.data : undefined;
+  if (!parsed.success) return undefined;
+  const coded = parsed.data.map((name) => {
+    const fence = '`'.repeat(Math.max(0, ...(name.match(/`+/g) ?? []).map((run) => run.length)) + 1);
+    return name.includes('`') ? `${fence} ${name} ${fence}` : `${fence}${name}${fence}`;
+  });
+  return { names: parsed.data, sentence: `${TOKEN_PERMISSIONS_LEAD} ${coded.join(', ')}.` };
 }
 
 export interface ForgeProduct {
@@ -295,8 +289,11 @@ export function prepareForgeApi(
         terraformOperationDataSchema,
       );
       if (terraform) op[TERRAFORM_EXTENSION] = terraform;
-      const permissions = tokenPermissions(op[TOKEN_GROUP_EXTENSION]);
-      if (permissions) op.description = [op.description, permissions].filter(Boolean).join('\n\n');
+      const permissions = tokenPermissions(op[TOKEN_PERMISSIONS_EXTENSION]);
+      if (permissions) {
+        op[TOKEN_PERMISSIONS_EXTENSION] = permissions.names;
+        op.description = [op.description, permissions.sentence].filter(Boolean).join('\n\n');
+      } else delete op[TOKEN_PERMISSIONS_EXTENSION];
       const snippets = new Map(entry.snippets.map((snippet) => [snippet.targetId, snippet.code]));
       const sdk = sdkSnippets.get(entry.operation.operationId);
       const samples = CLOUDFLARE_TARGETS.flatMap((target) => {
@@ -642,7 +639,12 @@ export function forgeApi(spec: ApiVersionSpec['spec']): ApiSpec {
     sidebar: 'on-demand',
     requireOperationId: true,
     samples: { generate: [] },
-    extensions: ['x-fern-availability', 'x-forge-require-confirmation', TERRAFORM_EXTENSION],
+    extensions: [
+      'x-fern-availability',
+      'x-forge-require-confirmation',
+      TERRAFORM_EXTENSION,
+      TOKEN_PERMISSIONS_EXTENSION,
+    ],
     versions: [
       {
         version: air.wire,

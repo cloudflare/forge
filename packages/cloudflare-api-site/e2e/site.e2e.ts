@@ -263,6 +263,26 @@ test('the pinned code rail stops above previous/next', async ({ page }) => {
   expect(rail.y + rail.height).toBeLessThanOrEqual((await bar.boundingBox())!.y);
 });
 
+test('the API token lists its permissions, folded after eight, and the Markdown keeps them all', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/api/workers/methods/list/');
+  await expect(page.locator('.nb-md-intro')).not.toContainText('Accepted token permissions');
+  const summary = page.locator('main summary', { hasText: /^\+\d+ more permissions$/ });
+  const more = summary.locator('..');
+  await expect(page.locator('main').getByText(/^Token permissions · any one of \d+$/)).toBeVisible();
+  const folded = more.locator('li').last();
+  await expect(folded).toBeHidden();
+  await summary.click();
+  await expect(folded).toBeVisible();
+  await expect(summary).toBeFocused();
+  const name = (await folded.innerText()).replace(/^\W+/, '');
+  const markdown = await (await request.get('/api/workers/methods/list/index.md')).text();
+  expect(markdown).toMatch(/^Accepted token permissions \(at least one required\):.*$/m);
+  expect(markdown).toContain(`\`${name}\``);
+});
+
 test('code sample picker defaults to the cf CLI and switches samples', async ({ page }) => {
   await page.goto(operation);
   const picker = page.locator('[data-nb-api-coderail] select[data-nb-choice-select]').first();
