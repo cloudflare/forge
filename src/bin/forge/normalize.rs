@@ -5,6 +5,7 @@
 mod document;
 mod vendor;
 mod walk;
+mod yaml;
 
 use std::collections::HashSet;
 use std::fs;
@@ -152,8 +153,7 @@ fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
 fn filter(options: &Options, say: Say) -> Result<(), Err> {
     let mut document = Vec::new();
     io::stdin().read_to_end(&mut document)?;
-    let syntax = Syntax::of(&document);
-    print_document(&document, syntax, "stdin", options, say)
+    print_document(&document, None, "stdin", options, say)
 }
 
 /// Prints the document in the file to standard output, rewritten, and leaves
@@ -161,14 +161,14 @@ fn filter(options: &Options, say: Say) -> Result<(), Err> {
 fn print_file(input: &Input, options: &Options, say: Say) -> Result<(), Err> {
     let name = input.shown.display().to_string();
     let document = fs::read(&input.real).map_err(|err| format!("{name}: {err}"))?;
-    let syntax = crate::syntax::of(&input.shown, &document).map_err(|err| format!("{name}: {err}"))?;
-    print_document(&document, syntax, &name, options, say)
+    let syntax = crate::syntax::for_file(&input.shown).map_err(|err| format!("{name}: {err}"))?;
+    print_document(&document, Some(syntax), &name, options, say)
 }
 
 /// Rewrites `document`, written in `syntax` and called `name`, to standard
 /// output.
-fn print_document(document: &[u8], syntax: Syntax, name: &str, options: &Options, say: Say) -> Result<(), Err> {
-    let normalized = normalize(document, syntax, options).map_err(|err| format!("{name}: {err}"))?;
+fn print_document(document: &[u8], syntax: Option<Syntax>, name: &str, options: &Options, say: Say) -> Result<(), Err> {
+    let normalized = normalize(document, syntax, options, say.check).map_err(|err| format!("{name}: {err}"))?;
     if say.check {
         print(name, &normalized.report, say);
         if normalized.report.changed() {
@@ -234,11 +234,9 @@ impl Identity {
 /// found, which is all it does when it is only checking.
 fn rewrite(input: &Input, options: &Options, say: Say) -> Result<Report, Err> {
     let document = fs::read(&input.real)?;
-    let syntax = crate::syntax::of(&input.shown, &document)?;
-    let Normalized { document, report } = normalize(&document, syntax, options)?;
-    if let Some(edited) = &document
-        && !say.check
-    {
+    let syntax = crate::syntax::for_file(&input.shown)?;
+    let Normalized { document, report } = normalize(&document, Some(syntax), options, say.check)?;
+    if let Some(edited) = &document {
         crate::file::replace_in_place(&input.real, edited)?;
     }
     Ok(report)

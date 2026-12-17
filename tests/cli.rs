@@ -401,6 +401,22 @@ fn yes_and_off_are_strings_in_yaml() {
 }
 
 #[test]
+fn normalized_flow_yaml_pipes_into_inspect() {
+    let input = SPEC.replace(r#""x-forge-method-name": "get""#, "x-fern-sdk-method-name: get");
+    let normalized = forge("normalize", &["-"], &input);
+    assert!(
+        normalized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&normalized.stderr)
+    );
+    let output = String::from_utf8(normalized.stdout).unwrap();
+    assert_eq!(output, input.replace("x-fern-sdk-method-name", "x-forge-method-name"));
+    let methods = inspect(&["methods", "-"], &output);
+    assert!(methods.status.success(), "{}", String::from_utf8_lossy(&methods.stderr));
+    assert_eq!(methods.stdout, inspect(&["methods", "-"], SPEC).stdout);
+}
+
+#[test]
 fn inspect_methods_of_a_yaml_document() {
     let out = inspect(&["methods", "-"], SPEC_YAML);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

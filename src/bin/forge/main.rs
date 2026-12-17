@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
-use forge::{Err, Forge, Plugin};
+use forge::{Err, Forge, Plugin, Syntax};
 use strum::{EnumString, VariantNames};
 
 mod capnweb;
@@ -225,18 +225,16 @@ fn run_plugin(plugin: &impl Plugin, spec: &Path, out: &Path) -> Result<(), Err> 
     forge::write(out, plugin.generate(&read(spec)?)?)
 }
 
-/// Reads the document at `path`, or from standard input when `path` is `-`,
-/// in the syntax [`syntax::of`] says it is in.
+/// Reads the document at `path`, detecting its syntax on standard input.
 fn read(path: &Path) -> Result<Forge, Err> {
     let parse = || -> Result<Forge, Err> {
-        let document = if path == Path::new("-") {
+        if path == Path::new("-") {
             let mut document = Vec::new();
             io::stdin().read_to_end(&mut document)?;
-            document
+            Ok(Syntax::parse(&document)?.1)
         } else {
-            fs::read(path)?
-        };
-        syntax::of(path, &document)?.read(&document)
+            syntax::for_file(path)?.read(&fs::read(path)?)
+        }
     };
     parse().map_err(|err| format!("{}: {err}", path.display()).into())
 }

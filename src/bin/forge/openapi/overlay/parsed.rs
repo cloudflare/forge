@@ -1,7 +1,7 @@
 //! Overlay document: parsing, validation, security checks, and the
 //! top-level application driver.
 
-use forge::Err;
+use forge::{Err, Syntax};
 use serde_json::Value;
 
 use super::action::{Action, ActionBody, Fields};
@@ -58,9 +58,13 @@ impl Version {
 }
 
 impl Overlay {
-    pub fn parse(bytes: &[u8], format: super::document::Format) -> Result<Overlay, Err> {
-        let (value, _) = super::document::parse_value(bytes, format, "overlay as ")?;
-        parse_overlay(value)
+    pub fn read_value(bytes: &[u8]) -> Result<Value, Err> {
+        let (_, value) = Syntax::parse(bytes).map_err(|err| format!("could not parse overlay: {err}"))?;
+        Ok(value)
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Overlay, Err> {
+        Self::from_value(Self::read_value(bytes)?)
     }
 
     pub fn from_value(value: Value) -> Result<Overlay, Err> {

@@ -114,6 +114,8 @@ forge normalize --write specs/*.yaml
 forge normalize --check specs/*.yaml
 ```
 
+For YAML, Forge preserves comments, blank lines, and formatting outside edited entries when it can. If it cannot safely apply the edits, for example when the document uses aliases, it rewrites the whole document and drops comments and blank lines.
+
 When `--check` finds keys to rewrite, it exits with status `1` so continuous integration (CI) can enforce normalized documents:
 
 ```text
