@@ -389,33 +389,65 @@ export async function loadFernContent(options: FernContentOptions, context: Fern
  */
 export function fernContentLoader(options: FernContentOptions) {
   let latestContext: FernContentLoaderContext | undefined;
-  let activeBuild: Promise<void> | undefined;
+  let running = false;
   let rebuildRequested = false;
+  let currentWaiters: Array<PromiseWithResolvers<void>> = [];
+  let nextWaiters: Array<PromiseWithResolvers<void>> = [];
   let sourcePaths = new Set<string>();
 
-  const scheduleBuild = async (context: FernContentLoaderContext, initial: boolean): Promise<void> => {
-    latestContext = context;
-    if (activeBuild) {
-      rebuildRequested = true;
-      return activeBuild;
-    }
-    activeBuild = (async () => {
-      do {
-        rebuildRequested = false;
+  const runLoop = async (): Promise<void> => {
+    try {
+      while (true) {
+        const context = latestContext;
+        if (!context) break;
+        const waiters = currentWaiters;
         try {
-          await loadFernContent(options, latestContext ?? context);
+          await loadFernContent(options, context);
+          for (const waiter of waiters) waiter.resolve();
         } catch (error) {
-          if (initial) throw error;
-          const reason = error instanceof Error ? error.message : String(error);
-          (latestContext ?? context).logger.error(`Failed to reload Fern content: ${reason}`);
+          if (waiters.length > 0) {
+            for (const waiter of waiters) waiter.reject(error);
+          } else {
+            const reason = error instanceof Error ? error.message : String(error);
+            context.logger.error(`Failed to reload Fern content: ${reason}`);
+          }
         }
-      } while (rebuildRequested);
-    })().finally(() => {
-      activeBuild = undefined;
-    });
-    return activeBuild;
+        // Check and clear `running` synchronously before returning so a watcher event
+        // cannot land in a post-loop `.finally()` microtask window and be dropped.
+        if (!rebuildRequested) break;
+        rebuildRequested = false;
+        currentWaiters = nextWaiters;
+        nextWaiters = [];
+      }
+    } finally {
+      running = false;
+      currentWaiters = [];
+      nextWaiters = [];
+    }
   };
 
+  const scheduleBuild = (context: FernContentLoaderContext, explicitLoad: boolean): Promise<void> => {
+    latestContext = context;
+    if (running) {
+      rebuildRequested = true;
+      if (!explicitLoad) return Promise.resolve();
+      const waiter = Promise.withResolvers<void>();
+      nextWaiters.push(waiter);
+      return waiter.promise;
+    }
+    running = true;
+    rebuildRequested = false;
+    let promise: Promise<void> = Promise.resolve();
+    if (explicitLoad) {
+      const waiter = Promise.withResolvers<void>();
+      currentWaiters = [waiter];
+      promise = waiter.promise;
+    } else {
+      currentWaiters = [];
+    }
+    void runLoop();
+    return promise;
+  };
   const onSourceChange = (changedPath: string) => {
     if (sourcePaths.has(changedPath) && latestContext) void scheduleBuild(latestContext, false);
   };
