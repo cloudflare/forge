@@ -69,7 +69,7 @@ const SHOWN_PERMISSIONS = 8;
 const PERMISSION_LIST = "m-0 inline list-none p-0";
 const MORE = "group/more inline [&[open]::details-content]:inline";
 const MORE_SUMMARY =
-  "inline cursor-pointer list-none whitespace-nowrap text-foreground underline decoration-border-strong underline-offset-3 group-open/more:sr-only [&::-webkit-details-marker]:hidden";
+  "ms-[0.4em] inline cursor-pointer list-none whitespace-nowrap text-foreground underline decoration-border-strong underline-offset-3 group-open/more:sr-only [&::-webkit-details-marker]:hidden";
 
 /** Token permissions as a quiet line of names, the first few shown and the rest behind "+N more". */
 function permissionsHtml(names: readonly string[]): string {
