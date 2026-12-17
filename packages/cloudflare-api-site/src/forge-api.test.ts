@@ -311,20 +311,8 @@ test('a derived id in a product Nimbus keeps is renamed as the product slug is; 
   );
 });
 
-test("counts each section's endpoints, its resources' included, and maps each operation to its page", () => {
-  const { endpointCounts, operationPages } = prepare();
-  assert.deepEqual(endpointCounts, {
-    '/alpha/': 6,
-    '/alpha/items/': 5,
-    '/alpha/items/notes/': 1,
-    '/alpha/settings/': 1,
-    '/beta/': 8,
-    '/beta/items/': 4,
-    '/beta/zones/': 4,
-    '/tagging/': 2,
-    '/tagging/keys/': 1,
-    '/tagging/values/': 1,
-  });
+test('maps each operation to its page', () => {
+  const { operationPages } = prepare();
   assert.equal(operationPages['GET /alpha/items/{id}/notes'], '/alpha/items/notes/methods/list/');
   assert.equal(operationPages['GET /tags/keys'], '/tagging/keys/methods/list/');
 });

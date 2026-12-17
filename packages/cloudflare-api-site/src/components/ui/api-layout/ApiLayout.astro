@@ -142,7 +142,7 @@ if (versionStatus?.isHidden || homePart) {
           </div>
         )}
         {!page && <slot />}
-        {page && <ApiBody page={page} home={home}>
+        {page && <ApiBody page={page} home={home} version={version}>
           {hasRail && (
             <div slot="sample" data-api-place="rail" data-pagefind-ignore class="mt-8 min-[90rem]:col-start-2 min-[90rem]:row-span-12 min-[90rem]:row-start-1 min-[90rem]:-mt-8 min-[90rem]:self-start min-[90rem]:sticky min-[90rem]:top-(--nb-header-height) min-[90rem]:h-[calc(100vh-var(--nb-header-height))] min-[90rem]:w-(--nb-code-rail-width) min-[90rem]:flex min-[90rem]:flex-col min-[90rem]:overflow-y-auto min-[90rem]:pt-8 min-[90rem]:pe-6 min-[90rem]:pb-8 min-[90rem]:ps-1">
               <ApiCodeRail

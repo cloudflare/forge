@@ -39,9 +39,11 @@ interface Props {
   /** On the API home and its later parts, from `getApiRoute`: the part to
    *  show, and every part. */
   home?: ApiHomeView;
+  /** The page's API version, which a section page reads its resources from. */
+  version?: string | null;
 }
 
-const { page, home } = Astro.props;
+const { page, home, version } = Astro.props;
 // A later part: one part of the API home's list, as a page of its own, so a
 // reader without script can walk the whole list.
 const homeChunk = page.kind === "api" && home && home.part.number > 1 ? home.part : undefined;
@@ -342,7 +344,7 @@ const terraform = page.kind === "operation" ? page.extensions?.["x-cloudflare-te
           <ApiOperationList operations={page.operations} />
         </section>
       )}
-      {page.sections && <ResourceList sections={page.sections} />}
+      {page.sections && <ResourceList page={page} version={version} />}
     </>
   )}
 

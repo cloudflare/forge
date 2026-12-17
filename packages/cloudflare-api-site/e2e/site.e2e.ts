@@ -354,7 +354,7 @@ test('a link to a Terraform heading lands on it', async ({ page }) => {
   await expect(page.locator('#terraform-1')).toBeInViewport();
 });
 
-test('a resource page lists its endpoints, then its child resources', async ({ page }) => {
+test("a resource page lists its endpoints, then its child resources' endpoints", async ({ page }) => {
   await page.goto('/api/zero-trust/devices/');
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     'content',
@@ -363,9 +363,18 @@ test('a resource page lists its endpoints, then its child resources', async ({ p
   const headings = page.locator('main h2');
   await expect(headings.nth(0)).toHaveText(/^Endpoints\s*5 endpoints$/);
   await expect(headings.nth(1)).toHaveText(/^Resources\s*\d+ resources$/);
-  await expect(page.locator('main a[href="/api/zero-trust/devices/ip-profiles/"]')).toHaveText(
-    /^IP Profiles\s*\d+\s*endpoints?$/,
+  const resource = page.locator('main h3', { has: page.locator('a[href="/api/zero-trust/devices/ip-profiles/"]') });
+  await expect(resource).toHaveText(/^IP Profiles\s*5 endpoints$/);
+  await expect(page.locator('main a[href="/api/zero-trust/devices/ip-profiles/methods/list/"]')).toContainText(
+    'List IP profiles',
   );
+});
+
+test("a resource with no endpoints of its own lists its resources' endpoints", async ({ page }) => {
+  await page.goto('/api/workers/legacy/');
+  await expect(page.locator('main h2')).toHaveText([/^Resources/]);
+  await expect(page.locator('main [data-slot="api-operation-row"]').first()).toBeVisible();
+  await expect(page.locator('main a[href="/api/workers/legacy/scripts/subdomain/"]')).toBeVisible();
 });
 
 test('a resource marks its deprecated endpoints', async ({ page }) => {
