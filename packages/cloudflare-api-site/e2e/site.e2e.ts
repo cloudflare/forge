@@ -439,6 +439,22 @@ test('a command page is badged CLI, and the tooling directory is not', async ({ 
   await expect(page.locator('[data-slot="page-header"] [data-slot="badge"]')).toHaveCount(0);
 });
 
+test('a long command stays on one line and scrolls sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/api/tooling/d1/migrations/list/');
+  const command = page.locator('code.command-line');
+  const { height, scrollWidth, clientWidth } = await command.evaluate((el) => ({
+    height: el.getBoundingClientRect().height,
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(Math.round(height)).toBe(42);
+  expect(scrollWidth).toBeGreaterThan(clientWidth);
+  await command.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => command.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+});
+
 test('command pages have a Markdown version, listed in llms.txt', async ({ page, request }) => {
   await page.goto('/api/tooling/d1/migrations/list/');
   await expect(page.getByRole('link', { name: 'View as Markdown' })).toHaveAttribute(
