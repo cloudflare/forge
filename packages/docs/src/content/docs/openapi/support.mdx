@@ -108,6 +108,7 @@ The following table lists JSON Schema and OpenAPI schema keywords:
 | `title`, `description` | Read. |
 | `default` | Read as written, unchecked. |
 | `deprecated`, `readOnly` | Read. |
+| `writeOnly` | The Rust model records `true` on properties, including through `$ref` and `allOf`. Other values count as false. |
 | `writeOnly` | Ignored. |
 | `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `uniqueItems` | Ignored. |
 | `example`, `examples`, `xml`, `externalDocs` | Ignored. |

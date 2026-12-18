@@ -91,6 +91,7 @@ The following table lists the members of each `Field`:
 | `description` | The property's description (following `$ref`), never its `title`. |
 | `is_deprecated` | The `deprecated` flag. |
 | `is_read_only` | The `readOnly` flag (set by the server, not sent by clients). |
+| `is_write_only` | The `writeOnly` flag (sent by clients, not returned by the server). Available in Rust. |
 | `is_sensitive` | The `x-forge-sensitive` flag for secrets such as passwords or tokens. |
 | `default` | The schema's `default` value as written, unchecked. |
 | `extensions` | Unread `x-` keys on the property schema and on schemas read in place with it. |

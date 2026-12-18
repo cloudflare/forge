@@ -422,6 +422,8 @@ pub(super) struct SchemaObject {
     /// `readOnly`: the value appears in responses, and a client should not
     /// send it.
     pub(super) read_only: bool,
+    /// `writeOnly`: the client sends this property but does not receive it.
+    pub(super) write_only: bool,
     /// Whether the schema is marked `x-forge-sensitive: true`: the value is a
     /// secret, such as a password or a token.
     pub(super) sensitive: bool,
@@ -1738,6 +1740,7 @@ keys! {
         Default = "default",
         Deprecated = "deprecated",
         ReadOnly = "readOnly",
+        WriteOnly = "writeOnly",
         Sensitive = "x-forge-sensitive",
         ModelName = "x-forge-model-name",
         FieldName = "x-forge-property-name",
@@ -1796,6 +1799,11 @@ impl ReadObject for SchemaObject {
                 SchemaKey::Default => schema.default = Some(doc.add(map.next_value::<Json>()?)),
                 SchemaKey::Deprecated => schema.deprecated = map.next_value()?,
                 SchemaKey::ReadOnly => schema.read_only = map.next_value()?,
+                SchemaKey::WriteOnly => {
+                    // This annotation was previously ignored. Keep accepting
+                    // non-boolean values without treating them as true.
+                    schema.write_only = matches!(map.next_value_seed(seed::<Literal>(doc))?, Literal::Boolean(true));
+                }
                 SchemaKey::Sensitive => schema.sensitive = map.next_value()?,
                 SchemaKey::ModelName => schema.model_name = map.next_value_seed(seed::<ReadStr>(doc))?,
                 SchemaKey::FieldName => schema.field_name = map.next_value_seed(seed::<ReadStr>(doc))?,
