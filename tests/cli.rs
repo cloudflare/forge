@@ -433,6 +433,7 @@ paths:
           multipart/form-data:
             schema:
               type: object
+              required: [partName]
               properties:
                 partName: {type: string}
       responses: {'200': {description: ok}}
@@ -453,8 +454,68 @@ paths:
         methods[1]["flags"],
         serde_json::json!([
             {"name": "scope", "required": true, "positional": false},
-            {"name": "part-name", "required": false, "positional": false}
+            {"name": "part-name", "required": true, "positional": false}
         ])
+    );
+}
+
+#[test]
+fn inspect_methods_requires_only_inputs_shared_by_body_representations() {
+    let spec = r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items:
+    post:
+      operationId: create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, text, title]
+              properties:
+                id: {type: integer}
+                text: {type: string}
+                title: {type: string}
+          multipart/form-data:
+            schema:
+              type: object
+              required: [id, file]
+              properties:
+                id: {type: integer}
+                title: {type: string}
+                file: {type: string, format: binary}
+      responses: {'200': {description: ok}}
+    put:
+      operationId: replace
+      requestBody:
+        content:
+          application/json:
+            schema: {type: string}
+          application/vnd.item+json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+      responses: {'200': {description: ok}}
+"#;
+    let out = inspect(&["methods", "-"], spec);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        methods[0]["flags"],
+        serde_json::json!([
+            {"name": "id", "required": true, "positional": false},
+            {"name": "text", "required": false, "positional": false},
+            {"name": "title", "required": false, "positional": false},
+            {"name": "file", "required": false, "positional": false}
+        ])
+    );
+    assert_eq!(
+        methods[1]["flags"],
+        serde_json::json!([{"name": "name", "required": false, "positional": false}])
     );
 }
 

@@ -92,12 +92,16 @@ pub(super) fn of(method: Method<'_>) -> Vec<Flag> {
     }
     if let Some(body) = method.body() {
         let mut inputs = Vec::new();
-        if let Some(json) = body.json() {
-            inputs = body_flags(json.ty(), "", "", &overrides, &mut Vec::new());
-        }
-        for part in body.contents().filter(|c| c.media_type() == "multipart/form-data") {
-            let fields = body_flags(part.ty(), "", "", &overrides, &mut Vec::new());
-            merge(&mut inputs, fields, false);
+        // Start with Forge's preferred JSON representation, even when
+        // it has no fields. Each subsequent media type is an alternative.
+        let json = body.json();
+        let alternatives = body.contents().filter(|c| {
+            (c.is_json() && Some(c.media_type()) != json.map(|j| j.media_type()))
+                || c.media_type() == "multipart/form-data"
+        });
+        for (index, content) in json.into_iter().chain(alternatives).enumerate() {
+            let fields = body_flags(content.ty(), "", "", &overrides, &mut Vec::new());
+            merge(&mut inputs, fields, index > 0);
         }
         for input in inputs {
             push_input(&mut flags, input);
