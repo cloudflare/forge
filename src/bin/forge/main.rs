@@ -31,6 +31,7 @@ use strum::{EnumString, VariantNames};
 mod capnweb;
 mod file;
 mod inspect;
+mod json;
 mod log;
 mod mcp;
 mod normalize;

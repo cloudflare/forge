@@ -1,12 +1,15 @@
 //! `forge inspect`, which prints what forge reads in a document.
 
-mod flags;
+mod inputs;
 
 use std::io::{self, Write};
 use std::path::PathBuf;
 
 use forge::{Err, Forge, Method, Name};
+use serde::Serializer;
 use serde_json::{Value, json};
+
+use inputs::{Inputs, extensions};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -21,7 +24,7 @@ enum Command {
     ///
     /// Each method has its group path and name, in kebab-case, as forge
     /// resolves them from x-forge-group-name, x-forge-method-name and the
-    /// operationId, with its HTTP method, path and input flags.
+    /// operationId, with its HTTP method, path and resolved input types.
     /// Run `forge normalize` first for other tools' extensions.
     Methods(Spec),
 }
@@ -35,33 +38,35 @@ struct Spec {
 
 pub fn run(args: Args) -> Result<(), Err> {
     match args.command {
-        Command::Methods(Spec { spec }) => print(&methods(&super::read(&spec)?)),
+        Command::Methods(Spec { spec }) => print(&super::read(&spec)?),
     }
 }
 
-/// Prints `value` to standard output.
-fn print(value: &Value) -> Result<(), Err> {
-    let mut out = io::stdout().lock();
-    serde_json::to_writer_pretty(&mut out, value)?;
+/// Write one method at a time, in group order and by name within a group.
+fn print(forge: &Forge) -> Result<(), Err> {
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    let methods = forge.groups().flat_map(|group| group.methods()).map(method);
+    serde_json::Serializer::new(&mut out).collect_seq(methods)?;
     writeln!(out)?;
+    out.flush()?;
     Ok(())
 }
 
-/// Returns every method of `forge` as JSON, in the order of
-/// [`Forge::groups`], and by name within a group.
-fn methods(forge: &Forge) -> Value {
-    forge.groups().flat_map(|group| group.methods()).map(method).collect()
-}
-
 fn method(method: Method<'_>) -> Value {
-    json!({
+    let mut inputs = Inputs::new(method);
+    let mut entry = json!({
         "group": method.group().path().map(Name::kebab).collect::<Vec<_>>(),
         "name": method.name().kebab(),
         "method": method.http_method().as_str(),
         "path": method.path(),
-        "flags": flags::of(method),
         "hidden": method.is_hidden(),
         "deprecated": method.is_deprecated(),
         "availability": method.availability().map(|availability| availability.as_str()),
-    })
+        "extensions": extensions(method.extensions()),
+    });
+    entry["request"] = method.request().map_or(Value::Null, |ty| inputs.ty(ty));
+    entry["headers"] = method.headers().map_or(Value::Null, |object| inputs.object(object));
+    entry["body"] = method.body().map_or(Value::Null, |body| inputs.body(body));
+    entry["models"] = inputs.models();
+    entry
 }

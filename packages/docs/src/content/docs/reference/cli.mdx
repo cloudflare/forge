@@ -155,7 +155,7 @@ Overlay resolution never performs network requests. `extends` and `$self` accept
 
 ## forge inspect methods
 
-Prints all methods produced by a document as a JSON array. Each entry includes the kebab-case group path and method name derived from `x-forge-group-name`, `x-forge-method-name`, and `operationId`, along with the HTTP method, path, input flags, and metadata.
+Prints all methods produced by a document as a JSON array. Each entry includes the kebab-case group path and method name derived from `x-forge-group-name`, `x-forge-method-name`, and `operationId`, along with the HTTP method, path, resolved input types, and metadata.
 
 Command syntax:
 
@@ -176,7 +176,7 @@ forge inspect methods openapi.yaml
 forge normalize openapi.yaml | forge inspect methods -
 ```
 
-Example JSON output:
+Example output, formatted for readability:
 
 ```json
 [
@@ -188,39 +188,65 @@ Example JSON output:
     "name": "list",
     "method": "GET",
     "path": "/zones/{zone_id}/dns_records",
-    "flags": [
-      {
-        "name": "zone-id",
-        "required": true,
-        "positional": false
-      }
-    ],
     "hidden": false,
     "deprecated": false,
-    "availability": null
+    "availability": null,
+    "extensions": [],
+    "request": {
+      "kind": "object",
+      "fields": [
+        {
+          "wireName": "zone_id",
+          "name": "zone-id",
+          "required": true,
+          "description": "",
+          "deprecated": false,
+          "readOnly": false,
+          "writeOnly": false,
+          "sensitive": false,
+          "extensions": [],
+          "type": {
+            "kind": "scalar",
+            "scalar": "string"
+          },
+          "location": "path"
+        }
+      ]
+    },
+    "headers": null,
+    "body": null,
+    "models": {}
   }
 ]
 ```
 
 Methods appear in depth-first group order starting from the root, sorted by name within each group. `availability` comes from `x-forge-availability`, or is `null` if unset. Documents with validation errors exit with status `1`, matching `forge generate`.
 
-### Input flags
+### Method inputs
 
-Every method includes a `flags` array, even when empty. Forge lists path parameters in template order, then query parameters, headers, and writable JSON and multipart form fields. If a body field and a parameter share a name without a `flagName` override, Forge lists the parameter once and keeps its requiredness and position. Filter by `positional` without sorting to preserve argument order.
+Each method includes the following fields from the [request model](/concepts/requests-and-responses/):
 
 | Field | Description |
 | --- | --- |
-| `name` | Kebab-case name without leading hyphens. Forge joins nested JSON field names with hyphens and respects `x-forge-property-name`. |
-| `required` | Whether the input is required. A required field under an optional object is optional. In a union, only fields required in every non-null variant are required. If a method accepts both JSON and multipart form data, only fields required in both are required. |
-| `positional` | Whether the input takes a positional slot. By default, only the last path parameter is positional, except for `list` and names starting with `bulk`. |
+| `request` | The combined request type, or `null`. Path and query fields carry a `location` of `path` or `query`. Query fields also include `exploded`. |
+| `headers` | An object type with one field per header parameter, or `null`. |
+| `body` | The request body's `required`, `description`, `extensions`, `json`, and `contents`, or `null` if the method has no body. Each entry in `contents` includes `mediaType`, `description`, `extensions`, and `type`. The `json` field names the preferred JSON media type, or is `null`. |
+| `models` | The input models this method references, keyed by schema name. Each entry includes `name`, `group`, `description`, `deprecated`, `extensions`, and `type`. |
+| `extensions` | An ordered array of `[name, value]` pairs. Forge passes through extensions such as `x-forge-params` without interpreting them. The same key can occur more than once, nearest first. |
 
-Forge lowercases header names before splitting them into words, so `X-FooBar` becomes `x-foobar`. A distinct `x-forge-parameter-name` takes precedence.
+Object fields include the original `wireName`, resolved kebab-case `name`, `type`, `description`, `required`, `deprecated`, `readOnly`, `writeOnly`, `sensitive`, and `extensions`. Forge omits `default` when absent and preserves an explicit `null`.
 
-Forge selects `application/json` when present, otherwise the first JSON media type in media type order. For `multipart/form-data`, each writable part contributes one flag based on its wire name, even when the part holds an object.
+Use `kind` to identify each [type](/concepts/types/):
 
-The operation's `x-forge-params` can override `flagName` by wire name, such as `settings.ttl` for a nested field. Path and query parameters support `hidden` and `required`. A path parameter with a non-null `default` is optional and takes no positional slot. Body fields support `required`. Use `positional` on path parameters or top-level JSON fields such as strings and numbers. Query parameters, headers, and multipart parts remain named flags.
-
-Forge reports document inputs. A CLI plugin can supply values from global options, add upload flags, or replace a command. Inspecting a document does not run the plugin or reflect those changes.
+| Kind | Type information |
+| --- | --- |
+| `scalar` | `scalar` names the primitive. Numeric scalars also have a `number` format. |
+| `enum` | `values` lists the allowed literals. |
+| `array` | `elem` is the element type. `minItems` and `maxItems` appear when set. |
+| `object` | `fields` lists fields in model order. `extra` gives the type of additional properties when allowed. |
+| `intersection` | `members` lists the types that apply together. |
+| `union` | `members` lists the alternatives and `exclusive` indicates whether they are mutually exclusive. An optional `discriminator` includes `wireName`, `name`, `cases` as `[value, type]` pairs, and a `default` model key when set. |
+| `model` | Look up `model` in this method's `models`. Each schema appears once, even when it refers to itself. |
 
 ## forge-plugin
 
