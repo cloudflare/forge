@@ -26,10 +26,6 @@ enum Command {
 
 #[derive(clap::Args)]
 struct Spec {
-    /// Include parameter names, requiredness and explicit positional settings.
-    #[arg(long)]
-    parameters: bool,
-
     /// The OpenAPI document, in YAML or JSON, or - to read it from standard
     /// input.
     spec: PathBuf,
@@ -37,7 +33,7 @@ struct Spec {
 
 pub fn run(args: Args) -> Result<(), Err> {
     match args.command {
-        Command::Methods(Spec { spec, parameters }) => print(&methods(&super::read(&spec)?, parameters)),
+        Command::Methods(Spec { spec }) => print(&methods(&super::read(&spec)?)),
     }
 }
 
@@ -51,18 +47,8 @@ fn print(value: &Value) -> Result<(), Err> {
 
 /// Returns every method of `forge` as JSON, in the order of
 /// [`Forge::groups`], and by name within a group.
-fn methods(forge: &Forge, include_parameters: bool) -> Value {
-    forge
-        .groups()
-        .flat_map(|group| group.methods())
-        .map(|m| {
-            let mut entry = method(m);
-            if include_parameters {
-                entry["parameters"] = parameters(m).map_or(Value::Null, Value::Array);
-            }
-            entry
-        })
-        .collect()
+fn methods(forge: &Forge) -> Value {
+    forge.groups().flat_map(|group| group.methods()).map(method).collect()
 }
 
 fn method(method: Method<'_>) -> Value {
@@ -71,6 +57,7 @@ fn method(method: Method<'_>) -> Value {
         "name": method.name().kebab(),
         "method": method.http_method().as_str(),
         "path": method.path(),
+        "parameters": parameters(method).map_or(Value::Null, Value::Array),
         "hidden": method.is_hidden(),
         "deprecated": method.is_deprecated(),
         "availability": method.availability().map(|availability| availability.as_str()),

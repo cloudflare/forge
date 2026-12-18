@@ -266,6 +266,7 @@ fn inspect_methods() {
                 "name": "get-user",
                 "method": "GET",
                 "path": "/user",
+                "parameters": [],
                 "hidden": false,
                 "deprecated": false,
                 "availability": null
@@ -275,6 +276,7 @@ fn inspect_methods() {
                 "name": "create",
                 "method": "POST",
                 "path": "/zones/{zone_id}/dns_records",
+                "parameters": [{"name": "zone-id", "required": true}],
                 "hidden": true,
                 "deprecated": true,
                 "availability": null
@@ -284,6 +286,7 @@ fn inspect_methods() {
                 "name": "list-records",
                 "method": "GET",
                 "path": "/zones/{zone_id}/dns_records",
+                "parameters": [{"name": "zone-id", "required": true}],
                 "hidden": false,
                 "deprecated": false,
                 "availability": "beta"
@@ -334,7 +337,7 @@ components:
             size: {type: integer, x-forge-property-name: maxSize}
         children: {type: array, items: {$ref: '#/components/schemas/Item'}}
 "#;
-    let out = inspect(&["methods", "--parameters", "-"], spec);
+    let out = inspect(&["methods", "-"], spec);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(
@@ -381,7 +384,7 @@ components:
       properties:
         next: {$ref: '#/components/schemas/Node'}
 "#;
-    let out = inspect(&["methods", "--parameters", "-"], spec);
+    let out = inspect(&["methods", "-"], spec);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let methods: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
     let lists: Vec<_> = methods.iter().map(|m| m.get("parameters").unwrap()).collect();

@@ -160,28 +160,27 @@ List methods as a JSON array. Forge resolves group and method names in kebab-cas
 Command syntax:
 
 ```text
-forge inspect methods [--parameters] <SPEC>
+forge inspect methods <SPEC>
 ```
 
-Arguments and options:
+The following table lists the argument for `forge inspect methods`:
 
-| Argument or option | Description |
+| Argument | Description |
 | --- | --- |
 | `<SPEC>` | Path to the OpenAPI document (YAML or JSON), or `-` to read from standard input. |
-| `--parameters` | Add a `parameters` array to each method. |
 
 Because `forge inspect methods` reads only native Forge extensions, normalize third-party extensions first:
 
 ```sh
 forge inspect methods openapi.yaml
-forge normalize openapi.yaml | forge inspect methods --parameters -
+forge normalize openapi.yaml | forge inspect methods -
 ```
 
-With `--parameters`, Forge lists path parameters in template order, then query parameters, headers, and writable body fields. Each entry includes a kebab-case `name` and a `required` boolean. Forge includes `positional` only when `x-forge-params` explicitly sets it on an eligible path parameter or top-level JSON field.
+Each method includes a `parameters` array listing path parameters in template order, then query parameters, headers, and writable body fields. Each entry includes a kebab-case `name` and a `required` boolean. Forge includes `positional` only when `x-forge-params` explicitly sets it on an eligible path parameter or top-level JSON field.
 
 An empty array means the method has no parameters. If Forge cannot determine a complete list, it returns `null` for that method. Examples include conflicting names, invalid overrides, and recursive object fields.
 
-Example output with `--parameters`:
+Example JSON output:
 
 ```json
 [
@@ -193,15 +192,15 @@ Example output with `--parameters`:
     "name": "list",
     "method": "GET",
     "path": "/zones/{zone_id}/dns_records",
-    "hidden": false,
-    "deprecated": false,
-    "availability": null,
     "parameters": [
       {
         "name": "zone-id",
         "required": true
       }
-    ]
+    ],
+    "hidden": false,
+    "deprecated": false,
+    "availability": null
   }
 ]
 ```
