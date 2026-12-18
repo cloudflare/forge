@@ -46,7 +46,7 @@ pub fn run(args: Args) -> Result<(), Err> {
 fn print(forge: &Forge) -> Result<(), Err> {
     let mut out = io::BufWriter::new(io::stdout().lock());
     let methods = forge.groups().flat_map(|group| group.methods()).map(method);
-    serde_json::Serializer::new(&mut out).collect_seq(methods)?;
+    serde_json::Serializer::pretty(&mut out).collect_seq(methods)?;
     writeln!(out)?;
     out.flush()?;
     Ok(())

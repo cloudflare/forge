@@ -258,6 +258,9 @@ fn inspect_methods() {
     let out = inspect(&["methods", "-"], spec);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let mut pretty = serde_json::to_vec_pretty(&methods).unwrap();
+    pretty.push(b'\n');
+    assert_eq!(out.stdout, pretty);
     let request = serde_json::json!({
         "kind": "object",
         "fields": [{
