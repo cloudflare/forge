@@ -93,7 +93,6 @@ impl<'f> Inputs<'f> {
             "description": field.description(),
             "deprecated": field.is_deprecated(),
             "readOnly": field.is_read_only(),
-            "writeOnly": field.is_write_only(),
             "sensitive": field.is_sensitive(),
             "extensions": extensions(field.extensions()),
         });

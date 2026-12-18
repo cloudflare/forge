@@ -267,7 +267,7 @@ fn inspect_methods() {
             "wireName": "zone_id", "name": "zone-id", "location": "path",
             "type": {"kind": "scalar", "scalar": "string"},
             "required": true, "deprecated": false, "description": "",
-            "readOnly": false, "writeOnly": false, "sensitive": false, "extensions": []
+            "readOnly": false, "sensitive": false, "extensions": []
         }]
     });
     assert_eq!(
@@ -361,7 +361,6 @@ components:
           type: string
           x-forge-property-name: label
           default: null
-          writeOnly: true
           x-forge-sensitive: true
         id: {type: integer, readOnly: true}
         next: {$ref: '#/components/schemas/Item'}
@@ -391,7 +390,7 @@ components:
             "wireName": "limit", "name": "limit", "location": "query", "exploded": false,
             "type": {"kind": "scalar", "scalar": "number", "number": "int"},
             "required": true, "deprecated": true, "description": "Maximum", "default": 0,
-            "readOnly": false, "writeOnly": false, "sensitive": false,
+            "readOnly": false, "sensitive": false,
             "extensions": [["x-note", "parameter"], ["x-note", "schema"]]
         })
     );
@@ -418,7 +417,6 @@ components:
     let fields = &model["type"]["fields"];
     assert_eq!(fields[0]["name"], "label");
     assert_eq!(fields[0]["wireName"], "display_name");
-    assert_eq!(fields[0]["writeOnly"], true);
     assert_eq!(fields[0]["sensitive"], true);
     assert!(fields[0].get("default").unwrap().is_null());
     assert!(fields[1].get("default").is_none());

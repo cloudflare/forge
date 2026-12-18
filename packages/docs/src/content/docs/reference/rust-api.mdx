@@ -190,8 +190,6 @@ impl<'f> Field<'f> {
     pub fn description(self) -> &'f str;
     pub fn is_deprecated(self) -> bool;
     pub fn is_read_only(self) -> bool;
-    /// Reports whether the schema marks the property `writeOnly`.
-    pub fn is_write_only(self) -> bool;
     pub fn is_sensitive(self) -> bool;
     pub fn default(self) -> Option<&'f Json>;
     pub fn extension(self, name: &str) -> Option<&'f Json>;

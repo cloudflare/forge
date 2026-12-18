@@ -83,33 +83,6 @@ fn field_is_read_only_when_its_property_is() {
 }
 
 #[test]
-fn write_only_is_property_metadata_and_does_not_imply_sensitive() {
-    let forge = parse(&responding_with(
-        r#"{
-          "type": "object",
-          "properties": {
-            "secret": {"type": "string", "writeOnly": true},
-            "inherited": {"allOf": [{"type": "string"}, {"writeOnly": true}]},
-            "absent": {"type": "string"},
-            "no": {"type": "string", "writeOnly": false},
-            "legacy": {"type": "string", "writeOnly": "true"}
-          }
-        }"#,
-    ));
-
-    let object = object(response_type(&forge, "a.get"));
-    for name in ["secret", "inherited"] {
-        let input = field(object, name);
-        assert!(input.is_write_only(), "{name}");
-        assert!(!input.is_read_only(), "{name}");
-        assert!(!input.is_sensitive(), "{name}");
-    }
-    for name in ["absent", "no", "legacy"] {
-        assert!(!field(object, name).is_write_only(), "{name}");
-    }
-}
-
-#[test]
 fn field_is_neither_read_only_nor_sensitive_by_default() {
     let forge = parse(&responding_with(
         r#"{

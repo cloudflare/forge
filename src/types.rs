@@ -411,13 +411,6 @@ impl<'f> Field<'f> {
         self.data.read_only
     }
 
-    /// Reports whether the property is sent in requests only (`writeOnly`).
-    /// Forge resolves this annotation like [`Field::is_read_only`], including
-    /// through `$ref` and `allOf`. Parameters and synthetic fields return false.
-    pub fn is_write_only(self) -> bool {
-        self.data.write_only
-    }
-
     /// Reports whether the field holds a secret, such as a password or a
     /// token, which a client should mask when it shows it.
     ///
@@ -667,7 +660,6 @@ pub(crate) struct FieldData {
     pub(crate) description: Str,
     pub(crate) deprecated: bool,
     pub(crate) read_only: bool,
-    pub(crate) write_only: bool,
     pub(crate) sensitive: bool,
     /// The default, in `Forge::defaults`.
     pub(crate) default: Option<Id<Json>>,

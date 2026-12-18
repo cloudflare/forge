@@ -28,7 +28,7 @@ Forge                     version, description, base URL
 
 Every method, model, field, and parameter in the model has a normalized [type](/concepts/types/), and every identifier is a [`Name`](/concepts/names/) that you format in your target language's casing.
 
-These tables use Rust names. TypeScript drops the `is_` prefix and uses camelCase. For example, `is_read_only()` becomes `readOnly` and `ty()` becomes `type`.
+The reference tables on this page use Rust member names. The TypeScript plugin library exposes the same members as camelCase properties without the `is_` prefix: `method.httpMethod`, `method.hidden`, `model.schemaName`, `field.readOnly`, and `type` instead of `ty()`.
 
 ## The forge
 
@@ -107,7 +107,7 @@ Every part of the model is a lightweight handle. In Rust, `Group`, `Method`, and
 
 ## Consistent model across languages
 
-Rust, WebAssembly, and TypeScript share one model. Forge tests that Rust and WebAssembly return identical data for shared fields. Only Rust exposes `Field::is_write_only()`. For the WebAssembly interface, refer to [WIT](/reference/wit/).
+Rust plugins, WebAssembly plugins, and the TypeScript library all expose the same model. The WebAssembly Interface Type (WIT) definition carries every field in the Rust API. Forge's test suite verifies this by asserting that a model dump read through WebAssembly matches the native Rust dump byte for byte. For the interface specification, refer to [WIT](/reference/wit/).
 
 ## Related resources
 

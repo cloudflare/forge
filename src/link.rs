@@ -739,7 +739,6 @@ impl<'d> Builder<'d> {
                     description: body.description,
                     deprecated: false,
                     read_only: false,
-                    write_only: false,
                     sensitive: false,
                     default: None,
                     extensions: Span::default(),
@@ -862,7 +861,6 @@ impl<'d> Builder<'d> {
                     description: Str::default(),
                     deprecated: false,
                     read_only: false,
-                    write_only: false,
                     sensitive: false,
                     default: None,
                     extensions: Span::default(),
@@ -911,7 +909,6 @@ impl<'d> Builder<'d> {
                 for mut field in more.drain(..) {
                     // A client sends every parameter.
                     field.read_only = false;
-                    field.write_only = false;
                     fields.push(field);
                     locations.push(Location::Query { exploded: true });
                 }
@@ -1026,7 +1023,6 @@ impl<'d> Builder<'d> {
             description: self.strings.push(description),
             deprecated,
             read_only: false,
-            write_only: false,
             sensitive: self.schema_flags(param.schema).sensitive,
             default: self.schema_default(param.schema),
             extensions,
@@ -1772,7 +1768,6 @@ impl<'d> Builder<'d> {
                 description: self.strings.push(description),
                 deprecated,
                 read_only: flags.read_only,
-                write_only: flags.write_only,
                 sensitive: flags.sensitive,
                 default: self.schema_default(property),
                 extensions,
@@ -2177,12 +2172,12 @@ impl<'d> Builder<'d> {
         None
     }
 
-    /// Returns whether `schema` is read-only, write-only or sensitive, as a field
+    /// Returns whether `schema` is read-only and sensitive, as a field
     /// gives them: whether it or any schema applied to it in place, the
     /// one its `$ref` points to and each `allOf` member, read the same way,
-    /// has `readOnly: true`, `writeOnly: true` or `x-forge-sensitive: true`.
+    /// has `readOnly: true`, and `x-forge-sensitive: true`.
     ///
-    /// A `readOnly` or `writeOnly` next to a `$ref` counts from OpenAPI 3.1, and is
+    /// A `readOnly` next to a `$ref` counts from OpenAPI 3.1, and is
     /// ignored in 3.0, as every keyword next to a `$ref` is, `allOf`
     /// included. So in 3.0 a property marks a `$ref` read-only with an
     /// `allOf` of the `$ref` and `{"readOnly": true}`. An
@@ -2200,7 +2195,7 @@ impl<'d> Builder<'d> {
     }
 
     fn flags_in(&self, schema: Schema, flags: &mut SchemaFlags, budget: &mut u32) {
-        if *budget == 0 || (flags.read_only && flags.write_only && flags.sensitive) {
+        if *budget == 0 || (flags.read_only && flags.sensitive) {
             return;
         }
         *budget -= 1;
@@ -2211,7 +2206,6 @@ impl<'d> Builder<'d> {
         let object = doc.get(object);
         let has_ref = !object.reference.is_empty();
         flags.read_only |= object.read_only && !(has_ref && self.v30);
-        flags.write_only |= object.write_only && !(has_ref && self.v30);
         flags.sensitive |= object.sensitive;
         if has_ref {
             let Ok((target, _)) = self.resolve(doc.str(object.reference)) else {
@@ -2336,7 +2330,6 @@ impl<'d> Builder<'d> {
 #[derive(Clone, Copy, Default)]
 struct SchemaFlags {
     read_only: bool,
-    write_only: bool,
     sensitive: bool,
 }
 

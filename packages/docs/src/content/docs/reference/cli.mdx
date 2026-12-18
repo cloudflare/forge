@@ -176,7 +176,7 @@ forge inspect methods openapi.yaml
 forge normalize openapi.yaml | forge inspect methods -
 ```
 
-Example output for `dns.records.list`:
+Example JSON output:
 
 ```json
 [
@@ -202,7 +202,6 @@ Example output for `dns.records.list`:
           "description": "",
           "deprecated": false,
           "readOnly": false,
-          "writeOnly": false,
           "sensitive": false,
           "extensions": [],
           "type": {
@@ -220,7 +219,7 @@ Example output for `dns.records.list`:
 ]
 ```
 
-Forge visits groups depth first, starting at the root. It sorts methods by name within each group. `availability` shows the value of `x-forge-availability` or `null` if absent. Forge exits with status `1` on validation errors.
+Methods appear in depth-first group order starting from the root, sorted by name within each group. `availability` comes from `x-forge-availability`, or is `null` if unset. Documents with validation errors exit with status `1`, matching `forge generate`.
 
 ### Method inputs
 
@@ -236,7 +235,7 @@ Read these [request fields](/concepts/requests-and-responses/) for each method. 
 
 Forge lists path parameters in template order, then query parameters. Query and header parameters follow declaration order, with path item parameters first.
 
-Use `wireName` for the original field name and `name` for the resolved kebab-case name. Each field also includes `type`, `description`, `required`, `deprecated`, `readOnly`, `writeOnly`, `sensitive`, and `extensions`. Forge omits `default` when absent but keeps an explicit `null`.
+Use `wireName` for the original field name and `name` for the resolved kebab-case name. Each field also includes `type`, `description`, `required`, `deprecated`, `readOnly`, `sensitive`, and `extensions`. Forge omits `default` when absent but keeps an explicit `null`.
 
 Use `kind` to identify each [type](/concepts/types/):
 
