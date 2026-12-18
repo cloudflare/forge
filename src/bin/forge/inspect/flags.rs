@@ -8,6 +8,8 @@ pub(super) struct Flag {
     name: String,
     required: bool,
     positional: bool,
+    #[serde(skip)]
+    renamed: bool,
 }
 
 /// `x-forge-params` keys use wire names, even when a field has been renamed.
@@ -22,11 +24,22 @@ impl<'f> Overrides<'f> {
         self.get(key).0.and_then(Json::as_bool).unwrap_or(default)
     }
 
-    fn name(&self, natural: String) -> String {
-        match self.get("flagName").0.and_then(Json::as_str) {
-            Some(name) if !name.is_empty() => Name::new(name).kebab(),
-            _ => natural,
+    fn flag(&self, natural: String, required: bool, positional: bool) -> Flag {
+        let name = self.get("flagName").0.and_then(Json::as_str).filter(|s| !s.is_empty());
+        Flag {
+            name: name.map_or(natural, |name| Name::new(name).kebab()),
+            required,
+            positional,
+            renamed: name.is_some(),
         }
+    }
+}
+
+/// A parameter and a body field can share an input. Keep the first slot
+/// and its requiredness. Leave explicit flagName collisions visible.
+fn push_input(flags: &mut Vec<Flag>, input: Flag) {
+    if input.renamed || !flags.iter().any(|f| !f.renamed && f.name == input.name) {
+        flags.push(input);
     }
 }
 
@@ -61,20 +74,20 @@ pub(super) fn of(method: Method<'_>) -> Vec<Flag> {
             }
             let path = location == Location::Path;
             let defaulted = path && options.get("default").0.is_some_and(|v| !v.is_null());
-            flags.push(Flag {
-                name: options.name(field.name().kebab()),
-                required: !defaulted && options.boolean("required", field.is_required()),
-                positional: path && !defaulted && options.boolean("positional", Some(field.wire_name()) == subject),
-            });
+            flags.push(options.flag(
+                field.name().kebab(),
+                !defaulted && options.boolean("required", field.is_required()),
+                path && !defaulted && options.boolean("positional", Some(field.wire_name()) == subject),
+            ));
         }
     }
     if let Some(headers) = method.headers() {
         for field in headers.fields() {
-            flags.push(Flag {
-                name: overrides.get(field.wire_name()).name(field.name().kebab()),
-                required: field.is_required(),
-                positional: false,
-            });
+            let options = overrides.get(field.wire_name());
+            push_input(
+                &mut flags,
+                options.flag(field.name().kebab(), field.is_required(), false),
+            );
         }
     }
     if let Some(body) = method.body() {
@@ -86,7 +99,9 @@ pub(super) fn of(method: Method<'_>) -> Vec<Flag> {
             let fields = body_flags(part.ty(), "", "", &overrides, &mut Vec::new());
             merge(&mut inputs, fields, false);
         }
-        flags.extend(inputs);
+        for input in inputs {
+            push_input(&mut flags, input);
+        }
     }
     flags
 }
@@ -146,11 +161,11 @@ fn body_flags<'f>(
                     Type::Array(a) => !matches!(a.elem(), Type::Array(_) | Type::Object(_)),
                     _ => true,
                 };
-            flags.push(Flag {
-                name: options.name(prefix.to_owned()),
-                required: true,
-                positional: positional && options.boolean("positional", false),
-            });
+            flags.push(options.flag(
+                prefix.to_owned(),
+                true,
+                positional && options.boolean("positional", false),
+            ));
         }
         _ => {}
     }

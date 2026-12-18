@@ -368,6 +368,41 @@ components:
 }
 
 #[test]
+fn inspect_methods_keeps_the_parameter_slot_when_a_body_field_shares_its_name() {
+    let spec = r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items/{item_id}:
+    put:
+      operationId: replace
+      parameters:
+        - {in: query, name: notify, schema: {type: boolean}}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notify]
+              properties:
+                itemId: {type: string}
+                notify: {type: boolean}
+                label: {type: string}
+      responses: {'200': {description: ok}}
+"#;
+    let out = inspect(&["methods", "-"], spec);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        methods[0]["flags"],
+        serde_json::json!([
+            {"name": "item-id", "required": true, "positional": true},
+            {"name": "notify", "required": false, "positional": false},
+            {"name": "label", "required": false, "positional": false}
+        ])
+    );
+}
+
+#[test]
 fn inspect_methods_distinguishes_common_and_variant_inputs() {
     let spec = r#"openapi: 3.0.3
 info: {title: t, version: '1'}

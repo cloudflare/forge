@@ -206,7 +206,7 @@ Methods appear in depth-first group order starting from the root, sorted by name
 
 ### Input flags
 
-Every method includes a `flags` array, even when empty. Forge lists path parameters in template order, then query parameters, headers, and writable JSON and multipart form fields. Filter by `positional` without sorting to preserve argument order.
+Every method includes a `flags` array, even when empty. Forge lists path parameters in template order, then query parameters, headers, and writable JSON and multipart form fields. If a body field and a parameter share a name without a `flagName` override, Forge lists the parameter once and keeps its requiredness and position. Filter by `positional` without sorting to preserve argument order.
 
 | Field | Description |
 | --- | --- |
