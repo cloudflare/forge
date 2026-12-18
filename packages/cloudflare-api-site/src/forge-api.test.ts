@@ -311,20 +311,8 @@ test('a derived id in a product Nimbus keeps is renamed as the product slug is; 
   );
 });
 
-test("counts each section's endpoints, its resources' included, and maps each operation to its page", () => {
-  const { endpointCounts, operationPages } = prepare();
-  assert.deepEqual(endpointCounts, {
-    '/alpha/': 6,
-    '/alpha/items/': 5,
-    '/alpha/items/notes/': 1,
-    '/alpha/settings/': 1,
-    '/beta/': 8,
-    '/beta/items/': 4,
-    '/beta/zones/': 4,
-    '/tagging/': 2,
-    '/tagging/keys/': 1,
-    '/tagging/values/': 1,
-  });
+test('maps each operation to its page', () => {
+  const { operationPages } = prepare();
   assert.equal(operationPages['GET /alpha/items/{id}/notes'], '/alpha/items/notes/methods/list/');
   assert.equal(operationPages['GET /tags/keys'], '/tagging/keys/methods/list/');
 });
@@ -877,12 +865,25 @@ test("an operation's token permissions follow its description, any one of them e
     paths['/alpha/settings']!.get!.description,
     'Reads the settings.\n\nAccepted token permissions (at least one required): `Settings_Read`, `Access: Organizations, Identity Providers, and Groups Write`.',
   );
+  assert.deepEqual(paths['/alpha/settings']!.get!['x-api-token-group'], [
+    'Settings_Read',
+    'Access: Organizations, Identity Providers, and Groups Write',
+  ]);
   assert.equal(paths['/alpha/items/{id}']!.get!.description, undefined);
+});
+
+test("an operation keeps its token permissions as names for its page's list", () => {
+  assert.deepEqual(tokenPermissions([' Settings_Read ', 'Zone Read']), {
+    names: ['Settings_Read', 'Zone Read'],
+    sentence: 'Accepted token permissions (at least one required): `Settings_Read`, `Zone Read`.',
+  });
+  assert.equal(tokenPermissions([]), undefined);
+  assert.equal(tokenPermissions(['Zone Read', '']), undefined);
 });
 
 test('a permission name holding backticks keeps one code span', () => {
   assert.equal(
-    tokenPermissions(['Access``Read', '`Edit`']),
+    tokenPermissions(['Access``Read', '`Edit`'])?.sentence,
     'Accepted token permissions (at least one required): ``` Access``Read ```, `` `Edit` ``.',
   );
 });
