@@ -155,28 +155,29 @@ Overlay resolution never performs network requests. `extends` and `$self` accept
 
 ## forge inspect methods
 
-List methods and their inputs as a JSON array. Each entry includes the HTTP method, path, and metadata. Forge derives the kebab-case group and method names from `x-forge-group-name`, `x-forge-method-name`, and `operationId`.
+List methods as a JSON array. Each entry includes the HTTP method, path, and metadata. Forge derives the kebab-case group and method names from `x-forge-group-name`, `x-forge-method-name`, and `operationId`.
 
 Command syntax:
 
 ```text
-forge inspect methods <SPEC>
+forge inspect methods [--inputs] <SPEC>
 ```
 
-The following table lists the argument for `forge inspect methods`:
+Arguments and options:
 
-| Argument | Description |
+| Argument or option | Description |
 | --- | --- |
 | `<SPEC>` | Path to the OpenAPI document (YAML or JSON), or `-` to read from standard input. |
+| `--inputs` | Include resolved request types, headers, body contents, models, and extensions. |
 
 Because `forge inspect methods` reads only native Forge extensions, normalize third-party extensions first:
 
 ```sh
 forge inspect methods openapi.yaml
-forge normalize openapi.yaml | forge inspect methods -
+forge normalize openapi.yaml | forge inspect methods --inputs -
 ```
 
-Example JSON output:
+Example output with `--inputs`:
 
 ```json
 [
@@ -223,7 +224,7 @@ Methods appear in depth-first group order starting from the root, sorted by name
 
 ### Method inputs
 
-Read these [request fields](/concepts/requests-and-responses/) for each method. Missing `request`, `headers`, and `body` values appear as `null`.
+`--inputs` adds these [request fields](/concepts/requests-and-responses/) to each method. Missing `request`, `headers`, and `body` values appear as `null`.
 
 | Field | Description |
 | --- | --- |

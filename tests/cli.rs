@@ -257,10 +257,42 @@ fn inspect_methods() {
     }"#;
     let out = inspect(&["methods", "-"], spec);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    let mut pretty = serde_json::to_vec_pretty(&methods).unwrap();
+    let expected = serde_json::json!([
+        {
+            "group": [],
+            "name": "get-user",
+            "method": "GET",
+            "path": "/user",
+            "hidden": false,
+            "deprecated": false,
+            "availability": null
+        },
+        {
+            "group": ["dns", "records"],
+            "name": "create",
+            "method": "POST",
+            "path": "/zones/{zone_id}/dns_records",
+            "hidden": true,
+            "deprecated": true,
+            "availability": null
+        },
+        {
+            "group": ["dns", "records"],
+            "name": "list-records",
+            "method": "GET",
+            "path": "/zones/{zone_id}/dns_records",
+            "hidden": false,
+            "deprecated": false,
+            "availability": "beta"
+        }
+    ]);
+    let mut pretty = serde_json::to_vec_pretty(&expected).unwrap();
     pretty.push(b'\n');
     assert_eq!(out.stdout, pretty);
+
+    let out = inspect(&["methods", "--inputs", "-"], spec);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let request = serde_json::json!({
         "kind": "object",
         "fields": [{
@@ -270,41 +302,17 @@ fn inspect_methods() {
             "readOnly": false, "sensitive": false, "extensions": []
         }]
     });
-    assert_eq!(
-        methods,
-        serde_json::json!([
-            {
-                "group": [],
-                "name": "get-user",
-                "method": "GET",
-                "path": "/user",
-                "request": null, "headers": null, "body": null, "models": {}, "extensions": [],
-                "hidden": false,
-                "deprecated": false,
-                "availability": null
-            },
-            {
-                "group": ["dns", "records"],
-                "name": "create",
-                "method": "POST",
-                "path": "/zones/{zone_id}/dns_records",
-                "request": request, "headers": null, "body": null, "models": {}, "extensions": [],
-                "hidden": true,
-                "deprecated": true,
-                "availability": null
-            },
-            {
-                "group": ["dns", "records"],
-                "name": "list-records",
-                "method": "GET",
-                "path": "/zones/{zone_id}/dns_records",
-                "request": request, "headers": null, "body": null, "models": {}, "extensions": [],
-                "hidden": false,
-                "deprecated": false,
-                "availability": "beta"
-            }
-        ])
-    );
+    let mut detailed = expected;
+    for method in detailed.as_array_mut().unwrap() {
+        method["extensions"] = serde_json::json!([]);
+        method["request"] = serde_json::Value::Null;
+        method["headers"] = serde_json::Value::Null;
+        method["body"] = serde_json::Value::Null;
+        method["models"] = serde_json::json!({});
+    }
+    detailed[1]["request"] = request.clone();
+    detailed[2]["request"] = request;
+    assert_eq!(methods, detailed);
 }
 
 #[test]
@@ -371,7 +379,10 @@ components:
         "{}",
         String::from_utf8_lossy(&normalized.stderr)
     );
-    let out = inspect(&["methods", "-"], std::str::from_utf8(&normalized.stdout).unwrap());
+    let out = inspect(
+        &["methods", "--inputs", "-"],
+        std::str::from_utf8(&normalized.stdout).unwrap(),
+    );
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let method = &methods[0];
@@ -447,7 +458,7 @@ paths:
                   items: {type: integer, format: int64}
       responses: {'200': {description: ok}}
 "#;
-    let out = inspect(&["methods", "-"], spec);
+    let out = inspect(&["methods", "--inputs", "-"], spec);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let body = &methods[0]["body"];
