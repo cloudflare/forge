@@ -5,6 +5,15 @@ Notable changes to `cloudflare-forge` (the Rust crate) and
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Pre-1.0,
 a breaking change bumps the minor and a non-breaking change bumps the patch.
 
+## [0.5.1] - 2026-12-18
+
+### Added
+
+- `forge inspect methods` includes each method's `parameters` array
+  (resolved kebab-case `name`, `required`, and explicit `positional`
+  settings), or `null` when a method's parameters are ambiguous.
+  ([#250](https://github.com/cloudflare/forge/pull/250))
+
 ## [0.5.0] - 2026-12-14
 
 ### Breaking changes
@@ -80,5 +89,6 @@ a breaking change bumps the minor and a non-breaking change bumps the patch.
 Earlier release notes live in the
 [GitHub release list](https://github.com/cloudflare/forge/releases?q=forge%40).
 
+[0.5.1]: https://github.com/cloudflare/forge/compare/forge@0.5.0...forge@0.5.1
 [0.5.0]: https://github.com/cloudflare/forge/compare/forge@0.4.0...forge@0.5.0
 [0.4.0]: https://github.com/cloudflare/forge/compare/forge@0.3.0...forge@0.4.0

@@ -266,6 +266,7 @@ fn inspect_methods() {
                 "name": "get-user",
                 "method": "GET",
                 "path": "/user",
+                "parameters": [],
                 "hidden": false,
                 "deprecated": false,
                 "availability": null
@@ -275,6 +276,7 @@ fn inspect_methods() {
                 "name": "create",
                 "method": "POST",
                 "path": "/zones/{zone_id}/dns_records",
+                "parameters": [{"name": "zone-id", "required": true}],
                 "hidden": true,
                 "deprecated": true,
                 "availability": null
@@ -284,12 +286,769 @@ fn inspect_methods() {
                 "name": "list-records",
                 "method": "GET",
                 "path": "/zones/{zone_id}/dns_records",
+                "parameters": [{"name": "zone-id", "required": true}],
                 "hidden": false,
                 "deprecated": false,
                 "availability": "beta"
             }
         ])
     );
+}
+
+#[test]
+fn inspect_methods_with_parameters() {
+    let spec = r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /{parent_id}/{item_id}/{revision}:
+    parameters:
+      - {in: query, name: hidden, schema: {type: string}}
+      - {in: query, name: pageSize, schema: {type: integer}}
+    post:
+      operationId: create
+      parameters:
+        - {in: header, name: X-FooBar, schema: {type: string}}
+      x-forge-params:
+        parent_id: {positional: false}
+        item_id: {positional: true}
+        hidden: {hidden: true}
+        pageSize: {required: true, positional: true}
+        title: {positional: false}
+        settings.color: {flagName: tint}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Item'}
+      responses: {'200': {description: ok}}
+components:
+  schemas:
+    Item:
+      type: object
+      required: [title]
+      properties:
+        id: {type: string, readOnly: true}
+        title: {type: string, x-forge-property-name: displayName}
+        settings:
+          type: object
+          required: [color]
+          properties:
+            color: {type: string}
+            size: {type: integer, x-forge-property-name: maxSize}
+        children: {type: array, items: {$ref: '#/components/schemas/Item'}}
+"#;
+    let out = inspect(&["methods", "-"], spec);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        methods[0]["parameters"],
+        serde_json::json!([
+            {"name": "parent-id", "required": true, "positional": false},
+            {"name": "item-id", "required": true, "positional": true},
+            {"name": "revision", "required": true},
+            {"name": "page-size", "required": true},
+            {"name": "x-foobar", "required": false},
+            {"name": "display-name", "required": true, "positional": false},
+            {"name": "tint", "required": false},
+            {"name": "settings-max-size", "required": false},
+            {"name": "children", "required": false}
+        ])
+    );
+}
+
+#[test]
+fn inspect_methods_omits_partial_parameter_lists() {
+    let spec = r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items:
+    get:
+      operationId: list
+      responses: {'200': {description: ok}}
+  /items/{id}:
+    get:
+      operationId: get
+      x-forge-params: {id: {positional: invalid}}
+      responses: {'200': {description: ok}}
+    put:
+      operationId: update
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Node'}
+      responses: {'200': {description: ok}}
+components:
+  schemas:
+    Node:
+      type: object
+      properties:
+        next: {$ref: '#/components/schemas/Node'}
+"#;
+    let out = inspect(&["methods", "-"], spec);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let methods: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let lists: Vec<_> = methods.iter().map(|m| m.get("parameters").unwrap()).collect();
+    assert_eq!(serde_json::json!(lists), serde_json::json!([null, [], null]));
+}
+
+#[test]
+fn inspect_methods_parameter_edge_cases() {
+    let cases: &[(&str, &str, serde_json::Value)] = &[
+        (
+            "optional requestBody makes required schema fields optional unless overridden",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items:
+    post:
+      operationId: create
+      x-forge-params:
+        forced: {required: true}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+                forced: {type: string}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "name", "required": false},
+                {"name": "forced", "required": true}
+            ]),
+        ),
+        (
+            "parameterized mixed-case multipart honors x-forge-property-name and body.required",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /upload:
+    post:
+      operationId: upload
+      requestBody:
+        required: true
+        content:
+          Multipart/Form-Data; charset=utf-8:
+            schema:
+              type: object
+              required: [file_data]
+              properties:
+                file_data: {type: string, x-forge-property-name: payload}
+                meta: {type: object, properties: {title: {type: string}}}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "payload", "required": true},
+                {"name": "meta", "required": false}
+            ]),
+        ),
+        (
+            "unsupported media type returns null instead of omitting body parameters",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /raw:
+    post:
+      operationId: upload
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema: {type: string}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "json plus multipart returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /mixed:
+    post:
+      operationId: create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {a: {type: string}}}
+          multipart/form-data:
+            schema: {type: object, properties: {b: {type: string}}}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "top-level non-object body (array or map) returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /batch:
+    post:
+      operationId: batch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: array, items: {type: string}}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "mixed nested allOf (fields + additionalProperties) returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /config:
+    post:
+      operationId: set
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                config:
+                  allOf:
+                    - type: object
+                      properties: {a: {type: string}}
+                    - type: object
+                      additionalProperties: {type: string}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "array of $ref scalar/enum model supports explicit positional while array of object omits it",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /tags:
+    post:
+      operationId: tag
+      x-forge-params:
+        tags: {positional: true}
+        items: {positional: true}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tags: {type: array, items: {$ref: '#/components/schemas/Tag'}}
+                items: {type: array, items: {$ref: '#/components/schemas/Obj'}}
+      responses: {'200': {description: ok}}
+components:
+  schemas:
+    Tag: {type: string}
+    Obj: {type: object, properties: {id: {type: string}}}
+"#,
+            serde_json::json!([
+                {"name": "tags", "required": false, "positional": true},
+                {"name": "items", "required": false}
+            ]),
+        ),
+        (
+            "path default clears required and suppresses positional; non-scalar default returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /zones/{zone_id}:
+    get:
+      operationId: get
+      x-forge-params:
+        zone_id: {default: default-zone, positional: true}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "zone-id", "required": false}
+            ]),
+        ),
+        (
+            "non-scalar path default returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /zones/{zone_id}:
+    get:
+      operationId: get
+      x-forge-params:
+        zone_id: {default: {}}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "invalid non-boolean positional on query parameter returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items:
+    get:
+      operationId: list
+      parameters:
+        - {in: query, name: filter, schema: {type: string}}
+      x-forge-params:
+        filter: {positional: "yes"}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "duplicate parameter names across path and body return null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items/{id}:
+    post:
+      operationId: update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id: {type: string}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "nullable oneOf unwraps to field while multi-variant oneOf returns null",
+            r#"openapi: 3.1.0
+info: {title: t, version: '1'}
+paths:
+  /nullable:
+    post:
+      operationId: update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  oneOf: [{type: string}, {type: 'null'}]
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "note", "required": false}
+            ]),
+        ),
+        (
+            "multi-variant oneOf body returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /union:
+    post:
+      operationId: create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - {type: object, properties: {a: {type: string}}}
+                - {type: object, properties: {b: {type: string}}}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "$ref to components/parameters and components/requestBodies resolves parameters",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items/{item_id}:
+    post:
+      operationId: update
+      parameters:
+        - {$ref: '#/components/parameters/ItemId'}
+        - {$ref: '#/components/parameters/Verbose'}
+      requestBody: {$ref: '#/components/requestBodies/UpdateBody'}
+      responses: {'200': {description: ok}}
+components:
+  parameters:
+    ItemId: {in: path, name: item_id, required: true, schema: {type: string}}
+    Verbose: {in: query, name: verbose_mode, schema: {type: boolean}}
+  requestBodies:
+    UpdateBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [label]
+            properties:
+              label: {type: string}
+"#,
+            serde_json::json!([
+                {"name": "item-id", "required": true},
+                {"name": "verbose-mode", "required": false},
+                {"name": "label", "required": true}
+            ]),
+        ),
+        (
+            "operation parameter overrides path-item parameter of the same name",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items:
+    parameters:
+      - {in: query, name: filter, required: false, schema: {type: string}}
+    get:
+      operationId: list
+      parameters:
+        - {in: query, name: filter, required: true, schema: {type: string}}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "filter", "required": true}
+            ]),
+        ),
+        (
+            "x-forge-parameter-name renames path, query, and header; flagName overrides mixed-case header",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items/{item_id}:
+    get:
+      operationId: get
+      parameters:
+        - {in: path, name: item_id, required: true, x-forge-parameter-name: key, schema: {type: string}}
+        - {in: query, name: page_num, x-forge-parameter-name: page, schema: {type: integer}}
+        - {in: header, name: X-Trace-Id, x-forge-parameter-name: trace, schema: {type: string}}
+        - {in: header, name: X-FooBar, schema: {type: string}}
+      x-forge-params:
+        X-FooBar: {flagName: x-foo-bar}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "key", "required": true},
+                {"name": "page", "required": false},
+                {"name": "trace", "required": false},
+                {"name": "x-foo-bar", "required": false}
+            ]),
+        ),
+        (
+            "hidden: true omits path, header, and body parameters",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items/{secret_id}:
+    post:
+      operationId: create
+      parameters:
+        - {in: header, name: X-Internal, schema: {type: string}}
+      x-forge-params:
+        secret_id: {hidden: true}
+        X-Internal: {hidden: true}
+        internal_note: {hidden: true}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                internal_note: {type: string}
+                visible: {type: string}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "visible", "required": false}
+            ]),
+        ),
+        (
+            "path default: null keeps required: true and preserves explicit positional",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /zones/{zone_id}:
+    get:
+      operationId: get
+      x-forge-params:
+        zone_id: {default: null, positional: true}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "zone-id", "required": true, "positional": true}
+            ]),
+        ),
+        (
+            "3-level nested objects require every ancestor to be required",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /nested:
+    post:
+      operationId: set
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [req_root]
+              properties:
+                req_root:
+                  type: object
+                  required: [req_mid]
+                  properties:
+                    req_mid:
+                      type: object
+                      required: [leaf]
+                      properties:
+                        leaf: {type: string}
+                opt_root:
+                  type: object
+                  required: [req_mid]
+                  properties:
+                    req_mid:
+                      type: object
+                      required: [leaf]
+                      properties:
+                        leaf: {type: string}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "req-root-req-mid-leaf", "required": true},
+                {"name": "opt-root-req-mid-leaf", "required": false}
+            ]),
+        ),
+        (
+            "clean allOf of two field-bearing objects flattens both",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /combined:
+    post:
+      operationId: create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - type: object
+                  required: [a]
+                  properties: {a: {type: string}}
+                - type: object
+                  properties: {b: {type: integer}}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "a", "required": true},
+                {"name": "b", "required": false}
+            ]),
+        ),
+        (
+            "vendor +json alone works and application/json is preferred over vendor +json",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /vendor:
+    post:
+      operationId: create
+      requestBody:
+        required: true
+        content:
+          application/vnd.item+json:
+            schema:
+              type: object
+              required: [vendor_field]
+              properties: {vendor_field: {type: string}}
+          application/json:
+            schema:
+              type: object
+              required: [json_field]
+              properties: {json_field: {type: string}}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "json-field", "required": true}
+            ]),
+        ),
+        (
+            "vendor +json alone emits its fields",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /vendor-only:
+    post:
+      operationId: create
+      requestBody:
+        required: true
+        content:
+          application/vnd.item+json:
+            schema:
+              type: object
+              required: [vendor_field]
+              properties: {vendor_field: {type: string}}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "vendor-field", "required": true}
+            ]),
+        ),
+        (
+            "top-level additionalProperties-only object returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /map:
+    post:
+      operationId: put
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {type: string}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "boolean and map top-level body fields omit positional: true",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /flags:
+    post:
+      operationId: set
+      x-forge-params:
+        enabled: {positional: true}
+        labels: {positional: true}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: {type: boolean}
+                labels: {type: object, additionalProperties: {type: string}}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "enabled", "required": false},
+                {"name": "labels", "required": false}
+            ]),
+        ),
+        (
+            "readOnly multipart field is omitted",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /mp:
+    post:
+      operationId: upload
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                id: {type: string, readOnly: true}
+                file: {type: string}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::json!([
+                {"name": "file", "required": false}
+            ]),
+        ),
+        (
+            "non-object x-forge-params returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items:
+    get:
+      operationId: list
+      x-forge-params: []
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "non-object x-forge-params entry returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items/{id}:
+    get:
+      operationId: get
+      x-forge-params:
+        id: true
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "empty flagName returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items/{id}:
+    get:
+      operationId: get
+      x-forge-params:
+        id: {flagName: ""}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "non-kebab flagName returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items/{id}:
+    get:
+      operationId: get
+      x-forge-params:
+        id: {flagName: BadName}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+        (
+            "duplicate flagName collision returns null",
+            r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items:
+    get:
+      operationId: list
+      parameters:
+        - {in: query, name: a, schema: {type: string}}
+        - {in: query, name: b, schema: {type: string}}
+      x-forge-params:
+        b: {flagName: a}
+      responses: {'200': {description: ok}}
+"#,
+            serde_json::Value::Null,
+        ),
+    ];
+
+    for (name, spec, expected) in cases {
+        let out = inspect(&["methods", "-"], spec);
+        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(&methods[0]["parameters"], expected, "case failed: {name}");
+    }
 }
 
 #[test]
