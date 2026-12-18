@@ -16,11 +16,11 @@ function isNonAsciiCharacter(character: string): boolean {
 }
 
 function hasNonAscii(value: string): boolean {
-  return [...value].some(isNonAsciiCharacter);
+  return Array.from(value).some(isNonAsciiCharacter);
 }
 
 function tagMessage(tag: string): string {
-  const nonAscii = [...tag].filter(isNonAsciiCharacter);
+  const nonAscii = Array.from(tag).filter(isNonAsciiCharacter);
   return (
     `Tag name "${tag}" contains non-ASCII characters: ${nonAscii.join(', ')}. ` +
     'Non-ASCII characters in tag names will be included in URL paths and HTTP headers, ' +

@@ -16,7 +16,7 @@ import type { SnippetProvider } from './snippets/index.ts';
 /** Helpers available while deriving a manifest from the prepared OpenAPI source set. */
 export interface FernManifestProviderContext {
   /** Discovers the union of products and sections across all prepared snapshot sources. */
-  discoverProducts(): FernProductConfig[];
+  discoverProducts: () => FernProductConfig[];
 }
 
 /** Creates a manifest from the default OpenAPI snapshot and extension-aware helpers. */

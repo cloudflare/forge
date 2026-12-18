@@ -14,7 +14,7 @@ pub fn dump(forge: &Forge) -> String {
     line(o, 0, format_args!("version {:?}", forge.version));
     line(o, 0, format_args!("description {:?}", forge.description));
     line(o, 0, format_args!("base url {:?}", forge.base_url));
-    extensions(o, 0, forge.extensions().collect(), |name| forge.extension(name));
+    extensions(o, 0, forge.extensions(), |name| forge.extension(name));
     for group in forge.groups() {
         self::group(o, group);
     }
@@ -34,9 +34,10 @@ fn name(name: &Name) -> String {
 fn extensions<'f>(
     o: &mut String,
     depth: usize,
-    all: Vec<(&'f str, &'f Json)>,
+    all: impl Iterator<Item = (&'f str, &'f Json)>,
     extension: impl Fn(&str) -> Option<&'f Json>,
 ) {
+    let all: Vec<(&str, &Json)> = all.collect();
     for &(key, value) in &all {
         line(o, depth, format_args!("extension {key:?} = {value:?}"));
         let first = all.iter().find(|(k, _)| *k == key).map(|&(_, v)| v);
@@ -76,7 +77,7 @@ fn model(o: &mut String, depth: usize, model: Model<'_>) {
             model.is_deprecated(),
         ),
     );
-    extensions(o, depth + 1, model.extensions().collect(), |name| model.extension(name));
+    extensions(o, depth + 1, model.extensions(), |name| model.extension(name));
     ty(o, depth + 1, None, model.ty());
 }
 
@@ -103,12 +104,12 @@ fn method(o: &mut String, method: Method<'_>) {
         format_args!(
             "deprecated {} availability {:?} hidden {} confirmation {:?}",
             method.is_deprecated(),
-            method.availability().map(|a| a.as_str()),
+            method.availability().map(forge::Availability::as_str),
             method.is_hidden(),
             method.confirmation(),
         ),
     );
-    extensions(o, 2, method.extensions().collect(), |name| method.extension(name));
+    extensions(o, 2, method.extensions(), |name| method.extension(name));
     if let Some(request) = method.request() {
         line(o, 2, format_args!("request"));
         ty(o, 3, Some(method), request);
@@ -127,8 +128,8 @@ fn method(o: &mut String, method: Method<'_>) {
                 body.description()
             ),
         );
-        extensions(o, 3, body.extensions().collect(), |name| body.extension(name));
-        let json = body.json().map(|c| c.media_type());
+        extensions(o, 3, body.extensions(), |name| body.extension(name));
+        let json = body.json().map(forge::Content::media_type);
         line(o, 3, format_args!("json {json:?}"));
         for content in body.contents() {
             self::content(o, content);
@@ -139,7 +140,7 @@ fn method(o: &mut String, method: Method<'_>) {
         ("error", method.errors().collect()),
     ] {
         for response in responses {
-            let json = response.json().map(|c| c.media_type());
+            let json = response.json().map(forge::Content::media_type);
             line(
                 o,
                 2,
@@ -149,7 +150,7 @@ fn method(o: &mut String, method: Method<'_>) {
                     response.description()
                 ),
             );
-            extensions(o, 3, response.extensions().collect(), |name| response.extension(name));
+            extensions(o, 3, response.extensions(), |name| response.extension(name));
             for content in response.contents() {
                 self::content(o, content);
             }
@@ -168,7 +169,7 @@ fn content(o: &mut String, content: Content<'_>) {
             content.description(),
         ),
     );
-    extensions(o, 4, content.extensions().collect(), |name| content.extension(name));
+    extensions(o, 4, content.extensions(), |name| content.extension(name));
     ty(o, 4, None, content.ty());
 }
 
@@ -194,7 +195,7 @@ fn ty(o: &mut String, depth: usize, method: Option<Method<'_>>, ty: Type<'_>) {
             line(o, depth, format_args!("union exclusive {}", union.is_exclusive()));
             if let Some(d) = union.discriminator() {
                 let cases: Vec<&str> = d.cases().map(|(value, _)| value).collect();
-                let default = d.default().map(|m| m.schema_name());
+                let default = d.default().map(forge::Model::schema_name);
                 line(
                     o,
                     depth + 1,
@@ -251,6 +252,6 @@ fn field(o: &mut String, depth: usize, method: Option<Method<'_>>, field: Field<
             field.description(),
         ),
     );
-    extensions(o, depth + 1, field.extensions().collect(), |name| field.extension(name));
+    extensions(o, depth + 1, field.extensions(), |name| field.extension(name));
     ty(o, depth + 1, method, field.ty());
 }

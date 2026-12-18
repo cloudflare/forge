@@ -18,7 +18,7 @@ export function toForgeWords(name: unknown): string[] {
     return [];
   }
   const words: string[] = [];
-  const chars = [...name];
+  const chars = Array.from(name);
   let wordStart: number | null = null;
   let prevChar: string | null = null;
   for (let index = 0; index < chars.length; index += 1) {

@@ -241,7 +241,10 @@ function prepare(source: Record<string, unknown> = spec, sdkSnippets?: Map<strin
 
 const ops = (doc: Record<string, unknown>) =>
   Object.entries(doc.paths as Record<string, Record<string, { operationId?: string }>>).flatMap(([, item]) =>
-    Object.values(item).map((op) => op.operationId),
+    Object.values(item).map((op) => {
+      assert.ok(op.operationId !== undefined, 'every operation has an operationId');
+      return op.operationId;
+    }),
   );
 
 /** A hand-built astro-fern entry for the cases `buildFernContent` never produces. */
