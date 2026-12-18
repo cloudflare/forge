@@ -303,7 +303,7 @@ fn properties<'f>(
             let name = path.iter().map(|f| f.name().kebab()).collect::<Vec<_>>().join("-");
             let positional = path.len() == 1
                 && match ty {
-                    Type::Scalar(Scalar::Boolean) | Type::Object(_) => false,
+                    Type::Scalar(Scalar::Boolean | Scalar::Null) | Type::Object(_) => false,
                     Type::Array(a) => is_positional_array_elem(a.elem(), active),
                     _ => true,
                 };

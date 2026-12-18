@@ -920,7 +920,7 @@ paths:
             serde_json::Value::Null,
         ),
         (
-            "boolean and map top-level body fields omit positional: true; readOnly multipart field is omitted",
+            "boolean and map top-level body fields omit positional: true",
             r#"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
