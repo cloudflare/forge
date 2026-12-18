@@ -772,7 +772,7 @@ fn operation_fields(f: &mut ts::File, t: &Tool<'_>, encode_path: &Ident) {
     }
     let extensions: Map<String, Value> = m
         .extensions()
-        .map(|(name, value)| (name.to_owned(), crate::json::value(value)))
+        .map(|(name, value)| (name.to_owned(), schema::value(value)))
         .collect();
     if !extensions.is_empty() {
         json_property(f, "extensions", &Value::Object(extensions));

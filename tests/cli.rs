@@ -257,225 +257,135 @@ fn inspect_methods() {
     }"#;
     let out = inspect(&["methods", "-"], spec);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let expected = serde_json::json!([
-        {
-            "group": [],
-            "name": "get-user",
-            "method": "GET",
-            "path": "/user",
-            "hidden": false,
-            "deprecated": false,
-            "availability": null
-        },
-        {
-            "group": ["dns", "records"],
-            "name": "create",
-            "method": "POST",
-            "path": "/zones/{zone_id}/dns_records",
-            "hidden": true,
-            "deprecated": true,
-            "availability": null
-        },
-        {
-            "group": ["dns", "records"],
-            "name": "list-records",
-            "method": "GET",
-            "path": "/zones/{zone_id}/dns_records",
-            "hidden": false,
-            "deprecated": false,
-            "availability": "beta"
-        }
-    ]);
-    let mut pretty = serde_json::to_vec_pretty(&expected).unwrap();
-    pretty.push(b'\n');
-    assert_eq!(out.stdout, pretty);
-
-    let out = inspect(&["methods", "--inputs", "-"], spec);
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    let request = serde_json::json!({
-        "kind": "object",
-        "fields": [{
-            "wireName": "zone_id", "name": "zone-id", "location": "path",
-            "type": {"kind": "scalar", "scalar": "string"},
-            "required": true, "deprecated": false, "description": "",
-            "readOnly": false, "sensitive": false, "extensions": []
-        }]
-    });
-    let mut detailed = expected;
-    for method in detailed.as_array_mut().unwrap() {
-        method["extensions"] = serde_json::json!([]);
-        method["request"] = serde_json::Value::Null;
-        method["headers"] = serde_json::Value::Null;
-        method["body"] = serde_json::Value::Null;
-        method["models"] = serde_json::json!({});
-    }
-    detailed[1]["request"] = request.clone();
-    detailed[2]["request"] = request;
-    assert_eq!(methods, detailed);
+    assert_eq!(
+        methods,
+        serde_json::json!([
+            {
+                "group": [],
+                "name": "get-user",
+                "method": "GET",
+                "path": "/user",
+                "hidden": false,
+                "deprecated": false,
+                "availability": null
+            },
+            {
+                "group": ["dns", "records"],
+                "name": "create",
+                "method": "POST",
+                "path": "/zones/{zone_id}/dns_records",
+                "hidden": true,
+                "deprecated": true,
+                "availability": null
+            },
+            {
+                "group": ["dns", "records"],
+                "name": "list-records",
+                "method": "GET",
+                "path": "/zones/{zone_id}/dns_records",
+                "hidden": false,
+                "deprecated": false,
+                "availability": "beta"
+            }
+        ])
+    );
 }
 
 #[test]
-fn inspect_methods_preserves_resolved_inputs_and_shared_recursive_models() {
-    let spec = r#"openapi: 3.1.0
+fn inspect_methods_with_parameters() {
+    let spec = r#"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
-  /items/{item_id}:
+  /{parent_id}/{item_id}/{revision}:
     parameters:
-      - {in: query, name: limit, schema: {type: integer}}
-      - in: path
-        name: item_id
-        required: true
-        x-forge-parameter-name: key
-        schema: {type: string}
+      - {in: query, name: hidden, schema: {type: string}}
+      - {in: query, name: pageSize, schema: {type: integer}}
     post:
-      operationId: items.create
-      x-forge-params: {item_id: {positional: true}}
+      operationId: create
       parameters:
-        - in: query
-          name: limit
-          required: true
-          deprecated: true
-          description: Maximum
-          explode: false
-          x-note: parameter
-          schema: {type: integer, default: 0, x-note: schema}
-        - in: header
-          name: X-TraceId
-          x-fern-parameter-name: requestToken
-          schema: {type: string}
+        - {in: header, name: X-FooBar, schema: {type: string}}
+      x-forge-params:
+        parent_id: {positional: false}
+        item_id: {positional: true}
+        hidden: {hidden: true}
+        pageSize: {required: true, positional: true}
+        title: {positional: false}
+        settings.color: {flagName: tint}
       requestBody:
         required: true
-        description: Payload
-        x-note: body
         content:
           application/json:
-            x-note: content
             schema: {$ref: '#/components/schemas/Item'}
-          multipart/form-data:
-            schema:
-              type: object
-              properties:
-                metadata: {$ref: '#/components/schemas/Item'}
       responses: {'200': {description: ok}}
 components:
   schemas:
     Item:
       type: object
-      x-note: model
-      required: [display_name]
+      required: [title]
       properties:
-        display_name:
-          type: string
-          x-forge-property-name: label
-          default: null
-          x-forge-sensitive: true
-        id: {type: integer, readOnly: true}
-        next: {$ref: '#/components/schemas/Item'}
+        id: {type: string, readOnly: true}
+        title: {type: string, x-forge-property-name: displayName}
+        settings:
+          type: object
+          required: [color]
+          properties:
+            color: {type: string}
+            size: {type: integer, x-forge-property-name: maxSize}
+        children: {type: array, items: {$ref: '#/components/schemas/Item'}}
 "#;
-    let normalized = forge("normalize", &["-"], spec);
-    assert!(
-        normalized.status.success(),
-        "{}",
-        String::from_utf8_lossy(&normalized.stderr)
-    );
-    let out = inspect(
-        &["methods", "--inputs", "-"],
-        std::str::from_utf8(&normalized.stdout).unwrap(),
-    );
+    let out = inspect(&["methods", "--parameters", "-"], spec);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    let method = &methods[0];
     assert_eq!(
-        method["extensions"],
-        serde_json::json!([["x-forge-params", {"item_id": {"positional": true}}]])
+        methods[0]["parameters"],
+        serde_json::json!([
+            {"name": "parent-id", "required": true, "positional": false},
+            {"name": "item-id", "required": true, "positional": true},
+            {"name": "revision", "required": true},
+            {"name": "page-size", "required": true},
+            {"name": "x-foobar", "required": false},
+            {"name": "display-name", "required": true, "positional": false},
+            {"name": "tint", "required": false},
+            {"name": "settings-max-size", "required": false},
+            {"name": "children", "required": false}
+        ])
     );
-    assert_eq!(method["request"]["kind"], "intersection");
-    let params = &method["request"]["members"][0]["fields"];
-    assert_eq!(params[0]["location"], "path");
-    assert_eq!(params[0]["wireName"], "item_id");
-    assert_eq!(params[0]["name"], "key");
-    assert_eq!(
-        params[1],
-        serde_json::json!({
-            "wireName": "limit", "name": "limit", "location": "query", "exploded": false,
-            "type": {"kind": "scalar", "scalar": "number", "number": "int"},
-            "required": true, "deprecated": true, "description": "Maximum", "default": 0,
-            "readOnly": false, "sensitive": false,
-            "extensions": [["x-note", "parameter"], ["x-note", "schema"]]
-        })
-    );
-    let header = &method["headers"]["fields"][0];
-    assert_eq!(header["wireName"], "X-TraceId");
-    assert_eq!(header["name"], "request-token");
-    assert!(header.get("location").is_none());
-
-    let body = &method["body"];
-    assert_eq!(body["required"], true);
-    assert_eq!(body["description"], "Payload");
-    assert_eq!(body["extensions"], serde_json::json!([["x-note", "body"]]));
-    assert_eq!(body["json"], "application/json");
-    let contents = &body["contents"];
-    assert_eq!(contents[0]["extensions"], serde_json::json!([["x-note", "content"]]));
-    assert_eq!(contents[1]["mediaType"], "multipart/form-data");
-    let reference = serde_json::json!({"kind": "model", "model": "Item"});
-    assert_eq!(method["request"]["members"][1], reference);
-    assert_eq!(contents[0]["type"], reference);
-    assert_eq!(contents[1]["type"]["fields"][0]["type"], reference);
-    assert_eq!(method["models"].as_object().unwrap().len(), 1);
-    let model = &method["models"]["Item"];
-    assert_eq!(model["extensions"], serde_json::json!([["x-note", "model"]]));
-    let fields = &model["type"]["fields"];
-    assert_eq!(fields[0]["name"], "label");
-    assert_eq!(fields[0]["wireName"], "display_name");
-    assert_eq!(fields[0]["sensitive"], true);
-    assert!(fields[0].get("default").unwrap().is_null());
-    assert!(fields[1].get("default").is_none());
-    assert_eq!(fields[1]["readOnly"], true);
-    assert_eq!(fields[2]["type"], reference);
 }
 
 #[test]
-fn inspect_methods_keeps_media_types_and_nested_type_information() {
-    let spec = r#"openapi: 3.1.0
+fn inspect_methods_omits_partial_parameter_lists() {
+    let spec = r#"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /items:
-    post:
-      operationId: create
+    get:
+      operationId: list
+      responses: {'200': {description: ok}}
+  /items/{id}:
+    get:
+      operationId: get
+      x-forge-params: {id: {positional: invalid}}
+      responses: {'200': {description: ok}}
+    put:
+      operationId: update
       requestBody:
         content:
-          application/alternative+json:
-            schema: {type: string}
           application/json:
-            schema:
-              oneOf:
-                - type: object
-                  additionalProperties: {type: string, enum: [a, b]}
-                - type: array
-                  minItems: 0
-                  maxItems: 3
-                  items: {type: integer, format: int64}
+            schema: {$ref: '#/components/schemas/Node'}
       responses: {'200': {description: ok}}
+components:
+  schemas:
+    Node:
+      type: object
+      properties:
+        next: {$ref: '#/components/schemas/Node'}
 "#;
-    let out = inspect(&["methods", "--inputs", "-"], spec);
+    let out = inspect(&["methods", "--parameters", "-"], spec);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    let body = &methods[0]["body"];
-    assert_eq!(body["json"], "application/json");
-    assert_eq!(body["contents"][0]["mediaType"], "application/alternative+json");
-    assert_eq!(body["contents"][1]["type"], methods[0]["request"]);
-    assert_eq!(
-        methods[0]["request"],
-        serde_json::json!({
-            "kind": "union", "exclusive": true,
-            "members": [
-                {"kind": "object", "fields": [], "extra": {"kind": "enum", "values": ["a", "b"]}},
-                {"kind": "array", "minItems": 0, "maxItems": 3,
-                 "elem": {"kind": "scalar", "scalar": "number", "number": "int64"}}
-            ]
-        })
-    );
+    let methods: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let lists: Vec<_> = methods.iter().map(|m| m.get("parameters").unwrap()).collect();
+    assert_eq!(serde_json::json!(lists), serde_json::json!([null, [], null]));
 }
 
 #[test]
