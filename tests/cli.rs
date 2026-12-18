@@ -266,6 +266,7 @@ fn inspect_methods() {
                 "name": "get-user",
                 "method": "GET",
                 "path": "/user",
+                "flags": [],
                 "hidden": false,
                 "deprecated": false,
                 "availability": null
@@ -275,6 +276,7 @@ fn inspect_methods() {
                 "name": "create",
                 "method": "POST",
                 "path": "/zones/{zone_id}/dns_records",
+                "flags": [{"name": "zone-id", "required": true, "positional": true}],
                 "hidden": true,
                 "deprecated": true,
                 "availability": null
@@ -284,10 +286,139 @@ fn inspect_methods() {
                 "name": "list-records",
                 "method": "GET",
                 "path": "/zones/{zone_id}/dns_records",
+                "flags": [{"name": "zone-id", "required": true, "positional": true}],
                 "hidden": false,
                 "deprecated": false,
                 "availability": "beta"
             }
+        ])
+    );
+}
+
+#[test]
+fn inspect_methods_resolves_flags_in_argument_order() {
+    let spec = r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /{parent_id}/{child_id}/{revision}:
+    parameters:
+      - {in: path, name: child_id, required: true, schema: {type: string}}
+      - in: path
+        name: parent_id
+        required: true
+        x-forge-parameter-name: containerId
+        schema: {type: string}
+      - {in: query, name: page_size, schema: {type: integer}}
+      - {in: query, name: format, schema: {type: string}}
+    post:
+      operationId: widgets.create
+      parameters:
+        - {in: query, name: page_size, required: true, schema: {type: integer}}
+        - {in: header, name: X-Request-Id, schema: {type: string}}
+      x-forge-params:
+        parent_id: {positional: true}
+        child_id: {flagName: item, positional: true}
+        revision: {default: latest}
+        format: {hidden: true}
+        title: {positional: true, required: true}
+        settings.ttl: {flagName: lifetime}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Widget'
+                - type: object
+                  properties:
+                    title: {type: string}
+      responses: {'200': {description: ok}}
+components:
+  schemas:
+    Widget:
+      type: object
+      properties:
+        id: {type: string, readOnly: true}
+        settings:
+          type: object
+          x-forge-property-name: options
+          required: [ttl]
+          properties:
+            ttl: {type: integer}
+            color: {type: string, x-forge-property-name: displayColor}
+        next: {$ref: '#/components/schemas/Widget'}
+"#;
+    let out = inspect(&["methods", "-"], spec);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        methods[0]["flags"],
+        serde_json::json!([
+            {"name": "container-id", "required": true, "positional": true},
+            {"name": "item", "required": true, "positional": true},
+            {"name": "revision", "required": false, "positional": false},
+            {"name": "page-size", "required": true, "positional": false},
+            {"name": "x-request-id", "required": false, "positional": false},
+            {"name": "lifetime", "required": false, "positional": false},
+            {"name": "options-display-color", "required": false, "positional": false},
+            {"name": "next", "required": false, "positional": false},
+            {"name": "title", "required": true, "positional": true}
+        ])
+    );
+}
+
+#[test]
+fn inspect_methods_distinguishes_common_and_variant_inputs() {
+    let spec = r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /{scope}:
+    post:
+      operationId: bulkUpdate
+      requestBody:
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [kind, text]
+                  properties:
+                    kind: {type: string}
+                    text: {type: string}
+                - type: object
+                  required: [kind, number]
+                  properties:
+                    kind: {type: string}
+                    number: {type: integer}
+      responses: {'200': {description: ok}}
+    put:
+      operationId: list
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                partName: {type: string}
+      responses: {'200': {description: ok}}
+"#;
+    let out = inspect(&["methods", "-"], spec);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        methods[0]["flags"],
+        serde_json::json!([
+            {"name": "scope", "required": true, "positional": false},
+            {"name": "kind", "required": true, "positional": false},
+            {"name": "text", "required": false, "positional": false},
+            {"name": "number", "required": false, "positional": false}
+        ])
+    );
+    assert_eq!(
+        methods[1]["flags"],
+        serde_json::json!([
+            {"name": "scope", "required": true, "positional": false},
+            {"name": "part-name", "required": false, "positional": false}
         ])
     );
 }

@@ -1,5 +1,7 @@
 //! `forge inspect`, which prints what forge reads in a document.
 
+mod flags;
+
 use std::io::{self, Write};
 use std::path::PathBuf;
 
@@ -19,8 +21,8 @@ enum Command {
     ///
     /// Each method has its group path and name, in kebab-case, as forge
     /// resolves them from x-forge-group-name, x-forge-method-name and the
-    /// operationId, with its HTTP method and path. Other tools' extensions
-    /// are not read: run `forge normalize` on the document first.
+    /// operationId, with its HTTP method, path and input flags.
+    /// Run `forge normalize` first for other tools' extensions.
     Methods(Spec),
 }
 
@@ -57,6 +59,7 @@ fn method(method: Method<'_>) -> Value {
         "name": method.name().kebab(),
         "method": method.http_method().as_str(),
         "path": method.path(),
+        "flags": flags::of(method),
         "hidden": method.is_hidden(),
         "deprecated": method.is_deprecated(),
         "availability": method.availability().map(|availability| availability.as_str()),

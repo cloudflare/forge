@@ -155,7 +155,7 @@ Overlay resolution never performs network requests. `extends` and `$self` accept
 
 ## forge inspect methods
 
-Prints all methods produced by a document as a JSON array. Each entry includes the kebab-case group path and method name derived from `x-forge-group-name`, `x-forge-method-name`, and `operationId`, along with the HTTP method, path, and metadata, allowing external tools to diff API surfaces without reimplementing Forge's naming logic.
+Prints all methods produced by a document as a JSON array. Each entry includes the kebab-case group path and method name derived from `x-forge-group-name`, `x-forge-method-name`, and `operationId`, along with the HTTP method, path, input flags, and metadata.
 
 Command syntax:
 
@@ -181,10 +181,20 @@ Example JSON output:
 ```json
 [
   {
-    "group": ["dns", "records"],
+    "group": [
+      "dns",
+      "records"
+    ],
     "name": "list",
     "method": "GET",
     "path": "/zones/{zone_id}/dns_records",
+    "flags": [
+      {
+        "name": "zone-id",
+        "required": true,
+        "positional": false
+      }
+    ],
     "hidden": false,
     "deprecated": false,
     "availability": null
@@ -193,6 +203,20 @@ Example JSON output:
 ```
 
 Methods appear in depth-first group order starting from the root, sorted by name within each group. `availability` comes from `x-forge-availability`, or is `null` if unset. Documents with validation errors exit with status `1`, matching `forge generate`.
+
+### Input flags
+
+Every method includes a `flags` array, even when empty. Forge lists path parameters in template order, then query parameters, headers, and writable JSON and multipart form fields. Filter by `positional` without sorting to preserve argument order.
+
+| Field | Description |
+| --- | --- |
+| `name` | Kebab-case name without leading hyphens. Forge joins nested field names with hyphens and respects `x-forge-parameter-name` and `x-forge-property-name`. |
+| `required` | Whether the input is required. A required field under an optional object is optional. In a union, only fields required in every non-null variant are required. |
+| `positional` | Whether the input takes a positional slot. By default, only the last path parameter is positional, except for `list` and names starting with `bulk`. |
+
+The operation's `x-forge-params` can override `flagName` by wire name, such as `settings.ttl` for a nested field. Path and query parameters support `hidden` and `required`. A path parameter with a non-null `default` is optional and takes no positional slot. Body fields support `required`. Use `positional` on path parameters or top-level body fields such as strings and numbers.
+
+Forge reports document inputs. A CLI plugin can supply values from global options, add upload flags, or replace a command. Inspecting a document does not run the plugin or reflect those changes.
 
 ## forge-plugin
 

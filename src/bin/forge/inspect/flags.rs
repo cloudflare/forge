@@ -1,0 +1,178 @@
+//! Project method inputs, not any particular generator's runtime options.
+
+use forge::{Json, Location, Method, Model, Name, Scalar, Type};
+use serde::Serialize;
+
+#[derive(Serialize)]
+pub(super) struct Flag {
+    name: String,
+    required: bool,
+    positional: bool,
+}
+
+/// `x-forge-params` keys use wire names, even when a field has been renamed.
+struct Overrides<'f>(Option<&'f Json>);
+
+impl<'f> Overrides<'f> {
+    fn get(&self, key: &str) -> Self {
+        Self(self.0.and_then(|o| o.get(key)))
+    }
+
+    fn boolean(&self, key: &str, default: bool) -> bool {
+        self.get(key).0.and_then(Json::as_bool).unwrap_or(default)
+    }
+
+    fn name(&self, natural: String) -> String {
+        match self.get("flagName").0.and_then(Json::as_str) {
+            Some(name) if !name.is_empty() => Name::new(name).kebab(),
+            _ => natural,
+        }
+    }
+}
+
+pub(super) fn of(method: Method<'_>) -> Vec<Flag> {
+    let mut flags = Vec::new();
+    let overrides = Overrides(method.extension("x-forge-params"));
+    // A request with both parameters and a flattened object body places
+    // the parameter object first in an intersection. Only parameters have
+    // a location, so a body-only object never contributes parameters.
+    let params = match method.request() {
+        Some(Type::Intersection(i)) => i.members().next(),
+        request => request,
+    };
+    if let Some(Type::Object(object)) = params {
+        let name = method.name().kebab();
+        let subject = if name == "list" || name.starts_with("bulk") {
+            None
+        } else {
+            object
+                .fields()
+                .filter(|&f| method.location(f) == Some(Location::Path))
+                .last()
+                .map(|f| f.wire_name())
+        };
+        for field in object.fields() {
+            let Some(location) = method.location(field) else {
+                continue;
+            };
+            let options = overrides.get(field.wire_name());
+            if options.boolean("hidden", false) {
+                continue;
+            }
+            let path = location == Location::Path;
+            let defaulted = path && options.get("default").0.is_some_and(|v| !v.is_null());
+            flags.push(Flag {
+                name: options.name(field.name().kebab()),
+                required: !defaulted && options.boolean("required", field.is_required()),
+                positional: path && !defaulted && options.boolean("positional", Some(field.wire_name()) == subject),
+            });
+        }
+    }
+    if let Some(headers) = method.headers() {
+        for field in headers.fields() {
+            flags.push(Flag {
+                name: overrides.get(field.wire_name()).name(field.name().kebab()),
+                required: field.is_required(),
+                positional: false,
+            });
+        }
+    }
+    if let Some(body) = method.body() {
+        let mut inputs = Vec::new();
+        if let Some(json) = body.json() {
+            inputs = body_flags(json.ty(), "", "", &overrides, &mut Vec::new());
+        }
+        for part in body.contents().filter(|c| c.media_type() == "multipart/form-data") {
+            let fields = body_flags(part.ty(), "", "", &overrides, &mut Vec::new());
+            merge(&mut inputs, fields, false);
+        }
+        flags.extend(inputs);
+    }
+    flags
+}
+
+/// Return writable leaves in declaration order. Follow a model once per
+/// path: two siblings can reference the same model, and a model can recurse.
+fn body_flags<'f>(
+    ty: Type<'f>,
+    wire: &str,
+    prefix: &str,
+    overrides: &Overrides<'f>,
+    active: &mut Vec<Model<'f>>,
+) -> Vec<Flag> {
+    let mut flags = Vec::new();
+    match ty {
+        Type::Model(model) if !active.contains(&model) => {
+            active.push(model);
+            flags = body_flags(model.ty(), wire, prefix, overrides, active);
+            active.pop();
+        }
+        Type::Object(object) if object.fields().len() > 0 => {
+            for field in object.fields().filter(|f| !f.is_read_only()) {
+                let mut key = field.wire_name().to_owned();
+                let mut name = field.name().kebab();
+                if !wire.is_empty() {
+                    key = format!("{wire}.{key}");
+                    name = format!("{prefix}-{name}");
+                }
+                let mut children = body_flags(field.ty(), &key, &name, overrides, active);
+                let required = overrides.get(&key).boolean("required", field.is_required());
+                for child in &mut children {
+                    child.required &= required;
+                }
+                flags.extend(children);
+            }
+        }
+        Type::Intersection(i) => {
+            for member in i.members() {
+                merge(&mut flags, body_flags(member, wire, prefix, overrides, active), false);
+            }
+        }
+        Type::Union(u) => {
+            let members = u.members().filter(|t| !matches!(t, Type::Scalar(Scalar::Null)));
+            for (index, member) in members.enumerate() {
+                merge(
+                    &mut flags,
+                    body_flags(member, wire, prefix, overrides, active),
+                    index > 0,
+                );
+            }
+        }
+        _ if !wire.is_empty() => {
+            let options = overrides.get(wire);
+            let positional = !wire.contains('.')
+                && match ty {
+                    Type::Scalar(Scalar::Boolean) | Type::Object(_) | Type::Model(_) => false,
+                    Type::Array(a) => !matches!(a.elem(), Type::Array(_) | Type::Object(_)),
+                    _ => true,
+                };
+            flags.push(Flag {
+                name: options.name(prefix.to_owned()),
+                required: true,
+                positional: positional && options.boolean("positional", false),
+            });
+        }
+        _ => {}
+    }
+    flags
+}
+
+/// An intersection requires a flag if any member does. A union requires
+/// it only if all members do, including those that omit the field.
+fn merge(flags: &mut Vec<Flag>, others: Vec<Flag>, union: bool) {
+    if union {
+        for flag in flags.iter_mut() {
+            flag.required &= others.iter().any(|other| flag.name == other.name && other.required);
+        }
+    }
+    for mut other in others {
+        if let Some(flag) = flags.iter_mut().find(|f| f.name == other.name) {
+            if !union {
+                flag.required |= other.required;
+            }
+        } else {
+            other.required &= !union;
+            flags.push(other);
+        }
+    }
+}
