@@ -27,8 +27,8 @@ export interface BaseClientOptions {
    */
   query?: URLSearchParams;
   /**
-   * How many times to retry a request that fails with a retryable status
-   * (408, 429, or 5XX). 2 by default; <= 0 turns retries off.
+   * How many times to retry a request that fails with a connection error or
+   * a retryable status (408, 429, or 5XX). 2 by default; <= 0 turns retries off.
    */
   maxRetries?: number;
 }
