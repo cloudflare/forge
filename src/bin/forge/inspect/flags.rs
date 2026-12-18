@@ -84,23 +84,23 @@ pub(super) fn of(method: Method<'_>) -> Vec<Flag> {
     if let Some(headers) = method.headers() {
         for field in headers.fields() {
             let options = overrides.get(field.wire_name());
-            push_input(
-                &mut flags,
-                options.flag(field.name().kebab(), field.is_required(), false),
-            );
+            // Header names are case-insensitive. Only a distinct SDK
+            // name introduces word boundaries from mixed case.
+            let natural = if field.name() == &Name::new(field.wire_name()) {
+                Name::new(&field.wire_name().to_ascii_lowercase()).kebab()
+            } else {
+                field.name().kebab()
+            };
+            push_input(&mut flags, options.flag(natural, field.is_required(), false));
         }
     }
     if let Some(body) = method.body() {
         let mut inputs = Vec::new();
-        // Start with Forge's preferred JSON representation, even when
-        // it has no fields. Each subsequent media type is an alternative.
-        let json = body.json();
-        let alternatives = body.contents().filter(|c| {
-            (c.is_json() && Some(c.media_type()) != json.map(|j| j.media_type()))
-                || c.media_type() == "multipart/form-data"
-        });
-        for (index, content) in json.into_iter().chain(alternatives).enumerate() {
-            let fields = body_flags(content.ty(), "", "", &overrides, &mut Vec::new());
+        // Forge selects a single JSON schema. A multipart form is an
+        // alternative to it, even if the JSON schema has no fields.
+        let forms = body.contents().filter(|c| c.media_type() == "multipart/form-data");
+        for (index, content) in body.json().into_iter().chain(forms).enumerate() {
+            let fields = body_flags(content.ty(), "", "", &overrides, &mut Vec::new(), !content.is_json());
             merge(&mut inputs, fields, index > 0);
         }
         for input in inputs {
@@ -118,23 +118,31 @@ fn body_flags<'f>(
     prefix: &str,
     overrides: &Overrides<'f>,
     active: &mut Vec<Model<'f>>,
+    multipart: bool,
 ) -> Vec<Flag> {
     let mut flags = Vec::new();
     match ty {
         Type::Model(model) if !active.contains(&model) => {
             active.push(model);
-            flags = body_flags(model.ty(), wire, prefix, overrides, active);
+            flags = body_flags(model.ty(), wire, prefix, overrides, active, multipart);
             active.pop();
         }
         Type::Object(object) if object.fields().len() > 0 => {
             for field in object.fields().filter(|f| !f.is_read_only()) {
+                if multipart {
+                    let options = overrides.get(field.wire_name());
+                    // An object-valued part is sent as a single field.
+                    let name = Name::new(field.wire_name()).kebab();
+                    flags.push(options.flag(name, options.boolean("required", field.is_required()), false));
+                    continue;
+                }
                 let mut key = field.wire_name().to_owned();
                 let mut name = field.name().kebab();
                 if !wire.is_empty() {
                     key = format!("{wire}.{key}");
                     name = format!("{prefix}-{name}");
                 }
-                let mut children = body_flags(field.ty(), &key, &name, overrides, active);
+                let mut children = body_flags(field.ty(), &key, &name, overrides, active, false);
                 let required = overrides.get(&key).boolean("required", field.is_required());
                 for child in &mut children {
                     child.required &= required;
@@ -144,7 +152,11 @@ fn body_flags<'f>(
         }
         Type::Intersection(i) => {
             for member in i.members() {
-                merge(&mut flags, body_flags(member, wire, prefix, overrides, active), false);
+                merge(
+                    &mut flags,
+                    body_flags(member, wire, prefix, overrides, active, multipart),
+                    false,
+                );
             }
         }
         Type::Union(u) => {
@@ -152,7 +164,7 @@ fn body_flags<'f>(
             for (index, member) in members.enumerate() {
                 merge(
                     &mut flags,
-                    body_flags(member, wire, prefix, overrides, active),
+                    body_flags(member, wire, prefix, overrides, active, multipart),
                     index > 0,
                 );
             }

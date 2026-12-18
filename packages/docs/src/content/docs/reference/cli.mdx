@@ -210,11 +210,15 @@ Every method includes a `flags` array, even when empty. Forge lists path paramet
 
 | Field | Description |
 | --- | --- |
-| `name` | Kebab-case name without leading hyphens. Forge joins nested field names with hyphens and respects `x-forge-parameter-name` and `x-forge-property-name`. |
-| `required` | Whether the input is required. A required field under an optional object is optional. In a union, only fields required in every non-null variant are required. For multiple JSON or multipart representations, a field must be required in every representation. |
+| `name` | Kebab-case name without leading hyphens. Forge joins nested JSON field names with hyphens and respects `x-forge-property-name`. |
+| `required` | Whether the input is required. A required field under an optional object is optional. In a union, only fields required in every non-null variant are required. If a method accepts both JSON and multipart form data, only fields required in both are required. |
 | `positional` | Whether the input takes a positional slot. By default, only the last path parameter is positional, except for `list` and names starting with `bulk`. |
 
-The operation's `x-forge-params` can override `flagName` by wire name, such as `settings.ttl` for a nested field. Path and query parameters support `hidden` and `required`. A path parameter with a non-null `default` is optional and takes no positional slot. Body fields support `required`. Use `positional` on path parameters or top-level body fields such as strings and numbers.
+Forge lowercases header names before splitting them into words, so `X-FooBar` becomes `x-foobar`. A distinct `x-forge-parameter-name` takes precedence.
+
+Forge selects `application/json` when present, otherwise the first JSON media type in media type order. For `multipart/form-data`, each writable part contributes one flag based on its wire name, even when the part holds an object.
+
+The operation's `x-forge-params` can override `flagName` by wire name, such as `settings.ttl` for a nested field. Path and query parameters support `hidden` and `required`. A path parameter with a non-null `default` is optional and takes no positional slot. Body fields support `required`. Use `positional` on path parameters or top-level JSON fields such as strings and numbers. Query parameters, headers, and multipart parts remain named flags.
 
 Forge reports document inputs. A CLI plugin can supply values from global options, add upload flags, or replace a command. Inspecting a document does not run the plugin or reflect those changes.
 

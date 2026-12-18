@@ -319,6 +319,7 @@ paths:
         parent_id: {positional: true}
         child_id: {flagName: item, positional: true}
         revision: {default: latest}
+        page_size: {positional: true}
         format: {hidden: true}
         title: {positional: true, required: true}
         settings.ttl: {flagName: lifetime}
@@ -478,6 +479,11 @@ paths:
                 id: {type: integer}
                 text: {type: string}
                 title: {type: string}
+          application/vendor+json:
+            schema:
+              type: object
+              properties:
+                extra: {type: string}
           multipart/form-data:
             schema:
               type: object
@@ -513,10 +519,124 @@ paths:
             {"name": "file", "required": false, "positional": false}
         ])
     );
+    assert_eq!(methods[1]["flags"], serde_json::json!([]));
+}
+
+#[test]
+fn inspect_methods_uses_the_preferred_json_content() {
+    let spec = r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items:
+    post:
+      operationId: create
+      requestBody:
+        content:
+          application/alternative+json:
+            schema:
+              type: object
+              properties:
+                label: {type: string}
+                id: {type: integer}
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: integer}
+      responses: {'200': {description: ok}}
+"#;
+    let out = inspect(&["methods", "-"], spec);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        methods[0]["flags"],
+        serde_json::json!([{"name": "id", "required": true, "positional": false}])
+    );
+    let fallback = spec.replace("application/json:", "text/plain:");
+    let out = inspect(&["methods", "-"], &fallback);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        methods[0]["flags"],
+        serde_json::json!([
+            {"name": "label", "required": false, "positional": false},
+            {"name": "id", "required": false, "positional": false}
+        ])
+    );
+}
+
+#[test]
+fn inspect_methods_preserves_distinct_header_names_and_multipart_wire_names() {
+    let spec = r#"openapi: 3.0.3
+info: {title: t, version: '1'}
+paths:
+  /items:
+    post:
+      operationId: create
+      parameters:
+        - {in: header, name: X-FooBar, schema: {type: string}}
+        - in: header
+          name: X-Original
+          x-fern-parameter-name: requestToken
+          schema: {type: string}
+      x-forge-params:
+        otherPart: {flagName: second, required: true}
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [metadata]
+              properties:
+                metadata:
+                  type: object
+                  x-forge-property-name: details
+                  properties:
+                    title: {type: string}
+                otherPart:
+                  type: object
+                  properties:
+                    id: {type: integer}
+      responses: {'200': {description: ok}}
+    put:
+      operationId: replace
+      parameters:
+        - in: header
+          name: X-Other
+          x-forge-parameter-name: xFooBar
+          schema: {type: string}
+      responses: {'200': {description: ok}}
+"#;
+    let normalized = forge("normalize", &["-"], spec);
+    assert!(
+        normalized.status.success(),
+        "{}",
+        String::from_utf8_lossy(&normalized.stderr)
+    );
+    let out = inspect(&["methods", "-"], std::str::from_utf8(&normalized.stdout).unwrap());
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        methods[0]["flags"],
+        serde_json::json!([
+            {"name": "x-foobar", "required": false, "positional": false},
+            {"name": "request-token", "required": false, "positional": false},
+            {"name": "metadata", "required": true, "positional": false},
+            {"name": "second", "required": true, "positional": false}
+        ])
+    );
     assert_eq!(
         methods[1]["flags"],
-        serde_json::json!([{"name": "name", "required": false, "positional": false}])
+        serde_json::json!([{"name": "x-foo-bar", "required": false, "positional": false}])
     );
+    let mut document: serde_json::Value =
+        serde_saphyr::from_str(std::str::from_utf8(&normalized.stdout).unwrap()).unwrap();
+    document["paths"]["/items"]["post"]["x-forge-params"]["X-FooBar"] = serde_json::json!({"flagName": "x-foo-bar"});
+    let out = inspect(&["methods", "-"], &document.to_string());
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(methods[0]["flags"][0]["name"], "x-foo-bar");
 }
 
 #[test]
