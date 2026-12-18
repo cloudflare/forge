@@ -107,8 +107,7 @@ Rules:
   command, for every tool and package manager. Documentation exists to teach people who don't
   already know what to do, let alone the shortcuts, and a single-letter flag hides what the command
   does. A reference page that lists a flag's short alias (`-o`, `--out`) is documenting it, so it
-  stays. `<PackageManagers>` gets its long flags from a pnpm patch of Nimbus's `lib/pkgm.js` (see the
-  README's table of changes).
+  stays. `<PackageManagers>` prints long flags itself.
 - **OpenAPI examples are YAML.** Most people write their OpenAPI documents in YAML, so example
   documents, snippets and file names (`openapi.yaml`, `test/fixtures/*.yaml`) are YAML unless there
   is a specific reason not to, such as a format that is always JSON (`package.json`, MCP client

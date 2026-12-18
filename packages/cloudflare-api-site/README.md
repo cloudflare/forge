@@ -121,10 +121,26 @@ approved zone mapping.
   on a host shared with other sites they belong in the root site's files.
 
 The published spec download is off: Nimbus pretty-prints it, and at 36 MB it is
-over the Workers asset limit. The coordinate manifest
-(`/nimbus-api/coordinates.json`) is off too: nothing cites this site's
-operations yet. MDX validation is off because the site has no authored MDX
-pages.
+over the Workers asset limit. MDX validation is off because the site has no
+authored MDX pages.
+
+The coordinate manifest (`/api/nimbus-api/coordinates.json`) is on, so another
+Nimbus site can cite an operation with `api.ref:api:<operationId>`. Its paths
+leave out the `/api` base, so a citing site sets `origin` with it:
+
+```ts
+apiReferences: [
+  {
+    collection: 'api',
+    manifest: 'https://developers.cloudflare.com/api/nimbus-api/coordinates.json',
+    origin: 'https://developers.cloudflare.com/api',
+  },
+],
+```
+
+A build fetches the manifest without credentials, so while this site is behind
+Access, a citing site reads a copy of `.nimbus/coordinates/` from a build
+instead.
 
 ### Styling
 

@@ -624,8 +624,6 @@ export function forgeApi(spec: ApiVersionSpec['spec']): ApiSpec {
     bundle: false,
     // Nimbus pretty-prints the published spec: 36 MB here, over the 25 MiB Workers asset limit (20 MB minified).
     publishSpec: false,
-    // Nothing cites this site's operations yet, and it sits behind Access.
-    publishCoordinates: false,
     sidebar: 'on-demand',
     requireOperationId: true,
     samples: { generate: [] },
