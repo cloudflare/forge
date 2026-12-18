@@ -109,8 +109,8 @@ const spec: Record<string, unknown> = {
           },
         },
         'x-forge-aliases': [
-          { 'x-fern-sdk-group-name': ['legacy', 'items'], 'x-fern-sdk-method-name': 'get' },
-          { 'x-fern-sdk-group-name': ['alpha', 'legacy-items'], 'x-fern-sdk-method-name': 'get' },
+          { 'x-forge-group-name': ['legacy', 'items'], 'x-forge-method-name': 'get' },
+          { 'x-forge-group-name': ['alpha', 'legacy-items'], 'x-forge-method-name': 'get' },
         ],
       }),
       delete: operation('alpha.items.delete', ['alpha', 'items'], 'delete', {

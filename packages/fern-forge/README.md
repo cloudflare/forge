@@ -115,23 +115,24 @@ operationId: listTokens
 tags:
   - Tokens
 x-forge-aliases:
-  - x-fern-sdk-group-name: accounts.tokens
-    x-fern-sdk-method-name: list
-    x-fern-availability: generally-available
-  - x-fern-sdk-group-name: users.tokens
-    x-fern-sdk-method-name: list
-    x-fern-availability: beta
+  - x-forge-group-name: accounts.tokens
+    x-forge-method-name: list
+    x-forge-availability: generally-available
+  - x-forge-group-name: users.tokens
+    x-forge-method-name: list
+    x-forge-availability: beta
 ```
 
 The aliases add `accounts` and `users` products during discovery. Both products
 use the `Tokens` section.
 
 The alias array must contain at least one entry. Each alias declares a complete
-projection with both SDK names. Forge data, availability, confirmation text,
-argument configuration, and parameter overrides belong to
-the alias that declares them. Primary metadata can appear on the same operation
-and contributes another projection. SDK addresses within the alias array must be
-unique; duplicate group-and-method pairs are rejected as ambiguous.
+projection with both SDK names, read from `x-forge-group-name` and
+`x-forge-method-name`, and its availability from `x-forge-availability`. Forge
+data, confirmation text, argument configuration, and parameter overrides belong
+to the alias that declares them. Primary metadata can appear on the same
+operation and contributes another projection. SDK addresses within the alias
+array must be unique; duplicate group-and-method pairs are rejected as ambiguous.
 
 Every alias produces its own operation page unless multiple mappings resolve to
 the same SDK URL. For a route collision, `astro-fern` generates a page only when
