@@ -19,8 +19,8 @@ enum Command {
     ///
     /// Each method has its group path and name, in kebab-case, as forge
     /// resolves them from x-forge-group-name, x-forge-method-name and the
-    /// operationId, with its HTTP method and path. Other tools' extensions
-    /// are not read: run `forge normalize` on the document first.
+    /// operationId, with its HTTP method, path and parameters. Other tools'
+    /// extensions are not read: run `forge normalize` on the document first.
     Methods(Spec),
 }
 
@@ -84,7 +84,15 @@ fn parameters(method: Method<'_>) -> Option<Vec<Value>> {
             };
             let options = overrides.get(field.wire_name());
             let path = location == Location::Path;
-            let defaulted = path && options.and_then(|o| o.get("default")).is_some_and(|v| !v.is_null());
+            let defaulted = if path {
+                match options.and_then(|o| o.get("default")) {
+                    None | Some(Json::Null) => false,
+                    Some(Json::Bool(_) | Json::Number(_) | Json::String(_)) => true,
+                    Some(_) => return None,
+                }
+            } else {
+                false
+            };
             let name = field.name().kebab();
             parameter(&mut result, options, name, field.is_required(), path, defaulted)?;
         }
@@ -101,23 +109,38 @@ fn parameters(method: Method<'_>) -> Option<Vec<Value>> {
         }
     }
     if let Some(body) = method.body() {
-        let forms = body.contents().filter(|c| c.media_type() == "multipart/form-data");
-        let mut alternatives = body.json().into_iter().chain(forms);
-        if let Some(content) = alternatives.next() {
-            if alternatives.next().is_some() {
-                return None;
-            }
+        if body.contents().any(|c| !c.is_json() && !is_multipart(c.media_type())) {
+            return None;
+        }
+        let forms: Vec<_> = body.contents().filter(|c| is_multipart(c.media_type())).collect();
+        let json = body.json();
+        if (json.is_some() && !forms.is_empty()) || forms.len() > 1 {
+            return None;
+        }
+        if let Some(content) = json.or_else(|| forms.into_iter().next()) {
             properties(
                 content.ty(),
                 !content.is_json(),
+                body.is_required(),
                 &mut Vec::new(),
                 &mut Vec::new(),
                 overrides,
                 &mut result,
             )?;
+        } else if body.is_required() {
+            return None;
         }
     }
     Some(result)
+}
+
+fn is_multipart(media_type: &str) -> bool {
+    media_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .eq_ignore_ascii_case("multipart/form-data")
 }
 
 /// Overrides use the original wire path, even for renamed properties.
@@ -150,14 +173,76 @@ fn parameter(
     }
     let required = boolean("required", required)? && !defaulted;
     let mut entry = json!({"name": name, "required": required});
-    if positional
-        && !defaulted
-        && let Some(value) = options.get("positional")
-    {
-        entry["positional"] = value.as_bool()?.into();
+    if let Some(value) = options.get("positional") {
+        let flag = value.as_bool()?;
+        if positional && !defaulted {
+            entry["positional"] = flag.into();
+        }
     }
     out.push(entry);
     Some(())
+}
+
+/// Reports whether `ty` resolves to a field-bearing object that should be flattened.
+fn has_fields<'f>(ty: Type<'f>, active: &mut Vec<Model<'f>>) -> Option<bool> {
+    match ty {
+        Type::Model(model) => {
+            if active.contains(&model) {
+                return None;
+            }
+            active.push(model);
+            let result = has_fields(model.ty(), active);
+            active.pop();
+            result
+        }
+        Type::Intersection(i) => {
+            let mut saw_fields = None;
+            for member in i.members() {
+                let member_fields = has_fields(member, active)?;
+                if saw_fields.is_some_and(|prev| prev != member_fields) {
+                    return None;
+                }
+                saw_fields = Some(member_fields);
+            }
+            Some(saw_fields.unwrap_or(false))
+        }
+        Type::Union(u) => {
+            let mut members = u.members().filter(|m| !matches!(m, Type::Scalar(Scalar::Null)));
+            let member = members.next()?;
+            if members.next().is_some() {
+                return None;
+            }
+            has_fields(member, active)
+        }
+        Type::Object(object) => Some(object.fields().len() > 0),
+        _ => Some(false),
+    }
+}
+
+/// Reports whether an array's element type is a scalar (other than boolean/null) or enum,
+/// unwrapping `$ref` models and nullable unions.
+fn is_positional_array_elem<'f>(ty: Type<'f>, active: &mut Vec<Model<'f>>) -> bool {
+    match ty {
+        Type::Model(model) => {
+            if active.contains(&model) {
+                return false;
+            }
+            active.push(model);
+            let ok = is_positional_array_elem(model.ty(), active);
+            active.pop();
+            ok
+        }
+        Type::Union(u) => {
+            let mut members = u.members().filter(|m| !matches!(m, Type::Scalar(Scalar::Null)));
+            let Some(member) = members.next() else {
+                return false;
+            };
+            members.next().is_none() && is_positional_array_elem(member, active)
+        }
+        Type::Scalar(s) => !matches!(s, Scalar::Boolean | Scalar::Null),
+        Type::Enum(_) => true,
+        _ => false,
+    }
 }
 
 /// Follow model references on this path only. Arrays and multipart parts
@@ -165,6 +250,7 @@ fn parameter(
 fn properties<'f>(
     ty: Type<'f>,
     multipart: bool,
+    body_required: bool,
     path: &mut Vec<Field<'f>>,
     active: &mut Vec<Model<'f>>,
     overrides: &Json,
@@ -176,12 +262,18 @@ fn properties<'f>(
                 return None;
             }
             active.push(model);
-            properties(model.ty(), multipart, path, active, overrides, out)?;
+            properties(model.ty(), multipart, body_required, path, active, overrides, out)?;
             active.pop();
         }
         Type::Intersection(i) => {
+            if !path.is_empty() && !has_fields(ty, active)? {
+                let wire = path.iter().map(|f| f.wire_name()).collect::<Vec<_>>().join(".");
+                let name = path.iter().map(|f| f.name().kebab()).collect::<Vec<_>>().join("-");
+                let required = body_required && path.iter().all(|f| f.is_required());
+                return parameter(out, overrides.get(&wire), name, required, false, false);
+            }
             for member in i.members() {
-                properties(member, multipart, path, active, overrides, out)?;
+                properties(member, multipart, body_required, path, active, overrides, out)?;
             }
         }
         Type::Union(u) => {
@@ -190,17 +282,18 @@ fn properties<'f>(
             if members.next().is_some() {
                 return None;
             }
-            properties(member, multipart, path, active, overrides, out)?;
+            properties(member, multipart, body_required, path, active, overrides, out)?;
         }
         Type::Object(object) if object.fields().len() > 0 => {
             for field in object.fields().filter(|f| !f.is_read_only()) {
                 if multipart {
-                    let name = Name::new(field.wire_name()).kebab();
+                    let name = field.name().kebab();
                     let options = overrides.get(field.wire_name());
-                    parameter(out, options, name, field.is_required(), false, false)?;
+                    let required = body_required && field.is_required();
+                    parameter(out, options, name, required, false, false)?;
                 } else {
                     path.push(field);
-                    properties(field.ty(), multipart, path, active, overrides, out)?;
+                    properties(field.ty(), multipart, body_required, path, active, overrides, out)?;
                     path.pop();
                 }
             }
@@ -211,13 +304,13 @@ fn properties<'f>(
             let positional = path.len() == 1
                 && match ty {
                     Type::Scalar(Scalar::Boolean) | Type::Object(_) => false,
-                    Type::Array(a) => matches!(a.elem(), Type::Scalar(_) | Type::Enum(_)),
+                    Type::Array(a) => is_positional_array_elem(a.elem(), active),
                     _ => true,
                 };
-            let required = path.iter().all(|f| f.is_required());
+            let required = body_required && path.iter().all(|f| f.is_required());
             parameter(out, overrides.get(&wire), name, required, positional, false)?;
         }
-        _ => {}
+        _ => return None,
     }
     Some(())
 }
