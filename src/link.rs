@@ -1884,14 +1884,26 @@ impl<'d> Builder<'d> {
     /// constrains the value.
     fn union(&mut self, schema: &'d SchemaObject, members: &'d [Schema], exclusive: bool) -> Option<TypeId> {
         let doc = self.doc;
+        let required_group = !exclusive
+            && schema.discriminator.is_none()
+            && members.iter().all(|&member| {
+                matches!(member, Schema::Object(object) if {
+                    let branch = doc.get(object);
+                    is_required_only(doc, member) && !branch.not && !branch.nullable
+                        && doc.list(branch.types) == [SchemaType::Object]
+                })
+            });
         let mut kept: Vec<(Schema, TypeId)> = Vec::with_capacity(members.len());
         for &member in members {
             if !is_constraint_only(doc, member) {
                 let ty = self.ty(member);
                 kept.push((member, ty));
             } else if let Schema::Object(object) = member {
-                // Left out of the type, but not its extensions.
                 self.schema_extensions(object);
+                if required_group {
+                    let ty = self.required_object(doc.list(doc.get(object).required));
+                    kept.push((member, ty));
+                }
             }
         }
         if kept.is_empty() {
@@ -1905,6 +1917,34 @@ impl<'d> Builder<'d> {
             types.push(ty);
         }
         Some(self.union_of(&types, discriminator, exclusive))
+    }
+
+    fn required_object(&mut self, required: &[Str]) -> TypeId {
+        let unknown = self.scalar(Scalar::Unknown);
+        let mut fields = self.spare_fields.pop().unwrap_or_default();
+        for &name in required {
+            let wire_name = self.doc.str(name);
+            if fields
+                .iter()
+                .any(|field| self.strings.get(field.wire_name) == wire_name)
+            {
+                continue;
+            }
+            fields.push(FieldData {
+                wire_name: self.strings.push(wire_name),
+                name: self.name(wire_name),
+                required: true,
+                ty: unknown,
+                description: Str::default(),
+                deprecated: false,
+                read_only: false,
+                sensitive: false,
+                default: None,
+                extensions: Span::default(),
+            });
+        }
+        self.check_names(&fields, "fields");
+        self.object_of(fields, Some(unknown))
     }
 
     /// Returns the union of `members`, which is `exclusive` if a value is
