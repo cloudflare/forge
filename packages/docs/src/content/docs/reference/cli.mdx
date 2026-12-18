@@ -178,7 +178,7 @@ forge normalize openapi.yaml | forge inspect methods -
 
 Each method includes a `parameters` array listing path parameters in template order, then query parameters, headers, and writable body fields. Each entry includes a kebab-case `name` and a `required` boolean. Forge includes `positional` only when `x-forge-params` explicitly sets it on an eligible path parameter or top-level JSON field.
 
-An empty array means the method has no parameters. If Forge cannot determine a complete list, it returns `null` for that method. Examples include conflicting names, invalid overrides, and recursive object fields.
+An empty array means the method has no visible parameters (it has none, or every parameter is hidden or read-only). If Forge cannot determine a complete list, it returns `null` for that method. Examples include conflicting names, invalid overrides, and recursive object fields.
 
 Example JSON output:
 
