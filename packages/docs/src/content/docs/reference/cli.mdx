@@ -234,6 +234,8 @@ Read these [request fields](/concepts/requests-and-responses/) for each method. 
 | `models` | Look up an input model by schema name. Each entry includes `name`, `group`, `description`, `deprecated`, `extensions`, and `type`. |
 | `extensions` | An array of `[name, value]` pairs, including extensions such as `x-forge-params`. Forge lists repeated keys nearest first. |
 
+Forge lists path parameters in template order, then query parameters. Query and header parameters follow declaration order, with path item parameters first.
+
 Use `wireName` for the original field name and `name` for the resolved kebab-case name. Each field also includes `type`, `description`, `required`, `deprecated`, `readOnly`, `writeOnly`, `sensitive`, and `extensions`. Forge omits `default` when absent but keeps an explicit `null`.
 
 Use `kind` to identify each [type](/concepts/types/):
@@ -243,9 +245,9 @@ Use `kind` to identify each [type](/concepts/types/):
 | `scalar` | `scalar` names the primitive. Numbers also include the `number` format. |
 | `enum` | `values` lists the allowed literals. |
 | `array` | `elem` gives the element type. Forge includes `minItems` and `maxItems` when present. |
-| `object` | `fields` lists fields in model order. If the object allows extra properties, `extra` gives their type. |
+| `object` | Forge leaves the order of `fields` unspecified except for request and header parameters. If the object allows extra properties, `extra` gives their type. |
 | `intersection` | All types in `members` apply. |
-| `union` | `members` lists alternatives. If `exclusive` is true, exactly one must match. An optional `discriminator` lists `wireName`, `name`, and `cases` as `[value, type]` pairs. Its `default` model key is optional. |
+| `union` | `members` lists alternatives. If `exclusive` is true, a value matches at most one member. An optional `discriminator` includes `wireName`, `name`, and `cases`. Each case is a `[value, type]` pair. The `default` model key is optional. |
 | `model` | Look up `model` in the method's `models`. Forge lists each model once, even if it refers to itself. |
 
 ## forge-plugin
