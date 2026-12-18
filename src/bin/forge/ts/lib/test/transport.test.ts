@@ -789,20 +789,28 @@ describe('Transport retries', () => {
     assert.equal(yes.calls.length, 2);
   });
 
-  test('retries fetch errors', async () => {
+  test('does not retry fetch errors', async () => {
     let attempts = 0;
-    const transport = client(
-      async () => {
-        attempts++;
-        if (attempts === 1) {
-          throw new TypeError('network down');
-        }
-        return json({ ok: true });
-      },
-      { maxRetries: 1 },
+    const transport = client(async () => {
+      attempts++;
+      throw new TypeError('network down');
+    });
+    await assert.rejects(transport.send(get, undefined, undefined), /network down/);
+    assert.equal(attempts, 1);
+  });
+
+  test('waits for a short Retry-After, and returns the response for a long one', async () => {
+    const short = fake(busy(503, { 'retry-after': '0.05' }), json({}));
+    const start = Date.now();
+    await client(short.fetch).send(get, undefined, undefined);
+    assert.ok(Date.now() - start >= 40);
+    assert.equal(short.calls.length, 2);
+    const long = fake(busy(429, { 'retry-after': '120' }));
+    await assert.rejects(
+      client(long.fetch).send(get, undefined, undefined),
+      (error: unknown) => error instanceof ApiError && error.status === 429,
     );
-    assert.deepEqual(await transport.send(get, undefined, undefined), { ok: true });
-    assert.equal(attempts, 2);
+    assert.equal(long.calls.length, 1);
   });
 
   test('resends the body', async () => {

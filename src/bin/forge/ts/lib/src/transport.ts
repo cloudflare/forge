@@ -27,8 +27,8 @@ export interface BaseClientOptions {
    */
   query?: URLSearchParams;
   /**
-   * How many times to retry a request that fails with a connection error or
-   * a retryable status (408, 429, or 5XX). 2 by default; 0 turns retries off.
+   * How many times to retry a request that fails with a retryable status
+   * (408, 429, or 5XX). 2 by default; <= 0 turns retries off.
    */
   maxRetries?: number;
 }
@@ -208,16 +208,18 @@ function retryable(response: Response): boolean {
   return response.status === 408 || response.status === 429 || response.status >= 500;
 }
 
-// How long to wait before retry number attempt (from 0): the response's
-// Retry-After when it asks for at most a minute, or else exponential backoff
-// from half a second to 8 seconds, less up to a quarter for jitter.
-function retryDelay(attempt: number, response: Response | undefined): number {
-  const after = response?.headers.get('retry-after');
+// How long to wait before retry number attempt (from 0). A Retry-After is
+// followed as sent, and one asking for more than a minute returns undefined,
+// so the caller gets the response rather than a silent long wait. Without
+// one, back off exponentially from half a second to 8 seconds, less up to a
+// quarter for jitter.
+function retryDelay(attempt: number, response: Response): number | undefined {
+  const after = response.headers.get('retry-after');
   if (after) {
     const seconds = Number(after);
     const ms = Number.isNaN(seconds) ? Date.parse(after) - Date.now() : seconds * 1000;
-    if (ms >= 0 && ms <= 60_000) {
-      return ms;
+    if (!Number.isNaN(ms)) {
+      return ms > 60_000 ? undefined : Math.max(ms, 0);
     }
   }
   return Math.min(500 * 2 ** attempt, 8000) * (1 - Math.random() * 0.25);
@@ -335,20 +337,15 @@ export class Transport {
     const maxRetries = options?.maxRetries ?? this.#options.maxRetries ?? 2;
     let response: Response;
     for (let attempt = 0; ; attempt++) {
-      try {
-        response = await fetcher(url, init);
-      } catch (e) {
-        if (attempt >= maxRetries || options?.signal?.aborted) {
-          throw e;
-        }
-        await sleep(retryDelay(attempt, undefined), options?.signal);
-        continue;
-      }
-      if (attempt >= maxRetries || !retryable(response)) {
+      // A fetch that throws isn't retried: it may have reached the server, and
+      // it also throws for caller mistakes like a malformed URL.
+      response = await fetcher(url, init);
+      const delay = attempt < maxRetries && retryable(response) ? retryDelay(attempt, response) : undefined;
+      if (delay === undefined) {
         break;
       }
       await response.body?.cancel();
-      await sleep(retryDelay(attempt, response), options?.signal);
+      await sleep(delay, options?.signal);
     }
     options?.onResponse?.(response);
     if (response.status < 200 || response.status > 299) {
