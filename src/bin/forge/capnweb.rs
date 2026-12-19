@@ -21,33 +21,30 @@
 
 use std::collections::HashSet;
 
-use forge::ts::{File, Fragment, Ident, Module, PREAMBLE, frag, p};
+use forge::ts::{File, Fragment, Ident, Module, frag, p};
 use forge::{Err, Forge, Group, Method, Plugin};
 
 use rayon::prelude::*;
 
 use crate::ts::client::{Request, group_name, method_doc, method_name, request_name, response_name, skipped};
+use crate::ts::path;
 use crate::ts::types::{doc, identifier, key};
-use crate::ts::{self, path};
 
 /// Generates a Cap'n Web server.
 pub struct Generator;
 
 impl Plugin for Generator {
-    type File = ts::File;
+    type File = File;
 
     /// Returns the options.ts every server imports, then the server.ts and
     /// index.ts of each group, which are generated in parallel.
-    fn generate(&self, forge: &Forge) -> Result<impl Iterator<Item = ts::File>, Err> {
+    fn generate(&self, forge: &Forge) -> Result<impl Iterator<Item = File>, Err> {
         let (_, source) = OPTIONS_SOURCE.split_once('\n').unwrap_or_default();
-        let mut files = vec![ts::File::Runtime {
-            path: OPTIONS.as_str().to_owned(),
-            content: format!("{PREAMBLE}{source}"),
-        }];
+        let mut files = vec![File::with_content(OPTIONS, source)];
         let groups: Vec<Group<'_>> = forge.groups().collect();
         let per_group = groups
             .par_iter()
-            .map(|&group| Ok(vec![ts::File::Ts(server(group)?), ts::File::Ts(index(group))]))
+            .map(|&group| Ok(vec![server(group)?, index(group)]))
             .collect::<Result<Vec<_>, Err>>()?;
         files.extend(per_group.into_iter().flatten());
         Ok(files.into_iter())

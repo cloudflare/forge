@@ -458,3 +458,13 @@ fn models() {
         ])
     );
 }
+
+#[test]
+fn with_content_prepends_preamble_and_skips_empty() {
+    let fixed = File::with_content(Module::new("_/runtime.ts"), "export const x = 1;\n");
+    let raw = String::from_utf8(crate::plugin::File::content(&fixed).unwrap().into_owned()).unwrap();
+    assert_eq!(raw, format!("{PREAMBLE}export const x = 1;\n"));
+
+    let empty = File::with_content(Module::new("_/empty.ts"), "");
+    assert!(crate::plugin::File::content(&empty).unwrap().is_empty());
+}

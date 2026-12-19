@@ -26,6 +26,9 @@ pub struct File {
     body: Fragment,
     /// How many levels to indent the lines printed next.
     depth: usize,
+    /// Fixed source text written after [`PREAMBLE`], when constructed with
+    /// [`File::with_content`].
+    fixed: Option<String>,
 }
 
 impl File {
@@ -35,6 +38,18 @@ impl File {
             module,
             body: Fragment::new(),
             depth: 0,
+            fixed: None,
+        }
+    }
+
+    /// Returns a file at `module` whose rendered content is [`PREAMBLE`]
+    /// followed by `content` verbatim, or empty when `content` is empty.
+    pub fn with_content(module: Module, content: impl Into<String>) -> File {
+        File {
+            module,
+            body: Fragment::new(),
+            depth: 0,
+            fixed: Some(content.into()),
         }
     }
 
@@ -105,6 +120,12 @@ impl File {
     /// Returns the content of the file as text, as
     /// [`content`](plugin::File::content) describes it.
     pub(super) fn render(&self) -> String {
+        if let Some(fixed) = &self.fixed {
+            if fixed.is_empty() {
+                return String::new();
+            }
+            return format!("{PREAMBLE}{fixed}");
+        }
         if self.body.is_empty() {
             return String::new();
         }
