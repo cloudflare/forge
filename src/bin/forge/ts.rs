@@ -3,9 +3,7 @@
 //! Every group gets a client.ts, a models.ts and an index.ts in its
 //! directory. The root also gets the runtime library, in `_/`.
 
-use std::borrow::Cow;
-
-use forge::ts::{self, Ident, Module, PREAMBLE};
+use forge::ts::{self, Ident, Module};
 use forge::{Err, Forge, Group, Model, Plugin};
 use rayon::prelude::*;
 
@@ -20,17 +18,14 @@ pub(crate) mod types;
 pub struct Generator;
 
 impl Plugin for Generator {
-    type File = File;
+    type File = ts::File;
 
     /// Returns the runtime library, then the files of each group, which are
     /// generated in parallel.
-    fn generate(&self, forge: &Forge) -> Result<impl Iterator<Item = File>, Err> {
-        let mut files: Vec<File> = RUNTIME
+    fn generate(&self, forge: &Forge) -> Result<impl Iterator<Item = ts::File>, Err> {
+        let mut files: Vec<ts::File> = RUNTIME
             .iter()
-            .map(|&(path, source)| File::Runtime {
-                path: RUNTIME_DIR.sub(path).as_str().to_owned(),
-                content: format!("{PREAMBLE}{source}"),
-            })
+            .map(|&(path, source)| ts::File::with_content(RUNTIME_DIR.sub(path), source))
             .collect();
         let groups: Vec<Group<'_>> = forge.groups().collect();
         let per_group = groups
@@ -44,40 +39,9 @@ impl Plugin for Generator {
 
 /// Returns the client.ts, models.ts and index.ts of `group`. A group without
 /// models has an empty models.ts, which isn't written.
-fn group_files(group: Group<'_>) -> Result<Vec<File>, Err> {
+fn group_files(group: Group<'_>) -> Result<Vec<ts::File>, Err> {
     let models = models::models(group).map_err(|errs| errs.join("\n"))?;
-    Ok(vec![
-        File::Ts(client::client(group)),
-        File::Ts(models),
-        File::Ts(index::index(group)),
-    ])
-}
-
-/// A file of the SDK.
-// TODO: Replace with `ts::File` once it can hold fixed content, such as a
-// constructor that takes the text to write after the preamble.
-pub enum File {
-    /// A generated file.
-    Ts(ts::File),
-    /// A file with fixed content, such as one of the runtime library: its
-    /// path, and its content after the preamble.
-    Runtime { path: String, content: String },
-}
-
-impl forge::File for File {
-    fn path(&self) -> &str {
-        match self {
-            File::Ts(f) => forge::File::path(f),
-            File::Runtime { path, .. } => path,
-        }
-    }
-
-    fn content(&self) -> Result<Cow<'_, [u8]>, Err> {
-        match self {
-            File::Ts(f) => forge::File::content(f),
-            File::Runtime { content, .. } => Ok(Cow::Borrowed(content.as_bytes())),
-        }
-    }
+    Ok(vec![client::client(group), models, index::index(group)])
 }
 
 /// Returns the names of the groups down to `group`, in camelCase and
