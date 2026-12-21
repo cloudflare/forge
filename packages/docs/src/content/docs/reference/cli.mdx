@@ -155,7 +155,7 @@ Overlay resolution never performs network requests. `extends` and `$self` accept
 
 ## forge inspect methods
 
-Prints all methods produced by a document as a JSON array. Each entry includes the kebab-case group path and method name derived from `x-forge-group-name`, `x-forge-method-name`, and `operationId`, along with the HTTP method, path, and metadata, allowing external tools to diff API surfaces without reimplementing Forge's naming logic.
+List methods as a JSON array. Forge resolves group and method names in kebab-case from `x-forge-group-name`, `x-forge-method-name`, and `operationId`.
 
 Command syntax:
 
@@ -176,15 +176,28 @@ forge inspect methods openapi.yaml
 forge normalize openapi.yaml | forge inspect methods -
 ```
 
+Each method includes a `parameters` array listing path parameters in template order, then query parameters, headers, and writable body fields. Each entry includes a kebab-case `name` and a `required` boolean. Forge includes `positional` only when `x-forge-params` explicitly sets it on an eligible path parameter or top-level JSON field.
+
+An empty array means the method has no visible parameters (it has none, or every parameter is hidden or read-only). If Forge cannot determine a complete list, it returns `null` for that method. Examples include conflicting names, invalid overrides, and recursive object fields.
+
 Example JSON output:
 
 ```json
 [
   {
-    "group": ["dns", "records"],
+    "group": [
+      "dns",
+      "records"
+    ],
     "name": "list",
     "method": "GET",
     "path": "/zones/{zone_id}/dns_records",
+    "parameters": [
+      {
+        "name": "zone-id",
+        "required": true
+      }
+    ],
     "hidden": false,
     "deprecated": false,
     "availability": null
