@@ -742,6 +742,11 @@ function busy(status = 503, headers: HeadersInit = { 'retry-after': '0' }): Resp
   return json({ message: 'busy' }, { status, headers });
 }
 
+// An x-ratelimit-reset value, in Unix seconds, ms from now.
+function resetIn(ms: number): string {
+  return String(Math.ceil((Date.now() + ms) / 1000));
+}
+
 describe('Transport retries', () => {
   test('retries a retryable status, then returns the response', async () => {
     const { fetch, calls } = fake(busy(503), busy(429), json({ ok: true }));
@@ -789,14 +794,51 @@ describe('Transport retries', () => {
     assert.equal(yes.calls.length, 2);
   });
 
-  test('does not retry fetch errors', async () => {
+  test('retries fetch errors on a GET', async () => {
     let attempts = 0;
+    const transport = client(async () => {
+      attempts++;
+      if (attempts === 1) {
+        throw new TypeError('network down');
+      }
+      return json({ ok: true });
+    });
+    assert.deepEqual(await transport.send(get, undefined, undefined), { ok: true });
+    assert.equal(attempts, 2);
+  });
+
+  test('does not retry fetch errors on a POST', async () => {
+    let attempts = 0;
+    const post: Operation = { method: 'POST', route: '/things', response: null };
     const transport = client(async () => {
       attempts++;
       throw new TypeError('network down');
     });
-    await assert.rejects(transport.send(get, undefined, undefined), /network down/);
+    await assert.rejects(transport.send(post, undefined, undefined), /network down/);
     assert.equal(attempts, 1);
+  });
+
+  test('does not retry a fetch the caller aborted', async () => {
+    let attempts = 0;
+    const controller = new AbortController();
+    controller.abort();
+    const transport = client(async () => {
+      attempts++;
+      throw new DOMException('aborted', 'AbortError');
+    });
+    await assert.rejects(transport.send(get, undefined, { signal: controller.signal }), /aborted/);
+    assert.equal(attempts, 1);
+  });
+
+  test('retries when cancelling the body fails', async () => {
+    const stream = new ReadableStream({
+      cancel() {
+        throw new Error('reset');
+      },
+    });
+    const { fetch, calls } = fake(new Response(stream, { status: 503, headers: { 'retry-after': '0' } }), json({}));
+    await client(fetch).send(get, undefined, undefined);
+    assert.equal(calls.length, 2);
   });
 
   test('waits for a short Retry-After, and returns the response for a long one', async () => {
@@ -811,6 +853,49 @@ describe('Transport retries', () => {
       (error: unknown) => error instanceof ApiError && error.status === 429,
     );
     assert.equal(long.calls.length, 1);
+  });
+
+  test('takes retry-after-ms over Retry-After', async () => {
+    const { fetch, calls } = fake(busy(503, { 'retry-after-ms': '10', 'retry-after': '120' }), json({}));
+    await client(fetch).send(get, undefined, undefined);
+    assert.equal(calls.length, 2);
+  });
+
+  test('reads Retry-After as an HTTP-date', async () => {
+    const past = fake(busy(503, { 'retry-after': new Date(Date.now() - 5000).toUTCString() }), json({}));
+    const start = Date.now();
+    await client(past.fetch).send(get, undefined, undefined);
+    assert.ok(Date.now() - start < 300, 'a date in the past retries at once, without backoff');
+    assert.equal(past.calls.length, 2);
+    const later = fake(busy(429, { 'retry-after': new Date(Date.now() + 120_000).toUTCString() }));
+    await assert.rejects(
+      client(later.fetch).send(get, undefined, undefined),
+      (error: unknown) => error instanceof ApiError && error.status === 429,
+    );
+    assert.equal(later.calls.length, 1);
+  });
+
+  test('backs off for a negative Retry-After', async () => {
+    const { fetch, calls } = fake(busy(503, { 'retry-after': '-5' }), json({}));
+    const start = Date.now();
+    await client(fetch).send(get, undefined, undefined);
+    assert.ok(Date.now() - start >= 350, 'waits the backoff, not 0ms');
+    assert.equal(calls.length, 2);
+  });
+
+  test('follows x-ratelimit-reset on a 429 only', async () => {
+    const soon = fake(busy(429, { 'x-ratelimit-reset': resetIn(0) }), json({}));
+    await client(soon.fetch).send(get, undefined, undefined);
+    assert.equal(soon.calls.length, 2);
+    const later = fake(busy(429, { 'x-ratelimit-reset': resetIn(120_000) }));
+    await assert.rejects(
+      client(later.fetch).send(get, undefined, undefined),
+      (error: unknown) => error instanceof ApiError && error.status === 429,
+    );
+    assert.equal(later.calls.length, 1);
+    const server = fake(busy(503, { 'x-ratelimit-reset': resetIn(120_000) }), json({}));
+    await client(server.fetch).send(get, undefined, undefined);
+    assert.equal(server.calls.length, 2, 'a 5XX ignores x-ratelimit-reset');
   });
 
   test('resends the body', async () => {
