@@ -47,9 +47,13 @@ impl Syntax {
         }
     }
 
-    /// Reads a `T` from `document`, written in this syntax. A YAML error says
-    /// where it is, as `at line 3, column 7`, and a JSON one as
-    /// `at line 3 column 7`.
+    /// Reads a `T` from `document`, written in this syntax.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `document` isn't a `T` written in this syntax. A
+    /// YAML error says where it is, as `at line 3, column 7`, and a JSON one
+    /// as `at line 3 column 7`.
     pub fn read<T: DeserializeOwned>(self, document: &[u8]) -> Result<T, Err> {
         match self {
             Syntax::Json => Ok(serde_json::from_slice(document)?),

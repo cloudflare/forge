@@ -67,6 +67,11 @@ pub struct WasmFile {
 
 impl WasmPlugin {
     /// Compiles the component in the file at `path`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error, after `path`, if the file can't be read or
+    /// [`new`](WasmPlugin::new) fails.
     pub fn from_file(path: impl AsRef<Path>) -> Result<WasmPlugin, Err> {
         let path = path.as_ref();
         let wasm = std::fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
@@ -74,6 +79,11 @@ impl WasmPlugin {
     }
 
     /// Compiles the component `wasm`, in the binary format.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `wasm` isn't a valid component of the `plugin`
+    /// world.
     pub fn new(wasm: &[u8]) -> Result<WasmPlugin, Err> {
         let mut config = Config::new();
         config.wasm_component_model(true);
