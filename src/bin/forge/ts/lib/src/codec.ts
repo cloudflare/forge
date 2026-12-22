@@ -301,6 +301,7 @@ function attempt(fn: () => unknown, fallback: unknown): unknown {
 }
 
 function toText(value: unknown): unknown {
+  // oxlint-disable-next-line typescript/no-base-to-string -- A Temporal value prints as its ISO 8601 string.
   return typeof value === 'object' && value !== null ? String(value) : value;
 }
 
