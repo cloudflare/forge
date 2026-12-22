@@ -8,7 +8,7 @@ export function isJsonMediaType(mediaType: string): boolean {
  * Picks the representation that should lead documentation: JSON with a schema,
  * then any representation with a schema, then JSON without one, then source order.
  */
-export function preferredRequestRepresentation<T extends { mediaType: string; schema: unknown | null }>(
+export function preferredRequestRepresentation<T extends { mediaType: string; schema: unknown }>(
   representations: readonly T[],
 ): T | undefined {
   return (
