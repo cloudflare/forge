@@ -112,7 +112,6 @@ too_many_lines                     = "allow"
 trivially_copy_pass_by_ref         = "allow"
 
 assert_is_empty                    = "allow"
-default_trait_access               = "allow"
 unnecessary_debug_formatting       = "allow"
 
 allow_attributes                   = "deny"
