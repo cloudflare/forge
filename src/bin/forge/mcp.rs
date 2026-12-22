@@ -1254,7 +1254,7 @@ mod tests {
     #[test]
     fn bodies_in_any_media_type() {
         let files = generate(
-            r##"{
+            r#"{
               "openapi": "3.1.0",
               "info": {"title": "t", "version": "1"},
               "paths": {
@@ -1308,7 +1308,7 @@ mod tests {
                   }
                 }
               }
-            }"##,
+            }"#,
         );
         let tools = file(&files, "kv/tools.ts");
         let compact: String = tools.split_whitespace().collect();
