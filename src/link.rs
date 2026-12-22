@@ -1914,21 +1914,24 @@ impl<'d> Builder<'d> {
     /// same type are one member. A single member is the type itself. Null
     /// is a member of a union around a discriminated one, so that the
     /// discriminated union has only its cases.
+    ///
+    /// A union of null and one union without a discriminator, and without
+    /// a discriminator of its own, takes that union's exclusivity:
+    /// `anyOf: [{oneOf: [A, B]}, {type: "null"}]` is how OpenAPI 3.1 makes a
+    /// `oneOf` nullable, and is exclusive like `nullable: true` on the
+    /// `oneOf`.
     fn union_of(
         &mut self,
         members: &[TypeId],
         discriminator: Option<DiscriminatorData>,
         mut exclusive: bool,
     ) -> TypeId {
-        // `anyOf: [{oneOf: [A, B]}, {type: "null"}]` is how OpenAPI 3.1 makes
-        // a `oneOf` nullable: a value is null or exactly one of A and B. Null
-        // is not a value of A or B, so the union stays exclusive, as it does
-        // for `nullable: true` on the `oneOf`.
-        if !exclusive {
-            let mut others = members
+        if !exclusive && discriminator.is_none() {
+            let (nulls, others): (Vec<TypeId>, Vec<TypeId>) = members
                 .iter()
-                .filter(|&&member| !matches!(self.types[member.index()], TypeData::Scalar(Scalar::Null)));
-            if let (Some(&only), None) = (others.next(), others.next())
+                .partition(|&&member| matches!(self.types[member.index()], TypeData::Scalar(Scalar::Null)));
+            if !nulls.is_empty()
+                && let [only] = others[..]
                 && let TypeData::Union(inner) = &self.types[only.index()]
                 && inner.discriminator.is_none()
             {

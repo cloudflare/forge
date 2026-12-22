@@ -165,6 +165,28 @@ fn any_of_any_of_and_null_is_not_exclusive() {
 }
 
 #[test]
+fn any_of_one_of_and_null_with_a_discriminator_is_not_exclusive() {
+    let forge = parse(&responding_with_schemas(
+        r##"{
+          "anyOf": [
+            {"oneOf": [{"$ref": "#/components/schemas/A"}, {"$ref": "#/components/schemas/B"}]},
+            {"type": "null"}
+          ],
+          "discriminator": {"propertyName": "kind"}
+        }"##,
+        A_AND_B,
+    ));
+
+    let ty = response_type(&forge, "a.get");
+    assert_eq!(kinds(ty), ["Null", "Union"]);
+    let Some(Type::Union(cases)) = union(ty).members().find(|member| matches!(member, Type::Union(_))) else {
+        panic!("want a discriminated union in {:?}", kinds(ty));
+    };
+    assert!(cases.discriminator().is_some());
+    assert!(!cases.is_exclusive());
+}
+
+#[test]
 fn one_of_with_an_any_of_member_is_not_exclusive() {
     let forge = parse(&responding_with(
         r#"{

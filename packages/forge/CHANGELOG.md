@@ -5,6 +5,16 @@ Notable changes to `cloudflare-forge` (the Rust crate) and
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Pre-1.0,
 a breaking change bumps the minor and a non-breaking change bumps the patch.
 
+## [Unreleased]
+
+### Fixed
+
+- `anyOf: [{oneOf: [...]}, {type: "null"}]`, the OpenAPI 3.1 way to make a
+  `oneOf` nullable, is an exclusive union, as `nullable: true` on the
+  `oneOf` is. It was not exclusive, so plugins that read `is_exclusive()`
+  treated the two forms differently.
+  ([#256](https://github.com/cloudflare/forge/pull/256))
+
 ## [0.5.1] - 2026-12-18
 
 ### Added
