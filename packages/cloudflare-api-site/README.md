@@ -108,8 +108,8 @@ approved zone mapping.
   `/tooling/<command path>/`. They render on request, inside `CommandPage.astro`,
   with the same API sidebar as the API pages (`ApiNavigation.astro`), opened at
   the overview or the command's product.
-  The catalog in `src/command-reference/_generated/` is copied from
-  `cloudflare/cf`; replace it to refresh the commands.
+  The commands come from `hand-written-commands.json` on the main branch of
+  cloudflare/cf (`src/cf-metadata.ts`), fetched on each build.
 - `src/components/ui/` holds the Nimbus starter components the site owns,
   including the API layout, sidebar, field rows, and code rail, with Cloudflare
   notices, Terraform, and tooling added.
@@ -121,10 +121,26 @@ approved zone mapping.
   on a host shared with other sites they belong in the root site's files.
 
 The published spec download is off: Nimbus pretty-prints it, and at 36 MB it is
-over the Workers asset limit. The coordinate manifest
-(`/nimbus-api/coordinates.json`) is off too: nothing cites this site's
-operations yet. MDX validation is off because the site has no authored MDX
-pages.
+over the Workers asset limit. MDX validation is off because the site has no
+authored MDX pages.
+
+The coordinate manifest (`/api/nimbus-api/coordinates.json`) is on, so another
+Nimbus site can cite an operation with `api.ref:api:<operationId>`. Its paths
+leave out the `/api` base, so a citing site sets `origin` with it:
+
+```ts
+apiReferences: [
+  {
+    collection: 'api',
+    manifest: 'https://developers.cloudflare.com/api/nimbus-api/coordinates.json',
+    origin: 'https://developers.cloudflare.com/api',
+  },
+],
+```
+
+A build fetches the manifest without credentials, so while this site is behind
+Access, a citing site reads a copy of `.nimbus/coordinates/` from a build
+instead.
 
 ### Styling
 

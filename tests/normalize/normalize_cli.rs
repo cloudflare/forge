@@ -57,6 +57,39 @@ const COMPATIBILITY: &str = r##"{
   }
 }"##;
 
+/// [`FERN`], in YAML, indented by four spaces, with a comment and items
+/// further in than their key.
+const FERN_YAML: &str = r#"# The pets.
+openapi: "3.0.3"
+info:
+    title: t
+    version: "1"
+paths:
+    /a:
+        get:
+            x-fern-sdk-group-name:
+                - a
+            x-fern-sdk-method-name: get
+            responses:
+                "204":
+                    description: ok
+"#;
+
+/// [`FERN_YAML`], normalized.
+const NATIVE_YAML: &str = r#"openapi: "3.0.3"
+info:
+    title: t
+    version: "1"
+paths:
+    /a:
+        get:
+            x-forge-group-name: a
+            x-forge-method-name: get
+            responses:
+                "204":
+                    description: ok
+"#;
+
 /// A folder of its own to write files in, which is empty.
 fn dir(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("normalize").join(name);
@@ -388,19 +421,174 @@ fn check_on_standard_input_writes_nothing_and_fails_when_there_is_something_to_r
 }
 
 #[test]
-fn a_yaml_file_is_an_error_and_is_not_reported_as_native() {
+fn a_yaml_file_is_rewritten_in_place_as_yaml_indented_as_it_was() {
     let dir = dir("yaml");
-    for name in ["spec.yml", "spec.YAML"] {
-        fs::write(dir.join(name), "openapi: 3.0.3\nx-fern-ignore: true\n").unwrap();
+    for name in ["spec.yaml", "spec.yml", "spec.YAML"] {
         let file = dir.join(name);
+        fs::write(&file, FERN_YAML).unwrap();
 
         let out = rewrite(&[file.to_str().unwrap()], "");
 
-        let err = failed(&out);
-        assert!(err.contains("YAML is not supported yet"), "{name}: {err}");
-        assert!(err.contains(name), "{name}: {err}");
-        assert!(!err.contains("unchanged"), "{name}: {err}");
+        succeeded(&out);
+        assert_eq!(fs::read_to_string(&file).unwrap(), NATIVE_YAML, "{name}");
+        assert!(
+            text(&out.stderr).contains("rewrote 2 keys"),
+            "{name}: {}",
+            text(&out.stderr)
+        );
     }
+}
+
+#[test]
+fn a_block_scalar_does_not_change_how_yaml_is_indented() {
+    let with_text_and_tags = |document: &str| {
+        document
+            .replace(
+                "    title: t\n",
+                "    title: t\n    description: |\n        Examples:\n        - one\n",
+            )
+            .replace(
+                "        get:\n",
+                "        get:\n            tags:\n                - pets\n",
+            )
+    };
+    let (fern, native) = (with_text_and_tags(FERN_YAML), with_text_and_tags(NATIVE_YAML));
+
+    let out = normalize(&["-"], &fern);
+
+    succeeded(&out);
+    assert_eq!(text(&out.stdout), native);
+}
+
+#[test]
+fn a_yaml_file_is_named_by_its_extension_and_standard_input_by_its_content() {
+    let dir = dir("yaml-named");
+    let json = dir.join("spec.json");
+    fs::write(&json, FERN_YAML).unwrap();
+
+    let json_out = rewrite(&[json.to_str().unwrap()], "");
+    let stdin = normalize(&["-"], FERN_YAML);
+
+    let err = failed(&json_out);
+    assert!(
+        err.contains("spec.json: expected value at line 1 column 1"),
+        "a .json file is JSON: {err}"
+    );
+    succeeded(&stdin);
+    assert_eq!(text(&stdin.stdout), NATIVE_YAML);
+}
+
+#[test]
+fn a_file_with_another_extension_or_none_is_an_error_and_is_left_as_it_is() {
+    let dir = dir("unknown-extension");
+    for (name, said) in [
+        (
+            "spec.openapi",
+            "spec.openapi: a document is named .yaml, .yml or .json, to say its syntax, not .openapi",
+        ),
+        (
+            "spec",
+            "spec: a document is named .yaml, .yml or .json, to say its syntax\n",
+        ),
+    ] {
+        let file = dir.join(name);
+        fs::write(&file, FERN_YAML).unwrap();
+
+        let written = rewrite(&[file.to_str().unwrap()], "");
+        let printed = normalize(&[file.to_str().unwrap()], "");
+
+        assert!(failed(&written).contains(said), "{name}: {}", text(&written.stderr));
+        assert!(failed(&printed).contains(said), "{name}: {}", text(&printed.stderr));
+        assert_eq!(fs::read_to_string(&file).unwrap(), FERN_YAML, "{name} is left as it is");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_name_a_file_is_given_by_says_its_syntax_not_the_file_it_links_to() {
+    let dir = dir("yaml-link");
+    let target = dir.join("spec");
+    fs::write(&target, FERN_YAML).unwrap();
+    let link = dir.join("spec.yaml");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let out = rewrite(&[link.to_str().unwrap()], "");
+
+    succeeded(&out);
+    assert_eq!(fs::read_to_string(&target).unwrap(), NATIVE_YAML);
+}
+
+#[test]
+fn normalized_yaml_is_read_by_forge_as_the_json_is() {
+    let out = normalize(&["-"], FERN_YAML);
+    succeeded(&out);
+
+    let yaml: Forge = forge::Syntax::Yaml.read(&out.stdout).unwrap();
+    let json: Forge = serde_json::from_str(NATIVE).unwrap();
+    let names = |forge: &Forge| -> Vec<String> {
+        forge
+            .groups()
+            .flat_map(|group| group.methods())
+            .map(|method| {
+                format!(
+                    "{:?}.{}",
+                    method.group().path().map(Name::kebab).collect::<Vec<_>>(),
+                    method.name().kebab()
+                )
+            })
+            .collect()
+    };
+    assert_eq!(names(&yaml), names(&json));
+    assert_eq!(names(&yaml), ["[\"a\"].get"]);
+}
+
+#[test]
+fn a_yaml_file_that_needs_nothing_is_left_as_it_is_with_its_comments() {
+    let dir = dir("yaml-native");
+    let file = dir.join("spec.yaml");
+    let content = format!("# Kept.\n{NATIVE_YAML}");
+    fs::write(&file, &content).unwrap();
+
+    let out = rewrite(&[file.to_str().unwrap()], "");
+    let printed = normalize(&[file.to_str().unwrap()], "");
+
+    succeeded(&out);
+    assert_eq!(fs::read_to_string(&file).unwrap(), content);
+    succeeded(&printed);
+    assert_eq!(text(&printed.stdout), content);
+}
+
+#[test]
+fn check_reads_yaml_and_writes_nothing() {
+    let dir = dir("yaml-check");
+    let file = dir.join("spec.yaml");
+    fs::write(&file, FERN_YAML).unwrap();
+
+    let out = normalize(&["--check", file.to_str().unwrap()], "");
+
+    assert!(
+        failed(&out).contains("spec.yaml: would rewrite 2 keys"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), FERN_YAML);
+}
+
+#[test]
+fn a_yaml_file_that_is_not_yaml_is_an_error_that_says_where() {
+    let dir = dir("yaml-invalid");
+    let file = dir.join("spec.yaml");
+    let content = "openapi: 3.0.3\npaths:\n  /a: [\n";
+    fs::write(&file, content).unwrap();
+
+    let out = rewrite(&[file.to_str().unwrap()], "");
+
+    let err = failed(&out);
+    assert!(
+        err.contains("spec.yaml: unclosed bracket '[' at line 3, column 7"),
+        "{err}"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), content);
 }
 
 #[test]
@@ -764,4 +952,222 @@ fn a_file_in_a_folder_that_cannot_be_written_to_is_rewritten_in_place() {
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
     succeeded(&out);
     assert_eq!(fs::read_to_string(&file).unwrap(), NATIVE);
+}
+
+#[test]
+fn unsupported_extensions_log_warnings_with_counts_and_are_left_unchanged() {
+    let document = r##"{
+  "openapi": "3.0.3",
+  "info": {"title": "t", "version": "1", "x-fern-sdk-name": "acme"},
+  "x-fern-global-headers": [],
+  "paths": {
+    "x-fern-paths": true,
+    "/a": {
+      "get": {
+        "x-fern-sdk-group-name": ["a"],
+        "x-fern-sdk-method-name": "get",
+        "x-fern-audiences": ["public"],
+        "x-stainless-skip": true,
+        "x-forge-params": {"id": {"flag": "id"}},
+        "x-stability": "stable",
+        "responses": {
+          "x-fern-responses": true,
+          "200": {
+            "description": "ok",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/S"}}}
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {"type": "http", "scheme": "bearer", "x-fern-bearer": {"token": "TOKEN"}}
+    },
+    "schemas": {
+      "S": {
+        "type": "object",
+        "x-fern-enum": {"A": {"name": "a"}},
+        "properties": {
+          "a": {"type": "string", "x-fern-enum": {"B": {"name": "b"}}},
+          "b": {"type": "string", "x-stainless-skip": ["terraform"]},
+          "c": {"type": "string", "x-stainless-skip": true},
+          "x-fern-field": {"type": "string"}
+        }
+      }
+    }
+  }
+}"##;
+
+    let out = normalize(&["-"], document);
+
+    succeeded(&out);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-audiences (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-bearer (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-enum (2 occurrences), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-global-headers (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-paths (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-responses (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-sdk-name (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-stainless-skip (2 occurrences), left unchanged"),
+        "{err}"
+    );
+    for allowed in [
+        "x-forge-params",
+        "x-stability",
+        "x-fern-field",
+        "x-fern-sdk-method-name",
+    ] {
+        assert!(!err.contains(allowed), "{allowed} should not warn: {err}");
+    }
+
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        value["paths"]["/a"]["get"]["x-fern-audiences"],
+        serde_json::json!(["public"])
+    );
+    assert_eq!(value["paths"]["/a"]["get"]["x-stainless-skip"], true);
+    assert_eq!(
+        value["components"]["schemas"]["S"]["properties"]["b"]["x-stainless-skip"],
+        serde_json::json!(["terraform"])
+    );
+    assert_eq!(
+        value["components"]["schemas"]["S"]["properties"]["c"]["x-forge-skip"],
+        true
+    );
+}
+
+#[test]
+fn misplaced_supported_extensions_warn_and_are_left_unchanged() {
+    let document = r#"{
+  "openapi": "3.0.3",
+  "info": {"title": "t", "version": "1"},
+  "paths": {
+    "/a": {
+      "get": {
+        "x-forge-method-name": "get",
+        "x-sensitive": true,
+        "responses": {"204": {"description": "ok"}}
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "S": {"type": "string", "x-fern-sdk-method-name": "wrong"}
+    }
+  }
+}"#;
+
+    let out = normalize(&["-"], document);
+
+    succeeded(&out);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-sdk-method-name (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-sensitive (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert_eq!(text(&out.stdout), document);
+}
+
+#[test]
+fn from_warns_only_about_selected_sources_and_log_level_error_silences_warnings() {
+    let document = r#"{
+  "openapi": "3.0.3",
+  "info": {"title": "t", "version": "1"},
+  "paths": {
+    "/a": {
+      "get": {
+        "x-forge-method-name": "get",
+        "x-fern-audiences": ["public"],
+        "x-stainless-deprecation-message": "use v2",
+        "responses": {"204": {"description": "ok"}}
+      }
+    }
+  }
+}"#;
+
+    let fern_only = normalize(&["--from", "fern", "-"], document);
+    succeeded(&fern_only);
+    let err = text(&fern_only.stderr);
+    assert!(err.contains("x-fern-audiences"), "{err}");
+    assert!(!err.contains("x-stainless-deprecation-message"), "{err}");
+
+    let quiet = normalize(&["--log-level", "error", "-"], document);
+    succeeded(&quiet);
+    assert_eq!(text(&quiet.stderr), "");
+}
+
+#[test]
+fn check_succeeds_when_only_unsupported_extensions_are_present() {
+    let document = r#"{
+  "openapi": "3.0.3",
+  "info": {"title": "t", "version": "1"},
+  "paths": {
+    "/a": {
+      "get": {
+        "x-forge-method-name": "get",
+        "x-fern-audiences": ["public"],
+        "responses": {"204": {"description": "ok"}}
+      }
+    }
+  }
+}"#;
+
+    let out = normalize(&["--check", "-"], document);
+
+    succeeded(&out);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("warn: stdin: unsupported extension x-fern-audiences (1 occurrence), left unchanged"),
+        "{err}"
+    );
+}
+
+#[test]
+fn write_leaves_file_unchanged_and_still_warns_when_only_unsupported_extensions_are_present() {
+    let dir = dir("unsupported-unchanged");
+    let file = dir.join("spec.json");
+    let written = format!("{NATIVE}\n").replace(
+        r#""x-forge-method-name":"get""#,
+        r#""x-forge-method-name":"get","x-fern-audiences":["public"]"#,
+    );
+    fs::write(&file, &written).unwrap();
+
+    let out = rewrite(&[file.to_str().unwrap()], "");
+
+    succeeded(&out);
+    assert_eq!(fs::read_to_string(&file).unwrap(), written);
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("unsupported extension x-fern-audiences (1 occurrence), left unchanged"),
+        "{err}"
+    );
+    assert!(err.contains("1 file: 0 rewritten, 1 unchanged"), "{err}");
 }

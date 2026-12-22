@@ -11,14 +11,14 @@ test.describe('routes', () => {
     ['/api/', 200, 'text/html'],
     ['/api/zero-trust/', 200, 'text/html'],
     ['/api/zero-trust/devices/ip-profiles/', 200, 'text/html'],
-    ['/api/zero-trust/devices/ip-profiles/?version=2026-11-30.air', 200, 'text/html'],
+    ['/api/zero-trust/devices/ip-profiles/?version=2027-04-01.air', 200, 'text/html'],
     ['/api/tags/zero-trust/', 404, 'text/html'],
     ['/api/tagging/', 200, 'text/html'],
     [operation, 200, 'text/html'],
     [`${operation}?lang=terraform`, 200, 'text/html'],
     [`${operation}?lang=python`, 200, 'text/html'],
     [`${operation}?lang=nope`, 200, 'text/html'],
-    [`${operation}?version=2026-11-30.air`, 200, 'text/html'],
+    [`${operation}?version=2027-04-01.air`, 200, 'text/html'],
     [`${operation}?version=nope`, 404, 'text/html'],
     [
       '/api/zero-trust/devices/ip-profiles/methods/list.md',
@@ -123,6 +123,58 @@ test("home keeps its title and description, opens with its hero, and keeps the s
   await expect(nav.locator('a[href="/api/zero-trust/"]').first()).toBeAttached();
 });
 
+for (const theme of ['light', 'dark'] as const) {
+  test(`the TypeScript logo has white lettering in ${theme} mode`, async ({ page }) => {
+    await page.addInitScript((mode) => localStorage.setItem('ui-mode', mode), theme);
+    await page.goto('/api/');
+    const logo = page.locator('[data-install-card="typescript"] .install-logo');
+    await expect(logo).toHaveCSS('background-image', 'linear-gradient(rgb(255, 255, 255), rgb(255, 255, 255))');
+    await expect(logo).toHaveCSS('background-size', '90% 90%');
+    await expect(logo.locator('svg')).toHaveCSS('color', 'rgb(49, 120, 198)');
+  });
+
+  test(`the Python logo is square, with white eyes and no shadow in ${theme} mode`, async ({ page }) => {
+    await page.addInitScript((mode) => localStorage.setItem('ui-mode', mode), theme);
+    await page.goto('/api/');
+    const logo = page.locator('[data-install-card="python"] .install-logo img');
+    await expect(logo).toBeVisible();
+    const result = await logo.evaluate((image: HTMLImageElement) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 128;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0, 128, 128);
+      const pixels = context.getImageData(0, 0, 128, 128).data;
+      let blue = 0;
+      let yellow = 0;
+      let shadow = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const [r, g, b, a] = pixels.subarray(i, i + 4);
+        if (a! > 128 && b! > r! && b! > g!) blue++;
+        if (a! > 128 && r! > 180 && g! > 150 && b! < 150) yellow++;
+        if (a! > 10 && r! < 240 && Math.abs(r! - g!) < 3 && Math.abs(g! - b!) < 3) shadow++;
+      }
+      return {
+        square: image.naturalWidth === image.naturalHeight,
+        blue,
+        yellow,
+        shadow,
+        eyes: [
+          [0.3651, 0.1187],
+          [0.6334, 0.8756],
+        ].map(([x, y]) => Array.from(context.getImageData(Math.floor(x! * 128), Math.floor(y! * 128), 1, 1).data)),
+      };
+    });
+    expect(result.square).toBe(true);
+    expect(result.blue).toBeGreaterThan(0);
+    expect(result.yellow).toBeGreaterThan(0);
+    expect(result.shadow).toBe(0);
+    expect(result.eyes).toEqual([
+      [255, 255, 255, 255],
+      [255, 255, 255, 255],
+    ]);
+  });
+}
+
 test("the home's Copy prompt copies its prompt, and its marks follow the site's theme", async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -168,15 +220,22 @@ test("the home's later parts keep the page header, without the hero or the home'
   await expect(page.locator('main > [aria-hidden="true"]')).toHaveCount(0);
 });
 
-test('a product with commands lists its Developer Tooling group', async ({ page }) => {
+test('a product with commands lists its CLI commands after its resources', async ({ page }) => {
   await page.goto('/api/d1/');
   const group = page
-    .locator('details[data-nb-nav-group="tags.d1"] > ul > li > details')
-    .filter({ has: page.locator('summary', { hasText: 'Developer Tooling' }) });
+    .locator('details[data-nb-nav-group="tags.d1"] > ul > li:last-child > details')
+    .filter({ has: page.locator('summary', { hasText: 'CLI commands' }) });
   await expect(group.locator('a[href^="/api/tooling/d1/"]').first()).toBeAttached();
+  await page.goto('/api/');
+  const d1 = page.locator('details[data-nb-nav-group="tags.d1"]');
+  await expect(d1.locator('> ul > li')).toHaveCount(1);
+  await d1.locator('> summary').click();
+  await expect(d1.locator('> ul > li:last-child > details > summary')).toHaveText('CLI commands');
 });
 
-test('operation page renders the operation, its samples, its response example and the version', async ({ page }) => {
+test('operation page renders the operation, its samples, its response example, with no version switcher', async ({
+  page,
+}) => {
   await page.goto(operation);
   await expect(page).toHaveTitle('List IP profiles | Cloudflare API');
   await expect(page.locator('h1')).toHaveText('List IP profiles');
@@ -188,9 +247,40 @@ test('operation page renders the operation, its samples, its response example an
     'cf zero-trust devices ip-profiles list',
   );
   await expect(page.locator('[data-nb-api-coderail]')).toContainText('Response example');
-  await expect(page.locator('header [data-slot="version-switcher"]')).toContainText('2026-11-30 (Air)');
+  await expect(page.locator('header [data-slot="version-switcher"]')).toHaveCount(0);
   const groupRow = page.locator('[data-nb-api-nav] details > summary').first();
   expect(await groupRow.evaluate((el) => getComputedStyle(el).listStyleType)).toBe('none');
+});
+
+test('the pinned code rail stops above previous/next', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(operation);
+  const card = page.locator('[data-nb-api-coderail]');
+  const bar = page.locator('main [data-slot="pagination-bar"]');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(bar).toBeInViewport();
+  const rail = (await card.boundingBox())!;
+  expect(rail.y + rail.height).toBeLessThanOrEqual((await bar.boundingBox())!.y);
+});
+
+test('the API token lists its permissions, folded after eight, and the Markdown keeps them all', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/api/workers/methods/list/');
+  await expect(page.locator('.nb-md-intro')).not.toContainText('Accepted token permissions');
+  const summary = page.locator('main summary', { hasText: /^\+\d+ more permissions$/ });
+  const more = summary.locator('..');
+  await expect(page.locator('main').getByText(/^Token permissions · any one of \d+$/)).toBeVisible();
+  const folded = more.locator('li').last();
+  await expect(folded).toBeHidden();
+  await summary.click();
+  await expect(folded).toBeVisible();
+  await expect(summary).toBeFocused();
+  const name = (await folded.innerText()).replace(/^\W+/, '');
+  const markdown = await (await request.get('/api/workers/methods/list/index.md')).text();
+  expect(markdown).toMatch(/^Accepted token permissions \(at least one required\):.*$/m);
+  expect(markdown).toContain(`\`${name}\``);
 });
 
 test('code sample picker defaults to the cf CLI and switches samples', async ({ page }) => {
@@ -264,7 +354,7 @@ test('a link to a Terraform heading lands on it', async ({ page }) => {
   await expect(page.locator('#terraform-1')).toBeInViewport();
 });
 
-test('a resource page lists its endpoints, then its child resources', async ({ page }) => {
+test("a resource page lists its endpoints, then its child resources' endpoints", async ({ page }) => {
   await page.goto('/api/zero-trust/devices/');
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     'content',
@@ -273,9 +363,18 @@ test('a resource page lists its endpoints, then its child resources', async ({ p
   const headings = page.locator('main h2');
   await expect(headings.nth(0)).toHaveText(/^Endpoints\s*5 endpoints$/);
   await expect(headings.nth(1)).toHaveText(/^Resources\s*\d+ resources$/);
-  await expect(page.locator('main a[href="/api/zero-trust/devices/ip-profiles/"]')).toHaveText(
-    /^IP Profiles\s*\d+\s*endpoints?$/,
+  const resource = page.locator('main h3', { has: page.locator('a[href="/api/zero-trust/devices/ip-profiles/"]') });
+  await expect(resource).toHaveText(/^IP Profiles\s*5 endpoints$/);
+  await expect(page.locator('main a[href="/api/zero-trust/devices/ip-profiles/methods/list/"]')).toContainText(
+    'List IP profiles',
   );
+});
+
+test("a resource with no endpoints of its own lists its resources' endpoints", async ({ page }) => {
+  await page.goto('/api/workers/legacy/');
+  await expect(page.locator('main h2')).toHaveText([/^Resources/]);
+  await expect(page.locator('main [data-slot="api-operation-row"]').first()).toBeVisible();
+  await expect(page.locator('main a[href="/api/workers/legacy/scripts/subdomain/"]')).toBeVisible();
 });
 
 test('a resource marks its deprecated endpoints', async ({ page }) => {
@@ -331,6 +430,29 @@ test('a command page marks itself in the sidebar, its groups open', async ({ pag
     'href',
     '/api/tooling/deploy/',
   );
+});
+
+test('a command page is badged CLI, and the tooling directory is not', async ({ page }) => {
+  await page.goto('/api/tooling/d1/migrations/list/');
+  await expect(page.locator('[data-slot="page-header"] [data-slot="badge"]')).toHaveText('CLI');
+  await page.goto('/api/tooling/');
+  await expect(page.locator('[data-slot="page-header"] [data-slot="badge"]')).toHaveCount(0);
+});
+
+test('a long command stays on one line and scrolls sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/api/tooling/d1/migrations/list/');
+  const command = page.locator('code.command-line');
+  const { height, scrollWidth, clientWidth } = await command.evaluate((el) => ({
+    height: el.getBoundingClientRect().height,
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(Math.round(height)).toBe(42);
+  expect(scrollWidth).toBeGreaterThan(clientWidth);
+  await command.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => command.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
 });
 
 test('command pages have a Markdown version, listed in llms.txt', async ({ page, request }) => {

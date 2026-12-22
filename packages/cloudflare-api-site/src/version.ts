@@ -57,14 +57,13 @@ export const PREVIEW_API_VERSION_SUFFIX = 'preview';
 
 /**
  * A parsed, validated Cloudflare API version identity. Discriminated on `channel`.
- * `label` is what readers see: "Legacy", "2027-01-01 (Air)", "2027-02-01 (Preview)".
+ * Readers see the `wire` form, such as "2027-01-01.air" or "2027-02-01.preview".
  */
 export type CloudflareApiVersion =
-  | { readonly channel: 'legacy'; readonly wire: 'legacy'; readonly label: string }
+  | { readonly channel: 'legacy'; readonly wire: 'legacy' }
   | {
       readonly channel: 'preview';
       readonly wire: string;
-      readonly label: string;
       readonly date: string;
       readonly year: number;
       readonly month: number;
@@ -73,7 +72,6 @@ export type CloudflareApiVersion =
   | {
       readonly channel: 'dated';
       readonly wire: string;
-      readonly label: string;
       readonly date: string;
       readonly year: number;
       readonly month: number;
@@ -112,7 +110,7 @@ export function parseCloudflareApiVersion(input: string): CloudflareApiVersion {
   }
 
   if (wire === LEGACY_API_VERSION) {
-    return { channel: 'legacy', wire: LEGACY_API_VERSION, label: 'Legacy' };
+    return { channel: 'legacy', wire: LEGACY_API_VERSION };
   }
 
   if (wire === 'latest') {
@@ -142,7 +140,6 @@ export function parseCloudflareApiVersion(input: string): CloudflareApiVersion {
     return {
       channel: 'preview',
       wire: `${date}.${PREVIEW_API_VERSION_SUFFIX}`,
-      label: `${date} (Preview)`,
       date,
       year,
       month,
@@ -154,7 +151,6 @@ export function parseCloudflareApiVersion(input: string): CloudflareApiVersion {
     return {
       channel: 'dated',
       wire: `${date}.${suffix}`,
-      label: `${date} (${capitalize(suffix)})`,
       date,
       year,
       month,
@@ -195,10 +191,6 @@ export function compareCloudflareApiVersions(a: CloudflareApiVersion, b: Cloudfl
   if (keyA < keyB) return -1;
   if (keyA > keyB) return 1;
   return 0;
-}
-
-function capitalize(value: string): string {
-  return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
 export function isLegacy(

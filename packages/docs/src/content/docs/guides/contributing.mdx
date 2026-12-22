@@ -34,7 +34,7 @@ Continuous integration (CI) runs the `just` and `pnpm` commands listed in the fo
 | `just fmt` / `just fmt-check` | Formats Rust code or verifies formatting. |
 | `just lint` | Runs Clippy with all features enabled and again with no default features. |
 | `pnpm check` | Checks formatting and linting for JavaScript, TypeScript, and documentation. |
-| `pnpm -r run test` | Runs all workspace package tests, including `@cloudflare/forge`. |
+| `pnpm --recursive run test` | Runs all workspace package tests, including `@cloudflare/forge`. |
 
 ## Repository layout
 

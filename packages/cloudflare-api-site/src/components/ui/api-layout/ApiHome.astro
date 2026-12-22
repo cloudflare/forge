@@ -12,6 +12,7 @@
  * first focus, so it finds endpoints that haven't loaded. Coming back to the
  * page restores the parts that were loaded and both scroll positions.
  */
+import DeveloperToolingCards from "@/components/DeveloperToolingCards.astro";
 import LibraryCards from "@/components/LibraryCards.astro";
 import ApiHomeChunk from "./ApiHomeChunk.astro";
 import ApiOperationList from "./ApiOperationList.astro";
@@ -39,6 +40,7 @@ if (rows.length > 0 && !home) {
 }
 ---
 
+<DeveloperToolingCards />
 <LibraryCards />
 
 {!home ? (

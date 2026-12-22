@@ -15,10 +15,10 @@ Install `@cloudflare/forge` from npm and pin an exact version in `package.json`.
 ```json title="package.json"
 {
   "devDependencies": {
-    "@cloudflare/forge": "0.3.0"
+    "@cloudflare/forge": "0.5.0"
   },
   "scripts": {
-    "generate": "rm -rf sdk && forge generate --input openapi.json --target ts --out sdk"
+    "generate": "rm -rf sdk && forge generate --input openapi.yaml --target ts --out sdk"
   }
 }
 ```
@@ -57,7 +57,7 @@ Always set `timeout-minutes` when running WebAssembly plugins. Forge does not en
 ## 3. Verify the check
 
 1. Push the workflow alongside an up-to-date SDK. Both `git diff --exit-code` and `tsc --noEmit` print nothing and exit with status `0`.
-2. To confirm that drift detection works, change a summary in `openapi.json` without regenerating and push to a test branch. The workflow fails at the diff step with status `1` and prints the lines that changed.
+2. To confirm that drift detection works, change a summary in `openapi.yaml` without regenerating and push to a test branch. The workflow fails at the diff step with status `1` and prints the lines that changed.
 
 Forge also exits with status `1` on document or plugin errors, printing all linking errors at once. For error causes and fixes, refer to [Troubleshooting OpenAPI documents](/openapi/errors/).
 
@@ -67,7 +67,7 @@ When generating with a custom plugin, compile the plugin in the same CI job befo
 
 ```yaml
       - run: npx forge-plugin build plugins/docs.ts --out plugins/docs.wasm
-      - run: rm -rf docs/api && npx forge generate --input openapi.json --target wasm://plugins/docs.wasm --out docs/api
+      - run: rm -rf docs/api && npx forge generate --input openapi.yaml --target wasm://plugins/docs.wasm --out docs/api
 ```
 
 For a Rust WebAssembly plugin, run `rustup target add wasm32-wasip2` before compiling.
@@ -88,7 +88,7 @@ export FORGE_BINARY=/path/to/forge
 
 Then run `forge generate` through your package manager:
 
-<PackageManagers type="exec" pkg="forge" args="generate --input openapi.json --target ts --out sdk" />
+<PackageManagers type="exec" pkg="forge" args="generate --input openapi.yaml --target ts --out sdk" />
 
 ## Related resources
 

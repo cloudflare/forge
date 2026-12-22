@@ -8,34 +8,29 @@ sidebar:
 
 Large OpenAPI documents often contain legacy operations, colliding property names, or unsupported parameter styles. Forge supports incremental adoption: marking an operation with `x-forge-skip: true` excludes the operation and any schemas used only by it, so Forge validates only the active methods you choose to enable.
 
-## 1. Convert and bundle
+## 1. Bundle
 
-Forge currently accepts a single bundled JSON document. If your specification is written in YAML or split across files, add a build step with your existing tooling to convert and bundle it while leaving your source files unchanged. For exact input rules, refer to [Input support](/start/input-support/).
+Forge currently accepts a single bundled YAML or JSON document. If your specification is split across files, add a build step with your existing tooling to bundle it while leaving your source files unchanged. For exact input rules, refer to [Input support](/start/input-support/).
 
 ## 2. Start with one group
 
 Choose one small resource. Name its operations with `x-forge-group-name` and `x-forge-method-name`, or set each `operationId` to [`<group>.<method>`](/openapi/naming/):
 
-```json
-"/zones": {
-  "get": {
-    "operationId": "listZones",
-    "x-forge-group-name": "zones",
-    "x-forge-method-name": "list"
-  },
-  "post": {
-    "operationId": "createZone",
-    "x-forge-group-name": "zones",
-    "x-forge-method-name": "create"
-  }
-},
-"/zones/{zone_id}": {
-  "get": {
-    "operationId": "getZone",
-    "x-forge-group-name": "zones",
-    "x-forge-method-name": "get"
-  }
-}
+```yaml
+/zones:
+  get:
+    operationId: listZones
+    x-forge-group-name: zones
+    x-forge-method-name: list
+  post:
+    operationId: createZone
+    x-forge-group-name: zones
+    x-forge-method-name: create
+/zones/{zone_id}:
+  get:
+    operationId: getZone
+    x-forge-group-name: zones
+    x-forge-method-name: get
 ```
 
 Mark all remaining operations with `x-forge-skip: true` so Forge skips them without error. Without `x-forge-skip: true`, an `operationId` such as `listZones` becomes a root-group method and is validated immediately. On operations using `x-forge-aliases`, set `x-forge-skip: true` on each alias rather than on the parent operation.

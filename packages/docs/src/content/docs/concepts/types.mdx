@@ -57,7 +57,7 @@ The following table lists every scalar type, its OpenAPI source, and typical lan
 
 ## Nulls
 
-Forge represents nullability as a type rather than a boolean flag. Any nullable schema becomes a `Union` containing `Null`, regardless of how the document declares it (`nullable: true`, `"type": ["string", "null"]`, `const: null`, or `null` inside `enum`). For example, `{ "type": ["string", "null"] }` becomes `String | Null`. Generators can distinguish optionality from nullability using two separate facts: `field.is_required` and whether `Null` is in the field's type.
+Forge represents nullability as a type rather than a boolean flag. Any nullable schema becomes a `Union` containing `Null`, regardless of how the document declares it (`nullable: true`, `type: [string, "null"]`, `const: null`, or `null` inside `enum`). For example, `type: [string, "null"]` becomes `String | Null`. Generators can distinguish optionality from nullability using two separate facts: `field.is_required` and whether `Null` is in the field's type.
 
 ## Enums
 

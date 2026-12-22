@@ -1,0 +1,9 @@
+openapi: 3.1.0
+info: { title: Example, version: '1' }
+paths: {}
+components:
+  schemas:
+    Relative: { type: string, format: date-time, default: Now + 30 minutes }
+    Address: { type: string, format: ipv4, default: 300.1.2.3 }
+    Overflow: { type: integer, format: int32, default: 2147483648 }
+    WrongType: { type: string, format: date-time, default: 42 }

@@ -1,6 +1,7 @@
 import type { FernExtensionLogger } from 'astro-fern';
 import type { OpenApiDocumentSchema, OperationSchema } from 'astro-fern/content';
 import {
+  aliasProjectionSchema,
   aliasesEnvelopeSchema,
   forgeOperationDataSchema,
   removedForgeOperationFields,
@@ -23,11 +24,16 @@ export type ForgeExtensionState = {
 const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
 const OPERATION_PROJECTION_KEYS = operationProjectionFieldsSchema.keyof().options;
 
-function toOperationData(value: ReturnType<typeof projectionSchema>['_output']): ForgeOperationDataSchema {
+type ProjectionData = Omit<
+  (typeof operationProjectionFieldsSchema)['_output'],
+  'x-fern-sdk-group-name' | 'x-fern-sdk-method-name'
+>;
+type SdkAddress = Pick<ForgeOperationDataSchema, 'sdkGroupName' | 'sdkMethodName' | 'availability'>;
+
+function toOperationData(value: ProjectionData, { availability, ...address }: SdkAddress): ForgeOperationDataSchema {
   return forgeOperationDataSchema.parse({
-    sdkGroupName: value['x-fern-sdk-group-name'],
-    sdkMethodName: value['x-fern-sdk-method-name'],
-    ...(value['x-fern-availability'] !== undefined ? { availability: value['x-fern-availability'] } : {}),
+    ...address,
+    ...(availability !== undefined ? { availability } : {}),
     ignore: value['x-fern-ignore'] ?? false,
     hidden: value['x-forge-hidden'] ?? false,
     ...(value['x-forge-internal'] !== undefined ? { internal: value['x-forge-internal'] } : {}),
@@ -45,9 +51,14 @@ function parseOperation(operation: OperationSchema): ParsedForgeOperation {
   const aliases =
     operation['x-forge-aliases'] === undefined
       ? []
-      : aliasesEnvelopeSchema
-          .parse(operation)
-          ['x-forge-aliases'].map((alias) => toOperationData(projectionSchema(true).parse(alias)));
+      : aliasesEnvelopeSchema.parse(operation)['x-forge-aliases'].map((entry) => {
+          const alias = aliasProjectionSchema().parse(entry);
+          return toOperationData(alias, {
+            sdkGroupName: alias['x-forge-group-name'],
+            sdkMethodName: alias['x-forge-method-name'],
+            availability: alias['x-forge-availability'],
+          });
+        });
   const aliasAddresses = new Set<string>();
   for (const alias of aliases) {
     const address = JSON.stringify([alias.sdkGroupName, alias.sdkMethodName]);
@@ -58,9 +69,14 @@ function parseOperation(operation: OperationSchema): ParsedForgeOperation {
   }
   const hasPrimary =
     operation['x-fern-sdk-group-name'] !== undefined && operation['x-fern-sdk-method-name'] !== undefined;
-
+  if (!hasPrimary) return { aliases };
+  const primary = projectionSchema().parse(operation);
   return {
-    ...(hasPrimary ? { primary: toOperationData(projectionSchema(false).parse(operation)) } : {}),
+    primary: toOperationData(primary, {
+      sdkGroupName: primary['x-fern-sdk-group-name'],
+      sdkMethodName: primary['x-fern-sdk-method-name'],
+      availability: primary['x-fern-availability'],
+    }),
     aliases,
   };
 }

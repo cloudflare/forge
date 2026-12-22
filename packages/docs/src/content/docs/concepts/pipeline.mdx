@@ -28,7 +28,7 @@ OpenAPI-to-OpenAPI transforms run as separate commands and functions upstream of
 In the CLI, transform commands print to standard output by default so you can pipe them into `forge generate --input -`:
 
 ```sh
-forge openapi overlay openapi.json patch.yaml | forge normalize - | forge generate --input - --target ts --out sdk
+forge openapi overlay openapi.yaml patch.yaml | forge normalize - | forge generate --input - --target ts --out sdk
 ```
 
 Keeping preparation outside the core parser keeps the model pure and filesystem-free across the CLI, the Rust library, and the WebAssembly package.
@@ -37,10 +37,10 @@ Keeping preparation outside the core parser keeps the model pure and filesystem-
 
 The input reader deserializes the source document into internal representations of its paths, operations, parameters, schemas, and other components. Forge keeps only the fields it uses, so large documents carry minimal overhead. Extensions that Forge does not interpret are preserved whole so plugins can read them.
 
-This stage catches **structural** errors where a value has the wrong JSON type, such as a boolean where a string is expected, a non-array `x-forge-aliases`, or a duplicate key that Forge reads. Forge stops at the first structural error and prints its line and column:
+This stage catches **structural** errors where a value has the wrong type, such as `yes` where a boolean is expected (YAML 1.2 reads only `true` and `false`, in lowercase, title case, or uppercase, as booleans), a non-array `x-forge-aliases`, or a duplicate key that Forge reads. Forge stops at the first structural error and prints its line and column:
 
 ```text
-forge: openapi.json: invalid type: string "yes", expected a boolean at line 1 column 98
+forge: openapi.yaml: invalid boolean (strict mode expects true/false) at line 9, column 19
 ```
 
 ## Link
@@ -58,7 +58,7 @@ Forge then sorts groups and methods by name, attaches group descriptions from `x
 Linking catches **semantic** errors, such as a dangling `$ref`, an unsupported parameter style, or two methods with the same name in one group. Forge collects all semantic errors in a single run and prints one per line, prefixed with its location:
 
 ```text
-forge: openapi.json: GET /a: operationId has a group name with no letters or digits
+forge: openapi.yaml: GET /a: operationId has a group name with no letters or digits
 GET /b: query parameter "f" has style "deepObject", which is not covered: only form is
 schema "U": fields "user_id" and "userId" have equal names
 ```

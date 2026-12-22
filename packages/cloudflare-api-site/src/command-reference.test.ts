@@ -26,10 +26,9 @@ test('command metadata accepts commands without OpenAPI linkage', () => {
   assert.equal(commandMetadataSchema.parse(deploy).command, 'cf deploy');
 });
 
-test('the vendored hand-written command catalog is adapted into documentation metadata', () => {
-  assert.equal(cfCommandCatalog.commands.length, 22);
+test("the cf package's hand-written command catalog is adapted into documentation metadata", () => {
   assert.equal(
-    cfCommandCatalog.commands.some(({ command }) => command === 'cf agent-context'),
+    cfCommandCatalog.commands.some(({ command }) => command === 'cf deploy'),
     true,
   );
   assert.equal(

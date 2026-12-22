@@ -19,7 +19,7 @@ The following table lists top-level document features and how Forge handles them
 | Feature | Behavior |
 | --- | --- |
 | Versions | OpenAPI 3.0, 3.1, and 3.2 are read. Swagger 2.0 and other versions produce an error. |
-| Format | JSON. The Rust library accepts any Serde format, while the CLI reads JSON. |
+| Format | YAML and JSON. The Rust library accepts any Serde format. |
 | `info` | `title`, `summary`, and `description` become `forge.description`. `version` becomes `forge.version`. |
 | `servers` | The first server's `url`, with variables replaced by their defaults, sets `base_url`. An undefined variable produces an error. |
 | `paths` | Read. |

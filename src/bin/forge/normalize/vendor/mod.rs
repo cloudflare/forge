@@ -1,4 +1,4 @@
-//! Compatibility-source adapters for [`super::json::normalize`].
+//! Compatibility-source adapters for [`super::document::normalize`].
 //!
 //! A [`Source`] names the normalizers that apply to operations, parameters,
 //! and schemas. A key is listed only at the OpenAPI object kind where Forge
@@ -31,6 +31,10 @@ pub(super) fn named(name: &str) -> Option<&'static dyn Source> {
 pub(super) trait Source: Sync {
     /// The name accepted by `--from`.
     fn name(&self) -> &'static str;
+
+    /// Whether `key` belongs to this source's vocabulary, so that seeing it
+    /// without a normalizer means an unsupported extension was left unchanged.
+    fn owns(&self, key: &str) -> bool;
 
     /// The normalizer for `key` on operations and aliases, if there is one.
     fn definition(&self, _key: &str) -> Option<&dyn Normalize> {

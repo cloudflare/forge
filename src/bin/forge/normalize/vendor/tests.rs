@@ -113,3 +113,23 @@ fn the_other_extensions_of_these_tools_are_not_read() {
         }
     }
 }
+
+#[test]
+fn every_source_owns_its_own_keys_and_unsupported_extensions_in_its_namespace() {
+    for (name, _, key) in KEYS {
+        for source in ALL {
+            assert_eq!(source.owns(key), source.name() == name, "{key} on {}", source.name());
+        }
+    }
+    assert!(named("fern").unwrap().owns("x-fern-enum"));
+    assert!(
+        named("stainless")
+            .unwrap()
+            .owns("x-stainless-terraform-configurability")
+    );
+    for key in ["x-forge-params", "x-stability", "x-cfOwnership", "x-custom"] {
+        for source in ALL {
+            assert!(!source.owns(key), "{key} on {}", source.name());
+        }
+    }
+}

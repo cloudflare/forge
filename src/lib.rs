@@ -14,6 +14,7 @@ mod link;
 mod method;
 mod name;
 mod plugin;
+mod syntax;
 mod types;
 #[cfg(feature = "wasm")]
 pub mod wasm;
@@ -23,6 +24,7 @@ pub use json::Json;
 pub use method::{Body, Content, Location, Response};
 pub use name::Name;
 pub use plugin::{Err, File, Plugin, ts, write};
+pub use syntax::Syntax;
 pub use types::{Array, Discriminator, Enum, EnumValue, Field, Intersection, Number, Object, Scalar, Type, Union};
 
 use arena::{List, Span, Str, Strings};

@@ -9,6 +9,10 @@ impl Source for Fern {
         "fern"
     }
 
+    fn owns(&self, key: &str) -> bool {
+        key.starts_with("x-fern-")
+    }
+
     fn definition(&self, key: &str) -> Option<&dyn Normalize> {
         match key {
             "x-fern-sdk-method-name" => Some(&"x-forge-method-name"),

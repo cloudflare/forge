@@ -1,8 +1,8 @@
 # @cloudflare/redocly-plugin-forge
 
-A [Redocly](https://redocly.com/docs/cli/) plugin that catches a dozen common OpenAPI mistakes on any spec: name collisions after case-folding, GET requests with bodies, schemas whose `default` doesn't match their declared type, boolean extensions with non-boolean values, invalid `required` keys, exploded form-data parameters that aren't arrays, multipart bodies composed with `allOf`, and more.
+A [Redocly](https://redocly.com/docs/cli/) plugin that catches a dozen common OpenAPI mistakes in OpenAPI specs: name collisions after case-folding, GET requests with bodies, string schemas with non-string defaults, boolean extensions with non-boolean values, invalid `required` keys, exploded form-data parameters that aren't arrays, multipart bodies composed with `allOf`, and more.
 
-Twenty rules total. All are OAS-native (OpenAPI 2 and 3) except for a small set that additionally validate `x-forge-*` extensions used by [Cloudflare Forge](https://github.com/cloudflare/forge); those fast-path to no-ops on specs that don't use the extensions, so they're free to leave enabled.
+Of the plugin's 21 rules, 20 run only on OpenAPI 3 documents. Only `forge/no-openapi-v2-in-docs` runs on OpenAPI 2 (Swagger) documents. Rules that validate `x-forge-*` extensions used by [Cloudflare Forge](https://github.com/cloudflare/forge) skip documents without those extensions.
 
 Started life as a port of [`dimitropoulos/redocly-plugin-fern`](https://github.com/dimitropoulos/redocly-plugin-fern) with the Fern-specific gating removed. See [`FUTURE.md`](./FUTURE.md) for rules we've considered but not shipped yet.
 
@@ -31,7 +31,29 @@ rules:
   forge/no-complex-query-params: off
 ```
 
-The plugin exposes one config, `forge/recommended`: every plugin rule at its declared severity, plus the subset of built-in Redocly rules this plugin relies on. Every rule is named `forge/<rule-name>`.
+The plugin exposes one config, `forge/recommended`: every plugin rule except those marked opt-in, at its declared severity, plus the subset of built-in Redocly rules this plugin relies on. Every rule is named `forge/<rule-name>`.
+
+### Schema defaults
+
+Generated clients may parse a literal default as a typed value. For example, a client that expects a timestamp cannot parse `Now + 30 minutes` as a `date-time`. Cloudflare requires literal defaults to match their declared format even when the OpenAPI version does not require it. If the server computes a timestamp relative to the request, explain that behavior in `description` and omit `default`.
+
+For OpenAPI 3 documents, `forge/recommended` enables two rules for schema defaults. Loading the plugin alone does not enable either rule.
+
+- `forge/valid-schema-default-formats` warns when a default has an invalid format.
+- `forge/valid-schema-defaults` reports errors for type mismatches on `string`, `boolean`, `integer`, `number` and `array` schemas. It also checks string enum membership and direct nullability constraints. It skips schemas with multiple non-null types.
+
+The format rule checks string and numeric defaults using the same [ajv-formats](https://ajv.js.org/packages/ajv-formats.html) validators as Redocly's example checks. For `int64`, `ajv-formats` checks that the value is an integer but does not enforce the signed 64-bit range.
+
+The format rule skips unknown formats, nulls and defaults of the wrong type. It also skips `format: regex` because validating that format would compile a pattern supplied by the document. The rule checks `format` and `default` on the same schema object. If `default` is on the outer schema and only an `allOf` member declares `format`, the rule does not check that default.
+
+To disable format warnings without changing type checks, override the format rule in `redocly.yaml`. Use `error` instead of `off` to treat invalid formats as errors.
+
+```yaml
+extends:
+  - forge/recommended
+rules:
+  forge/valid-schema-default-formats: off
+```
 
 ### Identifier collisions
 
@@ -109,7 +131,7 @@ This plugin runs inside the Redocly CLI on CI runners that may hold deploy crede
 - No filesystem writes. The plugin never calls `fs.write*`, never creates or modifies files.
 - No shell execution. The plugin never spawns subprocesses.
 - No dynamic code evaluation. No `eval`, `new Function`, `vm.runInNewContext`, or dynamic `import()` of spec-derived paths.
-- No regular expressions compiled from spec-controlled input. All regexes are literals in the plugin's source, so a hostile spec cannot drive ReDoS via a crafted pattern.
+- No regular expressions compiled from spec-controlled input. The plugin uses only fixed patterns from its source and pinned validators.
 
 Future contributions must preserve these properties. A PR that introduces any of the above should be rejected unless it comes with a specific, bounded justification and the README is updated to match.
 

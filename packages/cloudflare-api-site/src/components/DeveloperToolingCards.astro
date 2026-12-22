@@ -1,0 +1,27 @@
+---
+import InstallCards from './InstallCards.astro';
+
+const tools = [
+  {
+    id: 'cli',
+    name: 'Cloudflare CLI',
+    value: 'npm install --global cf',
+    copyLabel: 'Copy Cloudflare CLI install command',
+    icon: 'ph:terminal-window',
+    color: 'var(--cf-primary)',
+    docs: 'https://developers.cloudflare.com/cf/',
+  },
+  {
+    id: 'mcp',
+    name: 'Cloudflare MCP server',
+    value: 'https://mcp.cloudflare.com/mcp',
+    copyLabel: 'Copy Cloudflare MCP server URL',
+    // src/icons/mcp.svg: the Model Context Protocol logo from Simple Icons (CC0),
+    // named after Forge's `mcp` target.
+    icon: 'mcp',
+    docs: 'https://developers.cloudflare.com/agents/model-context-protocol/cloudflare/servers-for-cloudflare/',
+  },
+];
+---
+
+<InstallCards id="api-tooling" title="Developer tooling" cards={tools} />
