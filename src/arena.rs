@@ -60,8 +60,8 @@ impl Str {
     fn slice(self, offset: usize, len: usize) -> Str {
         debug_assert!(offset + len <= self.len as usize);
         Str {
-            start: self.start + offset as u32,
-            len: len as u32,
+            start: self.start + u32::try_from(offset).expect("an offset within the string"),
+            len: u32::try_from(len).expect("a length within the string"),
         }
     }
 }
@@ -78,13 +78,10 @@ impl Strings {
         if s.is_empty() {
             return Str::default();
         }
-        let start = self.buf.len();
         self.buf.push_str(s);
         let end = u32::try_from(self.buf.len()).expect("fewer than 4 GiB of strings");
-        Str {
-            start: start as u32,
-            len: end - start as u32,
-        }
+        let len = u32::try_from(s.len()).expect("fewer than 4 GiB of strings");
+        Str { start: end - len, len }
     }
 
     /// Adds `s`, and returns each part of it between `separator`s, as
@@ -192,9 +189,10 @@ impl<T> List<T> {
     /// Returns the items from `begin` to the end.
     fn span(&self, begin: usize) -> Span<T> {
         let end = u32::try_from(self.items.len()).expect("fewer than 2^32 items of a kind");
+        let len = u32::try_from(self.items.len() - begin).expect("fewer than 2^32 items of a kind");
         Span {
-            start: begin as u32,
-            len: end - begin as u32,
+            start: end - len,
+            len,
             ty: PhantomData,
         }
     }
