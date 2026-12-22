@@ -213,6 +213,29 @@ test('x-forge-aliases can place one operation at multiple routes in the same pro
   );
 });
 
+test('ignores an alias that repeats the primary SDK address, with a warning', () => {
+  const source = operation({
+    'x-forge-aliases': [
+      { 'x-forge-group-name': 'widgets.legacy_items', 'x-forge-method-name': 'edit' },
+      { 'x-forge-group-name': 'widgets.items', 'x-forge-method-name': 'update', 'x-forge-availability': 'deprecated' },
+    ],
+  });
+  let model: ReturnType<typeof buildDocsModel> | undefined;
+  const warnings = captureWarnings(() => {
+    model = buildDocsModel({ source, products: [product], extensions: [forgeExtension()] });
+  });
+
+  assert.deepEqual(
+    model?.products[0]?.sections[0]?.operations.map((entry) => entry.placement?.projectionId),
+    ['primary', 'forge:alias:widgets.legacy_items/edit'],
+  );
+  assert.equal(warnings.length, 1);
+  assert.match(
+    warnings[0] ?? '',
+    /Ignored x-forge-aliases entries that repeat the primary SDK address on 1 operation\(s\)\. Examples: "widgets_update"/,
+  );
+});
+
 test('alias projection identities remain stable when aliases are reordered', () => {
   const aliases = [
     {
