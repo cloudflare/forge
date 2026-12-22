@@ -94,6 +94,8 @@ fn yaml_options() -> Options {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use serde_json::{Value, json};
 
     use super::*;
@@ -183,7 +185,7 @@ merged:
         // Over serde-saphyr's default limit of 250,000 nodes.
         let mut document = String::from("schemas:\n");
         for n in 0..100_000 {
-            document.push_str(&format!("  S{n}: {{type: string}}\n"));
+            let _ = writeln!(document, "  S{n}: {{type: string}}");
         }
         let value = yaml(&document).unwrap();
         assert_eq!(value["schemas"].as_object().unwrap().len(), 100_000);
@@ -195,7 +197,7 @@ merged:
         for n in 1..10 {
             let previous = n - 1;
             let aliases = vec![format!("*a{previous}"); 10].join(", ");
-            document.push_str(&format!("a{n}: &a{n} [{aliases}]\n"));
+            let _ = writeln!(document, "a{n}: &a{n} [{aliases}]");
         }
         assert!(yaml(&document).is_err());
     }

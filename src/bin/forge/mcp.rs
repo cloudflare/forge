@@ -29,6 +29,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use forge::ts::{self, Ident, Module, PREAMBLE, p};
 use forge::{Availability, Content, Err, Field, Forge, Group, HttpMethod, Location, Method, Model, Name, Plugin, Type};
@@ -884,7 +885,7 @@ fn path_template(template: &str) -> String {
             break;
         };
         out.push_str(&template_text(&rest[..start]));
-        out.push_str(&format!("${{{}}}", string(&rest[start + 1..start + len])));
+        let _ = write!(out, "${{{}}}", string(&rest[start + 1..start + len]));
         rest = &rest[start + len + 1..];
     }
     out.push_str(&template_text(rest));
