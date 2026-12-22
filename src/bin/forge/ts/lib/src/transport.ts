@@ -214,6 +214,7 @@ export class Transport {
    * Sends a request for operation and returns its decoded response.
    */
   send<T>(operation: Operation, request: object | undefined, options: RequestOptions | undefined): Promise<T> {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The generated client gives the request and response types of the operation.
     return this.#send(operation, (request ?? {}) as Fields, options) as Promise<T>;
   }
 
@@ -226,11 +227,13 @@ export class Transport {
     request: object | undefined,
     options: RequestOptions | undefined,
   ): Promise<T> & AsyncIterable<I> {
+    /* oxlint-disable typescript/no-unsafe-type-assertion -- The generated client gives the request, response and item types of the operation. */
     const fields = (request ?? {}) as Fields;
     const first = this.#send(operation, fields, options);
     return Object.assign(first as Promise<T>, {
       [Symbol.asyncIterator]: () => this.#items(operation, fields, options, first) as AsyncIterator<I>,
     });
+    /* oxlint-enable typescript/no-unsafe-type-assertion */
   }
 
   async *#items(
@@ -303,6 +306,7 @@ export class Transport {
   }
 
   #url(operation: Operation, request: Fields, options: RequestOptions | undefined): URL {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Path variables can come from the client's options too.
     const client = this.#options as unknown as Fields;
     const path = operation.route.replace(/\{([^}]+)\}/g, (_, field: string) => {
       let value = request[field];

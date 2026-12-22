@@ -217,6 +217,12 @@
         "use-isnan": "error",
         "valid-typeof": "error"
       }
+    },
+    {
+      "files": ["src/bin/forge/ts/lib/test/**"],
+      "rules": {
+        "typescript/no-unsafe-type-assertion": "off"
+      }
     }
   ]
 }

@@ -69,16 +69,15 @@ function sourceOf(holder: object, key: string): string | undefined {
   return sources.get(holder)?.get(key);
 }
 
-type Reviver = (this: unknown, key: string, value: unknown, context?: { source?: string }) => unknown;
+type Reviver = (this: object, key: string, value: unknown, context?: { source?: string }) => unknown;
 
 const recordSource: Reviver = function (key, value, context) {
   const source = context?.source;
   if (typeof value === 'number' && !Number.isSafeInteger(value) && source !== undefined && /^-?\d+$/.test(source)) {
-    const holder = this as object;
-    let keys = sources.get(holder);
+    let keys = sources.get(this);
     if (keys === undefined) {
       keys = new Map();
-      sources.set(holder, keys);
+      sources.set(this, keys);
     }
     keys.set(key, source);
   }
@@ -350,6 +349,7 @@ export const bytes: Codec = {
 };
 
 type WithRawJSON = { rawJSON(text: string): unknown };
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- TypeScript's lib doesn't declare JSON.rawJSON yet.
 const rawJSON = (JSON as unknown as WithRawJSON).rawJSON;
 
 /**
