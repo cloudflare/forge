@@ -116,6 +116,55 @@ fn nullable_any_of_is_not_exclusive() {
 }
 
 #[test]
+fn any_of_one_of_and_null_is_exclusive() {
+    let forge = parse(&responding_with_schemas(
+        r##"{
+          "anyOf": [
+            {"oneOf": [{"$ref": "#/components/schemas/A"}, {"$ref": "#/components/schemas/B"}]},
+            {"type": "null"}
+          ]
+        }"##,
+        A_AND_B,
+    ));
+
+    let ty = response_type(&forge, "a.get");
+    assert_eq!(kinds(ty), ["Model(A)", "Model(B)", "Null"]);
+    assert!(union(ty).is_exclusive());
+}
+
+#[test]
+fn any_of_one_of_and_another_type_is_not_exclusive() {
+    let forge = parse(&responding_with(
+        r#"{
+          "anyOf": [
+            {"oneOf": [{"type": "string"}, {"type": "boolean"}]},
+            {"type": "integer"}
+          ]
+        }"#,
+    ));
+
+    let ty = response_type(&forge, "a.get");
+    assert_eq!(kinds(ty), ["Boolean", "Number(Int)", "String"]);
+    assert!(!union(ty).is_exclusive());
+}
+
+#[test]
+fn any_of_any_of_and_null_is_not_exclusive() {
+    let forge = parse(&responding_with(
+        r#"{
+          "anyOf": [
+            {"anyOf": [{"type": "string"}, {"type": "boolean"}]},
+            {"type": "null"}
+          ]
+        }"#,
+    ));
+
+    let ty = response_type(&forge, "a.get");
+    assert_eq!(kinds(ty), ["Boolean", "Null", "String"]);
+    assert!(!union(ty).is_exclusive());
+}
+
+#[test]
 fn one_of_with_an_any_of_member_is_not_exclusive() {
     let forge = parse(&responding_with(
         r#"{

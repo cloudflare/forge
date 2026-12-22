@@ -1920,6 +1920,21 @@ impl<'d> Builder<'d> {
         discriminator: Option<DiscriminatorData>,
         mut exclusive: bool,
     ) -> TypeId {
+        // `anyOf: [{oneOf: [A, B]}, {type: "null"}]` is how OpenAPI 3.1 makes
+        // a `oneOf` nullable: a value is null or exactly one of A and B. Null
+        // is not a value of A or B, so the union stays exclusive, as it does
+        // for `nullable: true` on the `oneOf`.
+        if !exclusive {
+            let mut others = members
+                .iter()
+                .filter(|&&member| !matches!(self.types[member.index()], TypeData::Scalar(Scalar::Null)));
+            if let (Some(&only), None) = (others.next(), others.next())
+                && let TypeData::Union(inner) = &self.types[only.index()]
+                && inner.discriminator.is_none()
+            {
+                exclusive = inner.exclusive;
+            }
+        }
         let mut out = Vec::with_capacity(members.len());
         let mut values = Vec::new();
         let mut null = false;
