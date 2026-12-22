@@ -987,7 +987,7 @@ fn self_with_http_scheme_is_rejected_in_every_mode() {
 /// when offered an http(s) `extends`. We bind a TCP listener on a
 /// loopback port and put its URL in `extends`. If forge attempts to
 /// fetch, the listener's accept queue will show it. Forge must reject
-/// before touching the network, so accept() returns `WouldBlock`.
+/// before touching the network, so `accept()` returns `WouldBlock`.
 #[test]
 fn extends_http_is_rejected_before_any_network_connection() {
     use std::net::TcpListener;

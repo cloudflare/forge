@@ -858,7 +858,7 @@ fn json_property(f: &mut ts::File, key: &str, value: &Value) {
 }
 
 /// Returns `value` with the keys of every object in it sorted, so that the
-/// JSON it prints is the same whether or not serde_json's `preserve_order`
+/// JSON it prints is the same whether or not `serde_json`'s `preserve_order`
 /// feature, which `forge normalize` turns on, keeps them in the order they
 /// were inserted.
 fn sorted(value: &Value) -> Value {
