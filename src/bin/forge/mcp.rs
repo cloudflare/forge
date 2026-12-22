@@ -60,10 +60,7 @@ impl Plugin for Generator {
             content: format!("{PREAMBLE}{source}"),
         }));
         let all: Vec<Group<'_>> = forge.groups().collect();
-        let per_group = all
-            .par_iter()
-            .map(|&group| group_files(group))
-            .collect::<Result<Vec<_>, Err>>()?;
+        let per_group: Vec<Vec<File>> = all.par_iter().map(|&group| group_files(group)).collect();
         files.extend(per_group.into_iter().flatten());
         Ok(files.into_iter())
     }
@@ -71,11 +68,11 @@ impl Plugin for Generator {
 
 /// Returns the files of `group`: a `tools.ts` with the tools of its methods,
 /// and the schemas of the models placed in it.
-fn group_files(group: Group<'_>) -> Result<Vec<File>, Err> {
+fn group_files(group: Group<'_>) -> Vec<File> {
     let mut tools = Vec::new();
     for (m, name) in verdicts(group) {
         if let Some(name) = name {
-            tools.push(Tool::new(m, name)?);
+            tools.push(Tool::new(m, name));
         }
     }
     tools.sort_by(|a, b| a.name.cmp(&b.name));
@@ -88,7 +85,7 @@ fn group_files(group: Group<'_>) -> Result<Vec<File>, Err> {
         group.models(),
         std::iter::once(group).chain(group.descendants()),
     ));
-    Ok(files)
+    files
 }
 
 /// A file of the server.
@@ -263,7 +260,7 @@ impl Params {
 
 impl<'f> Tool<'f> {
     /// Returns the tool of `m` named `name`. [`check`] has accepted `m`.
-    fn new(m: Method<'f>, name: String) -> Result<Tool<'f>, String> {
+    fn new(m: Method<'f>, name: String) -> Tool<'f> {
         let mut refs = Refs::new();
         let mut path_params = Params::default();
         let mut query_params = Params::default();
@@ -364,7 +361,7 @@ impl<'f> Tool<'f> {
             std::collections::BTreeMap::new()
         };
 
-        Ok(Tool {
+        Tool {
             method: m,
             name,
             properties: Value::Object(properties),
@@ -377,7 +374,7 @@ impl<'f> Tool<'f> {
             response_defs: Schemas::OUTPUT.defs(&response_refs),
             output,
             output_defs,
-        })
+        }
     }
 
     /// Returns the hints of the tool, from the HTTP method. A method that
