@@ -348,7 +348,7 @@ export const bytes: Codec = {
   encode: (value) => (value instanceof Uint8Array ? toBase64(value) : value),
 };
 
-type WithRawJSON = { rawJSON(text: string): unknown };
+type WithRawJSON = { rawJSON: (text: string) => unknown };
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- TypeScript's lib doesn't declare JSON.rawJSON yet.
 const rawJSON = (JSON as unknown as WithRawJSON).rawJSON;
 

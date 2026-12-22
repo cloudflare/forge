@@ -160,7 +160,7 @@ export interface PreparedFernExtension {
   /** Schema used to validate contributed data. */
   schema: ZodType;
   /** Resolves the extension's contribution for an operation. */
-  operation(context: FernOperationExtensionContext): FernOperationExtensionContribution<unknown> | undefined;
+  operation: (context: FernOperationExtensionContext) => FernOperationExtensionContribution<unknown> | undefined;
 }
 
 function prepareExtension(
