@@ -29,7 +29,8 @@ export interface BaseClientOptions {
   /**
    * How many times to retry a request that fails with a retryable status
    * (408, 429, or 5XX), or a GET, HEAD or OPTIONS request that fails with a
-   * connection error. 2 by default. 0 or less turns retries off.
+   * connection error. 2 by default. 0 or less turns retries off, and a value
+   * that isn't a finite number, such as NaN, uses the default.
    */
   maxRetries?: number;
 }
@@ -224,7 +225,8 @@ function retryDelay(attempt: number, response: Response): number | undefined {
 
 function serverDelay(response: Response): number | undefined {
   const headers = response.headers;
-  const ms = Number(headers.get('retry-after-ms') ?? NaN);
+  // An empty header is absent, not 0ms: Number('') is 0.
+  const ms = Number(headers.get('retry-after-ms') || NaN);
   if (Number.isFinite(ms) && ms >= 0) {
     return ms;
   }
@@ -241,11 +243,12 @@ function serverDelay(response: Response): number | undefined {
     }
   }
   // Many APIs send x-ratelimit-reset on every response, so it only says when
-  // to retry a rate limit. Up to a fifth more spreads out waiting clients.
+  // to retry a rate limit. Up to a fifth more spreads out waiting clients,
+  // capped at the minute so jitter can't turn a wait under it into a give-up.
   if (response.status === 429) {
     const reset = Number(headers.get('x-ratelimit-reset') ?? NaN) * 1000 - Date.now();
     if (reset > 0) {
-      return reset > 60_000 ? reset : reset * (1 + Math.random() * 0.2);
+      return reset > 60_000 ? reset : Math.min(reset * (1 + Math.random() * 0.2), 60_000);
     }
   }
   return undefined;
@@ -369,7 +372,10 @@ export class Transport {
       init.signal = options.signal;
     }
     const fetcher = this.#options.fetch ?? fetch;
-    const maxRetries = options?.maxRetries ?? this.#options.maxRetries ?? 2;
+    // NaN, say from Number() on an unset variable, would never stop a GET
+    // that keeps throwing, so anything not finite takes the default.
+    const requested = options?.maxRetries ?? this.#options.maxRetries ?? 2;
+    const maxRetries = Number.isFinite(requested) ? requested : 2;
     let response: Response;
     for (let attempt = 0; ; attempt++) {
       try {
