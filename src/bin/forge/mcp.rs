@@ -84,7 +84,7 @@ fn group_files(group: Group<'_>) -> Result<Vec<File>, Err> {
         files.push(File::Ts(tools_file(group, &tools)));
     }
     files.extend(model_files(
-        Module::group(group),
+        &Module::group(group),
         group.models(),
         std::iter::once(group).chain(group.descendants()),
     ));
@@ -560,7 +560,7 @@ fn constant_name(key: &str) -> String {
 /// groups whose methods can use the models: the group of `dir` and those
 /// below it.
 fn model_files<'f>(
-    dir: Module,
+    dir: &Module,
     placed: impl Iterator<Item = Model<'f>>,
     groups: impl Iterator<Item = Group<'f>>,
 ) -> Vec<File> {

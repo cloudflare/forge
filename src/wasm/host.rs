@@ -146,6 +146,7 @@ impl WasiView for State {
 
 /// Turns a wasmtime error into an [`Err`], keeping its causes and any
 /// backtrace of the plugin.
+#[expect(clippy::needless_pass_by_value, reason = "`map_err` passes the error by value")]
 fn error(err: wasmtime::Error) -> Err {
     format!("{err:?}").into()
 }

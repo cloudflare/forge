@@ -33,6 +33,6 @@ enum Command {
 
 pub fn run(args: Args) -> Result<(), Err> {
     match args.command {
-        Command::Overlay(a) => overlay::run(a),
+        Command::Overlay(a) => overlay::run(&a),
     }
 }
