@@ -267,6 +267,6 @@ mod tests {
         let added = list.extend([]);
 
         assert!(built.is_empty() && added.is_empty());
-        assert!(list.get(built).is_empty());
+        assert_eq!(list.get(built), &[] as &[u32]);
     }
 }
