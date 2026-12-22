@@ -418,7 +418,7 @@ fn models() {
     let model = |schema_name: &str| {
         forge
             .groups()
-            .flat_map(|group| group.models())
+            .flat_map(crate::Group::models)
             .find(|model| model.schema_name() == schema_name)
             .unwrap()
     };

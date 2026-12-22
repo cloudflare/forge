@@ -27,7 +27,7 @@ fn responses_are_the_2xx_sorted_by_status() {
 
     let statuses: Vec<&str> = method(&forge, "a.create")
         .responses()
-        .map(|response| response.status())
+        .map(forge::Response::status)
         .collect();
     assert_eq!(statuses, ["200", "201", "2XX"]);
 }
@@ -58,10 +58,7 @@ fn errors_are_the_rest_sorted_with_default_last() {
         }"#,
     );
 
-    let statuses: Vec<&str> = method(&forge, "a.get")
-        .errors()
-        .map(|response| response.status())
-        .collect();
+    let statuses: Vec<&str> = method(&forge, "a.get").errors().map(forge::Response::status).collect();
     assert_eq!(statuses, ["304", "400", "404", "4XX", "500", "default"]);
 }
 

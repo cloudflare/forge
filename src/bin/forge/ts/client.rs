@@ -332,7 +332,7 @@ pub(super) fn response(m: Method<'_>) -> (Vec<Type<'_>>, bool) {
     let mut optional = false;
     let mut seen: HashSet<Model<'_>> = HashSet::new();
     for response in m.responses() {
-        match response.json().map(|content| content.ty()) {
+        match response.json().map(forge::Content::ty) {
             None => optional = true,
             Some(Type::Model(model)) if !seen.insert(model) => {}
             Some(ty) => types.push(ty),
@@ -384,7 +384,7 @@ impl<'f> Request<'f> {
         };
         let located: Vec<(Field<'f>, Location)> = object
             .into_iter()
-            .flat_map(|object| object.fields())
+            .flat_map(forge::Object::fields)
             .filter_map(|field| Some((field, m.location(field)?)))
             .collect();
 

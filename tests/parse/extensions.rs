@@ -182,7 +182,7 @@ fn extensions_forge_reads_are_still_read() {
     );
 
     assert_eq!(names(&forge, "a.b.list"), ["x-a"]);
-    assert_eq!(forge.groups().flat_map(|group| group.methods()).count(), 1);
+    assert_eq!(forge.groups().flat_map(forge::Group::methods).count(), 1);
 }
 
 #[test]
