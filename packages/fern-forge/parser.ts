@@ -91,6 +91,7 @@ export function prepareForge(
   const missingGroup: string[] = [];
   const missingMethod: string[] = [];
   const excluded: Array<{ operationId: string; fields: string[] }> = [];
+  const repeatedPrimary: string[] = [];
   for (const [path, pathItem] of Object.entries(document.paths ?? {})) {
     if (pathItem === undefined) continue;
     for (const method of HTTP_METHODS) {
@@ -110,7 +111,14 @@ export function prepareForge(
       }
       try {
         const parsed = parseOperation(operation);
-        if (parsed.primary || parsed.aliases.length > 0) operations.set(operation, parsed);
+        const { primary } = parsed;
+        const aliases = primary
+          ? parsed.aliases.filter(
+              (alias) => alias.sdkGroupName !== primary.sdkGroupName || alias.sdkMethodName !== primary.sdkMethodName,
+            )
+          : parsed.aliases;
+        if (aliases.length < parsed.aliases.length) repeatedPrimary.push(operationId);
+        if (primary || aliases.length > 0) operations.set(operation, { ...parsed, aliases });
       } catch (error) {
         errors.push(`operation "${operationId}": ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -125,6 +133,15 @@ export function prepareForge(
       .join(', ');
     logger.warn(
       `Excluded ${excluded.length} operation(s) using removed Forge metadata (${fields}). Examples: ${examples}`,
+    );
+  }
+  if (repeatedPrimary.length > 0) {
+    const examples = repeatedPrimary
+      .slice(0, 3)
+      .map((operationId) => `"${operationId}"`)
+      .join(', ');
+    logger.warn(
+      `Ignored x-forge-aliases entries that repeat the primary SDK address on ${repeatedPrimary.length} operation(s). Examples: ${examples}`,
     );
   }
   warnMissingRequiredField(logger, 'x-fern-sdk-group-name', missingGroup);
