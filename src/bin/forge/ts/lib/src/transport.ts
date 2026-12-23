@@ -26,6 +26,13 @@ export interface BaseClientOptions {
    * Query parameters sent with every request.
    */
   query?: URLSearchParams;
+  /**
+   * How many times to retry a request that fails with a retryable status
+   * (408, 429, or 5XX), or a GET, HEAD or OPTIONS request that fails with a
+   * connection error. 2 by default. 0 or less turns retries off, and a value
+   * that isn't a finite number, such as NaN, uses the default.
+   */
+  maxRetries?: number;
 }
 
 /**
@@ -48,6 +55,11 @@ export interface RequestOptions {
    * Called with the response before its body is read.
    */
   onResponse?: (response: Response) => void;
+  /**
+   * How many times to retry the request, in place of the client's
+   * `maxRetries`.
+   */
+  maxRetries?: number;
 }
 
 /**
@@ -187,6 +199,88 @@ async function apiError(operation: Operation, response: Response): Promise<ApiEr
   return new ApiError(message, response, details);
 }
 
+// Whether a response is worth sending the request again for. The server
+// can decide with x-should-retry; otherwise timeouts, rate limits and server
+// errors are.
+function retryable(response: Response): boolean {
+  const should = response.headers.get('x-should-retry');
+  if (should === 'true' || should === 'false') {
+    return should === 'true';
+  }
+  return response.status === 408 || response.status === 429 || response.status >= 500;
+}
+
+// How long to wait before retry number attempt (from 0), from the first of
+// retry-after-ms, Retry-After (seconds or an HTTP-date), and on a 429 only
+// x-ratelimit-reset (Unix seconds, as GitHub sends it) that holds a usable
+// value. A wait of more than a minute returns undefined, so the caller gets
+// the response rather than a silent long wait. Without one, back off.
+function retryDelay(attempt: number, response: Response): number | undefined {
+  const ms = serverDelay(response);
+  if (ms === undefined) {
+    return backoff(attempt);
+  }
+  return ms > 60_000 ? undefined : ms;
+}
+
+function serverDelay(response: Response): number | undefined {
+  const headers = response.headers;
+  // An empty header is absent, not 0ms: Number('') is 0.
+  const ms = Number(headers.get('retry-after-ms') || NaN);
+  if (Number.isFinite(ms) && ms >= 0) {
+    return ms;
+  }
+  const after = headers.get('retry-after');
+  if (after) {
+    const seconds = Number(after);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return seconds * 1000;
+    }
+    // Only a non-number is a date: Date.parse also reads '-5' as a year.
+    const date = Number.isNaN(seconds) ? Date.parse(after) : NaN;
+    if (Number.isFinite(date)) {
+      return Math.max(date - Date.now(), 0);
+    }
+  }
+  // Many APIs send x-ratelimit-reset on every response, so it only says when
+  // to retry a rate limit. Up to a fifth more spreads out waiting clients,
+  // capped at the minute so jitter can't turn a wait under it into a give-up.
+  if (response.status === 429) {
+    const reset = Number(headers.get('x-ratelimit-reset') ?? NaN) * 1000 - Date.now();
+    if (reset > 0) {
+      return reset > 60_000 ? reset : Math.min(reset * (1 + Math.random() * 0.2), 60_000);
+    }
+  }
+  return undefined;
+}
+
+// Exponential backoff from half a second to 8 seconds, less up to a quarter
+// for jitter.
+function backoff(attempt: number): number {
+  return Math.min(500 * 2 ** attempt, 8000) * (1 - Math.random() * 0.25);
+}
+
+// Methods that don't change anything, so sending them twice is harmless.
+const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal!.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
+
 /**
  * Sends the requests of the generated clients.
  */
@@ -278,7 +372,32 @@ export class Transport {
       init.signal = options.signal;
     }
     const fetcher = this.#options.fetch ?? fetch;
-    const response = await fetcher(url, init);
+    // NaN, say from Number() on an unset variable, would never stop a GET
+    // that keeps throwing, so anything not finite takes the default.
+    const requested = options?.maxRetries ?? this.#options.maxRetries ?? 2;
+    const maxRetries = Number.isFinite(requested) ? requested : 2;
+    let response: Response;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        response = await fetcher(url, init);
+      } catch (error) {
+        // A thrown fetch may have reached the server, so only a request that
+        // changes nothing is sent again, and never one the caller aborted.
+        const aborted = options?.signal?.aborted || (error instanceof Error && error.name === 'AbortError');
+        if (attempt >= maxRetries || aborted || !safeMethods.has(operation.method)) {
+          throw error;
+        }
+        await sleep(backoff(attempt), options?.signal);
+        continue;
+      }
+      const delay = attempt < maxRetries && retryable(response) ? retryDelay(attempt, response) : undefined;
+      if (delay === undefined) {
+        break;
+      }
+      // A failed cancel, such as a reset stream, shouldn't stop the retry.
+      await response.body?.cancel().catch(() => {});
+      await sleep(delay, options?.signal);
+    }
     options?.onResponse?.(response);
     if (response.status < 200 || response.status > 299) {
       throw await apiError(operation, response);
