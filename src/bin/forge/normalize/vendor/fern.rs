@@ -19,6 +19,7 @@ impl Source for Fern {
             "x-fern-sdk-group-name" => Some(&Group("x-forge-group-name")),
             "x-fern-ignore" => Some(&"x-forge-skip"),
             "x-fern-availability" => Some(&"x-forge-availability"),
+            "x-fern-pagination" => Some(&"x-forge-pagination"),
             _ => None,
         }
     }

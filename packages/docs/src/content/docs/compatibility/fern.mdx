@@ -94,6 +94,7 @@ The following table lists every Fern extension that `forge normalize` rewrites:
 | `x-fern-sdk-method-name` | Operation, alias | [`x-forge-method-name`](/openapi/extensions/#x-forge-method-name-and-x-forge-group-name) |
 | `x-fern-ignore` | Operation, alias | [`x-forge-skip`](/openapi/extensions/#x-forge-skip) |
 | `x-fern-availability` | Operation, alias | [`x-forge-availability`](/openapi/extensions/#x-forge-availability) |
+| `x-fern-pagination` | Operation, alias | `x-forge-pagination`, which the TypeScript target reads. Refer to [Pagination](/targets/typescript/#pagination). |
 | `x-fern-parameter-name` | Parameter | [`x-forge-parameter-name`](/openapi/extensions/#x-forge-parameter-name) |
 | `x-fern-type-name` | Schema | [`x-forge-model-name`](/openapi/extensions/#x-forge-model-name) |
 | `x-fern-property-name` | Property schema | [`x-forge-property-name`](/openapi/extensions/#x-forge-property-name) |
@@ -102,7 +103,7 @@ Forge rewrites a key only in locations where Forge reads its replacement. The sa
 
 ## Other Fern extensions
 
-Other Fern extensions, such as `x-fern-pagination` and `x-fern-examples`, remain in the document unchanged. `forge normalize` logs a warning on standard error with the occurrence count for each unsupported Fern extension it encounters (pass `--log-level error` to silence warnings). Forge does not interpret them, but passes them through to plugins like any other unread `x-` extension so custom plugins can inspect them.
+Other Fern extensions, such as `x-fern-examples` and `x-fern-audiences`, remain in the document unchanged. `forge normalize` logs a warning on standard error with the occurrence count for each unsupported Fern extension it encounters (pass `--log-level error` to silence warnings). Forge does not interpret them, but passes them through to plugins like any other unread `x-` extension so custom plugins can inspect them.
 
 To request native support for another Fern extension, [open an issue](https://github.com/cloudflare/forge/issues/new) describing the extension and the generated behavior you need.
 
