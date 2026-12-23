@@ -9,6 +9,7 @@ use forge::{Field, Group, Location, Method, Model, Type};
 
 use super::models::print_fields;
 use super::operation::operation;
+use super::pagination::{Paging, paging};
 use super::types::{
     Prec, all_optional, alternatives, doc, has_fields, identifier, js_string, key, object_like, typ, valid_name,
 };
@@ -18,17 +19,29 @@ use super::{request_options, runtime};
 /// createClient and bind, the request and response types of each method,
 /// then the operation of each method. The library has already rejected
 /// methods and subgroups with no name and duplicate methods, and equal
-/// group names are one group.
-pub(super) fn client(group: Group<'_>) -> File {
+/// group names are one group. It reports a method whose
+/// `x-forge-pagination` doesn't fit its request and response.
+pub(super) fn client(group: Group<'_>) -> Result<File, Vec<String>> {
     let groups: Vec<Group<'_>> = group.children().collect();
     let group_names: HashMap<String, Group<'_>> = groups.iter().map(|&sub| (group_name(sub), sub)).collect();
 
     // A method that is not JSON is left out (specs/13-non-json-operations.md).
-    let methods: Vec<(Method<'_>, Request<'_>)> = group
+    let mut errs = Vec::new();
+    let methods: Vec<Entry<'_>> = group
         .methods()
         .filter(|&m| !skipped(m))
-        .map(|m| (m, Request::new(m)))
+        .map(|m| {
+            let request = Request::new(m);
+            let paging = paging(m, &request).unwrap_or_else(|e| {
+                errs.push(e);
+                None
+            });
+            (m, request, paging)
+        })
         .collect();
+    if !errs.is_empty() {
+        return Err(errs);
+    }
 
     let mut f = File::new(Module::group(group).sub("client.ts"));
     client_options(&mut f);
@@ -58,18 +71,21 @@ pub(super) fn client(group: Group<'_>) -> File {
     p!(f, "}");
     p!(f);
     bind(&mut f, &methods, &groups, &group_names);
-    for (m, request) in &methods {
+    for (m, request, _) in &methods {
         p!(f);
         request_type(&mut f, *m, request);
         p!(f);
         response_type(&mut f, *m);
     }
-    for (m, request) in &methods {
+    for (m, request, paging) in &methods {
         p!(f);
-        operation(&mut f, *m, request);
+        operation(&mut f, *m, request, paging.as_ref());
     }
-    f
+    Ok(f)
 }
+
+/// A method of a group, its request, and how it pages.
+type Entry<'f> = (Method<'f>, Request<'f>, Option<Paging<'f>>);
 
 /// Declares the ClientOptions of a group: the options every client takes,
 /// and baseUrl, which is required.
@@ -94,15 +110,10 @@ fn client_options(f: &mut File) {
 /// subgroup's Client the first time it is read. A method and a subgroup
 /// with the same name share a getter, of the method with the members of the
 /// subgroup's Client.
-fn bind(
-    f: &mut File,
-    methods: &[(Method<'_>, Request<'_>)],
-    groups: &[Group<'_>],
-    group_names: &HashMap<String, Group<'_>>,
-) {
-    let shared: HashMap<String, Method<'_>> = methods
+fn bind(f: &mut File, methods: &[Entry<'_>], groups: &[Group<'_>], group_names: &HashMap<String, Group<'_>>) {
+    let shared: HashMap<String, &Entry<'_>> = methods
         .iter()
-        .map(|&(m, _)| (method_name(m), m))
+        .map(|entry| (method_name(entry.0), entry))
         .filter(|(name, _)| group_names.contains_key(name))
         .collect();
     p!(
@@ -119,7 +130,7 @@ fn bind(
         for &sub in groups {
             let name = group_name(sub);
             match shared.get(&name) {
-                Some(&m) => {
+                Some(&&(m, _, _)) => {
                     let method = js_string(&method_name(m));
                     p!(
                         f,
@@ -137,17 +148,23 @@ fn bind(
         }
         p!(f, "return {");
         f.indent(|f| {
-            for &(m, _) in methods {
-                let name = method_name(m);
+            for (m, _, paging) in methods {
+                let name = method_name(*m);
                 if !shared.contains_key(&name) {
-                    p!(f, key(&name), ": (request, options) => ", send(f, m), ",");
+                    p!(
+                        f,
+                        key(&name),
+                        ": (request, options) => ",
+                        send(f, *m, paging.as_ref()),
+                        ","
+                    );
                 }
             }
             for &sub in groups {
                 let name = group_name(sub);
                 p!(f, "get ", key(&name), "() {");
                 f.indent(|f| match shared.get(&name) {
-                    Some(&m) => {
+                    Some(&&(m, _, ref paging)) => {
                         p!(f, "return (", name, "Client ??= Object.assign(");
                         f.indent(|f| {
                             p!(
@@ -157,9 +174,9 @@ fn bind(
                                 ", options?: ",
                                 request_options(),
                                 "): ",
-                                result(f, m),
+                                result(f, m, paging.as_ref()),
                                 " => ",
-                                send(f, m),
+                                send(f, m, paging.as_ref()),
                                 ","
                             );
                             p!(f, bind_ident(sub), "(transport),");
@@ -176,9 +193,11 @@ fn bind(
     p!(f, "}");
 }
 
-/// Returns the call that sends the operation of `m`.
-fn send(f: &File, m: Method<'_>) -> Fragment {
-    frag!("transport.send(", operation_ident(f, m), ", request, options)")
+/// Returns the call that sends the operation of `m`, which pages when
+/// `paging` says how.
+fn send(f: &File, m: Method<'_>, paging: Option<&Paging<'_>>) -> Fragment {
+    let call = if paging.is_some() { "paginate" } else { "send" };
+    frag!("transport.", call, "(", operation_ident(f, m), ", request, options)")
 }
 
 /// Returns the bind of group `g`, imported under the name of the group.
@@ -199,7 +218,7 @@ fn client_ident(g: Group<'_>) -> Ident {
 /// subgroup's Client.
 fn client_interface(
     f: &mut File,
-    methods: &[(Method<'_>, Request<'_>)],
+    methods: &[Entry<'_>],
     groups: &[Group<'_>],
     group_names: &HashMap<String, Group<'_>>,
 ) {
@@ -210,13 +229,14 @@ fn client_interface(
     p!(f, "export interface ", f.ident("Client"), " {");
     let mut shared = HashSet::new();
     f.indent(|f| {
-        for (m, request) in methods {
+        for (m, request, paging) in methods {
             let m = *m;
+            let paging = paging.as_ref();
             f.doc(&doc(&method_doc(m), m.is_deprecated()));
             let name = method_name(m);
             let params = method_params(f, m, request);
             match group_names.get(&name) {
-                None => p!(f, key(&name), "(", params, "): ", result(f, m), ";"),
+                None => p!(f, key(&name), "(", params, "): ", result(f, m, paging), ";"),
                 Some(&sub) => {
                     p!(
                         f,
@@ -225,7 +245,7 @@ fn client_interface(
                         ": ((",
                         params,
                         ") => ",
-                        result(f, m),
+                        result(f, m, paging),
                         ") & ",
                         client_ident(sub),
                         ";"
@@ -256,9 +276,19 @@ fn method_params(f: &File, m: Method<'_>, request: &Request<'_>) -> Fragment {
     )
 }
 
-/// Returns what `m` returns: a promise of its response.
-fn result(f: &File, m: Method<'_>) -> Fragment {
-    frag!("Promise<", response_ident(f, m), ">")
+/// Returns what `m` returns: a promise of its response, which iterates the
+/// items of every page when `paging` says how it pages.
+fn result(f: &File, m: Method<'_>, paging: Option<&Paging<'_>>) -> Fragment {
+    match paging {
+        None => frag!("Promise<", response_ident(f, m), ">"),
+        Some(paging) => frag!(
+            "Promise<",
+            response_ident(f, m),
+            "> & AsyncIterable<",
+            typ(paging.item, Prec::Top),
+            ">"
+        ),
+    }
 }
 
 /// Declares the request type of `m`: its parameters, then its body. A flat

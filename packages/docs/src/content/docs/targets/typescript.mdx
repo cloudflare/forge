@@ -93,6 +93,46 @@ The following table lists the properties of `RequestOptions`:
 | `query` | Per-call query parameters appended after client defaults. |
 | `onResponse` | Callback invoked with the raw `Response` before reading its body. |
 
+## Pagination
+
+A method whose operation has an `x-forge-pagination` extension pages through its results. Awaiting the call gives the response of the first page, as for any other method. Iterating it with `for await` gives each item of every page, and the client requests the next page when it needs it:
+
+```ts
+list(request?: ListRequest, options?: RequestOptions): Promise<ListResponse> & AsyncIterable<Pet>;
+```
+
+```ts
+const first = await client.pets.list();
+
+for await (const pet of client.pets.list({ limit: 50 })) {
+  console.log(pet.name);
+}
+```
+
+The extension takes the keys of Fern's `x-fern-pagination`, which [`forge normalize`](/compatibility/fern/) rewrites to it. Each value is an expression. `$request.<name>` is a query parameter of the operation, by wire name, and `$response.<a>.<b>` is a path of properties in its success response:
+
+```yaml
+x-forge-pagination:
+  cursor: $request.page_token
+  next_cursor: $response.result_info.next_page_token
+  results: $response.result
+```
+
+The following table lists the keys:
+
+| Key | Description |
+| --- | --- |
+| `results` | Required. The array of items on each page. |
+| `cursor` | The query parameter that takes the cursor of the next page. |
+| `next_cursor` | Required with `cursor`. The cursor of the next page. Paging stops when it is missing, null, or empty. |
+| `offset` | The query parameter that picks the page. Without `step`, it numbers pages from 1 and moves by one. |
+| `step` | With `offset`, the query parameter that sets the page size. The offset then counts items from 0 and moves by the number of items on each page. |
+| `has-next-page` | With `offset`, a boolean that says whether there is a next page. Without it, paging stops at the first page with no items. |
+
+An extension sets either `cursor` or `offset`. Fern's `next_uri` and `next_path` aren't supported yet: a method that uses one returns a single page. Any other problem, such as a path the response doesn't have, or `results` that isn't an array, is an error that names the operation.
+
+Forge checks the paths against the operation's declared success response, but paging reads the body the [envelope hook](#envelope-hook) returns. A hook that changes the body's shape, such as one that returns only `result`, breaks paging: `for await` yields nothing, while `await` still returns the first page.
+
 ## Models
 
 Each model becomes an `interface` (or a `type` alias for non-object schemas) in the `models.ts` file of its [assigned group](/concepts/models/). Descriptions render as JSDoc comments, and deprecated schemas receive `@deprecated`:

@@ -14,6 +14,7 @@ export {
   union,
 } from './codec.js';
 export { ApiError } from './error.js';
+export { cursor, offset, type OffsetOptions } from './pagination.js';
 export {
   type BaseClientOptions,
   type Operation,

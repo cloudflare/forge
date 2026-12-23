@@ -11,12 +11,13 @@ enum Level {
 
 /// Every compatibility key, with the source it is from and the level it is
 /// read at.
-const KEYS: [(&str, Level, &str); 9] = [
+const KEYS: [(&str, Level, &str); 10] = [
     ("cloudflare", Level::Schema, "x-sensitive"),
     ("fern", Level::Definition, "x-fern-sdk-method-name"),
     ("fern", Level::Definition, "x-fern-sdk-group-name"),
     ("fern", Level::Definition, "x-fern-ignore"),
     ("fern", Level::Definition, "x-fern-availability"),
+    ("fern", Level::Definition, "x-fern-pagination"),
     ("fern", Level::Parameter, "x-fern-parameter-name"),
     ("fern", Level::Schema, "x-fern-type-name"),
     ("fern", Level::Schema, "x-fern-property-name"),
@@ -101,7 +102,6 @@ fn the_other_extensions_of_these_tools_are_not_read() {
     for key in [
         "x-fern-enum",
         "x-fern-audiences",
-        "x-fern-pagination",
         "x-fern-sdk-variables",
         "x-stainless-terraform-configurability",
         "x-stainless-deprecation-message",
