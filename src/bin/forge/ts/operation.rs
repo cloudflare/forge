@@ -1,17 +1,19 @@
 //! The operation of a method, which the runtime sends
 //! (specs/12-runtime-library.md).
 
-use forge::ts::{File, frag, join, p};
+use forge::ts::{File, Fragment, frag, join, p};
 use forge::{Location, Method};
 
 use super::client::{Param, Request, operation_ident, response};
 use super::codec::{codec, members_codec};
+use super::pagination::{Kind, Paging};
 use super::runtime;
 use super::types::{js_string, key};
 
 /// Declares the operation of `m`: its HTTP method and route, where its
-/// parameters and body go, and the codecs of its body and responses.
-pub(super) fn operation(f: &mut File, m: Method<'_>, request: &Request<'_>) {
+/// parameters and body go, the codecs of its body and responses, and how it
+/// pages.
+pub(super) fn operation(f: &mut File, m: Method<'_>, request: &Request<'_>, paging: Option<&Paging<'_>>) {
     p!(
         f,
         "const ",
@@ -64,8 +66,52 @@ pub(super) fn operation(f: &mut File, m: Method<'_>, request: &Request<'_>) {
             );
         }
         error_codecs(f, m);
+        if let Some(paging) = paging {
+            p!(f, "pagination: ", pagination(paging), ",");
+        }
     });
     p!(f, "};");
+}
+
+/// Returns the pagination of an operation, built with the runtime's
+/// `cursor` or `offset`.
+fn pagination(paging: &Paging<'_>) -> Fragment {
+    let param = js_string(&paging.param);
+    let items = path(&paging.items);
+    match &paging.kind {
+        Kind::Cursor { next } => frag!(runtime("cursor"), "(", param, ", ", items, ", ", path(next), ")"),
+        Kind::Offset { counts, more } => {
+            let mut options = Vec::new();
+            if *counts {
+                options.push("counts: true".to_owned());
+            }
+            if let Some(more) = more {
+                options.push(format!("more: {}", path(more)));
+            }
+            if options.is_empty() {
+                frag!(runtime("offset"), "(", param, ", ", items, ")")
+            } else {
+                frag!(
+                    runtime("offset"),
+                    "(",
+                    param,
+                    ", ",
+                    items,
+                    ", { ",
+                    join(", ", options),
+                    " })"
+                )
+            }
+        }
+    }
+}
+
+/// Returns a path of properties as a JavaScript array of strings.
+fn path(names: &[String]) -> String {
+    format!(
+        "[{}]",
+        names.iter().map(|n| js_string(n)).collect::<Vec<_>>().join(", ")
+    )
 }
 
 /// Prints the declared error responses of an operation, by status: the

@@ -9,6 +9,7 @@ test('exports the runtime of the generated clients', () => {
     'Transport',
     'array',
     'bytes',
+    'cursor',
     'date',
     'discriminated',
     'instant',
@@ -16,6 +17,7 @@ test('exports the runtime of the generated clients', () => {
     'intersection',
     'map',
     'object',
+    'offset',
     'union',
   ]);
 });

@@ -109,6 +109,8 @@ Plugins read the value by name:
 const cli = method.extension('x-my-cli');
 ```
 
+The built-in TypeScript target reads `x-forge-pagination` this way. Refer to [Pagination](/targets/typescript/#pagination).
+
 If a key appears more than once in the same object, Forge keeps the last value at the first key's position. Unread extensions on parameters, bodies, responses, and schemas also pass through on their respective model objects, as listed in [Extensions for plugins](#extensions-for-plugins).
 
 ## On parameters

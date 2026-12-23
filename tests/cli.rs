@@ -1190,3 +1190,138 @@ fn a_file_with_another_extension_is_an_error() {
         "{err}"
     );
 }
+
+/// A document with one list method, `items.list`, whose operation has
+/// `pagination` as its `x-forge-pagination`.
+fn paged(pagination: &str) -> String {
+    format!(
+        r##"{{
+  "openapi": "3.0.3",
+  "info": {{"title": "t", "version": "1"}},
+  "paths": {{
+    "/items": {{
+      "get": {{
+        "x-forge-group-name": ["items"],
+        "x-forge-method-name": "list",
+        "x-forge-pagination": {pagination},
+        "parameters": [
+          {{"name": "page_token", "in": "query", "schema": {{"type": "string"}}}},
+          {{"name": "start", "in": "query", "schema": {{"type": "integer"}}}},
+          {{"name": "limit", "in": "query", "schema": {{"type": "integer"}}}}
+        ],
+        "responses": {{"200": {{"description": "ok", "content": {{"application/json": {{"schema": {{
+          "type": "object",
+          "properties": {{
+            "result": {{"type": "array", "items": {{"$ref": "#/components/schemas/Item"}}}},
+            "result_info": {{
+              "type": "object",
+              "properties": {{"next_page_token": {{"type": "string"}}, "has_more": {{"type": "boolean"}}}}
+            }}
+          }}
+        }}}}}}}}}}
+      }}
+    }}
+  }},
+  "components": {{
+    "schemas": {{
+      "Item": {{"type": "object", "properties": {{"id": {{"type": "string"}}}}}}
+    }}
+  }}
+}}"##
+    )
+}
+
+/// Generates the TypeScript SDK of `spec`, and returns the output of
+/// `forge` and the client.ts of the group `items`, if it was written.
+fn ts_items(name: &str, spec: &str) -> (Output, Option<String>) {
+    let out = std::env::temp_dir().join(format!("forge-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&out);
+    let result = generate(&["-i", "-", "--target", "ts", "--out", out.to_str().unwrap()], spec);
+    let client = std::fs::read_to_string(out.join("items/client.ts")).ok();
+    let _ = std::fs::remove_dir_all(&out);
+    (result, client)
+}
+
+#[test]
+fn ts_cursor_pagination() {
+    let spec = paged(
+        r#"{"cursor": "$request.page_token", "next_cursor": "$response.result_info.next_page_token", "results": "$response.result"}"#,
+    );
+    let (result, client) = ts_items("cursor", &spec);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let client = client.unwrap();
+    assert!(
+        client.contains(
+            "list(request?: ListRequest, options?: RequestOptions): Promise<ListResponse> & AsyncIterable<Item>;"
+        ),
+        "{client}"
+    );
+    assert!(
+        client.contains("list: (request, options) => transport.paginate(ListOperation, request, options),"),
+        "{client}"
+    );
+    assert!(
+        client.contains(r#"pagination: cursor("pageToken", ["result"], ["resultInfo", "nextPageToken"]),"#),
+        "{client}"
+    );
+}
+
+#[test]
+fn ts_offset_pagination() {
+    let spec = paged(
+        r#"{"offset": "$request.start", "step": "$request.limit", "has-next-page": "$response.result_info.has_more", "results": "$response.result"}"#,
+    );
+    let (result, client) = ts_items("offset", &spec);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let client = client.unwrap();
+    assert!(
+        client
+            .contains(r#"pagination: offset("start", ["result"], { counts: true, more: ["resultInfo", "hasMore"] }),"#),
+        "{client}"
+    );
+}
+
+/// Pagination by URI isn't supported yet: the method returns one page.
+#[test]
+fn ts_uri_pagination_returns_one_page() {
+    let spec = paged(r#"{"next_uri": "$response.result_info.next_page_token", "results": "$response.result"}"#);
+    let (result, client) = ts_items("uri", &spec);
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let client = client.unwrap();
+    assert!(client.contains("transport.send(ListOperation"), "{client}");
+    assert!(!client.contains("pagination:"), "{client}");
+}
+
+#[test]
+fn ts_pagination_errors() {
+    for (pagination, message) in [
+        (
+            r#"{"cursor": "$request.page_token", "next_cursor": "$response.result_info.next_page_token", "results": "$response.items"}"#,
+            r#"GET /items: x-forge-pagination: results: $response.items: the response has no property "items" there"#,
+        ),
+        (
+            r#"{"cursor": "$request.page_token", "next_cursor": "$response.result_info.next_page_token", "results": "$response.result_info"}"#,
+            "GET /items: x-forge-pagination: results: $response.result_info isn't an array",
+        ),
+        (
+            r#"{"cursor": "$request.cursor", "next_cursor": "$response.result_info.next_page_token", "results": "$response.result"}"#,
+            "GET /items: x-forge-pagination: cursor: $request.cursor isn't a query parameter of the operation",
+        ),
+        (
+            r#"{"cursor": "$request.page_token", "results": "$response.result"}"#,
+            "GET /items: x-forge-pagination: next_cursor is required with cursor",
+        ),
+        (
+            r#"{"offset": "$request.start", "next_cursor": "$response.result_info.next_page_token", "results": "$response.result"}"#,
+            "GET /items: x-forge-pagination: next_cursor goes with cursor, not offset",
+        ),
+        (
+            r#"{"page": "$request.start", "results": "$response.result"}"#,
+            r#"GET /items: x-forge-pagination: unknown key "page""#,
+        ),
+    ] {
+        let (result, _) = ts_items("pagination-error", &paged(pagination));
+        let err = failure(result);
+        assert!(err.contains(message), "{pagination}: {err}");
+    }
+}
