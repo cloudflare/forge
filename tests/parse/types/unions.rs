@@ -1,8 +1,8 @@
 use forge::{Discriminator, EnumValue, Name, Scalar, Type};
 
 use crate::common::{
-    field_names, kind, kinds, object, parse, responding_with, responding_with_schemas, response_type, scalar, union,
-    values,
+    field, field_names, intersection, kind, kinds, object, parse, responding_with, responding_with_schemas,
+    response_type, scalar, union, values,
 };
 
 /// Two object models, `A` and `B`, with a `kind` property.
@@ -475,6 +475,59 @@ fn members_with_only_required_are_dropped() {
     let mut names = field_names(object(response_type(&forge, "a.get")));
     names.sort_unstable();
     assert_eq!(names, ["appeals", "type"]);
+}
+
+#[test]
+fn all_of_preserves_independent_any_of_required_groups() {
+    let forge = parse(&responding_with(
+        r#"{
+          "type": "object",
+          "properties": {
+            "from": {"type": "string"},
+            "subject": {"type": "string"},
+            "to": {"type": "string"},
+            "cc": {"type": "string"},
+            "bcc": {"type": "string"},
+            "text": {"type": "string"},
+            "html": {"type": "string"}
+          },
+          "required": ["from", "subject"],
+          "additionalProperties": false,
+          "allOf": [
+            {"anyOf": [
+              {"type": "object", "required": ["to"]},
+              {"type": "object", "required": ["cc"]},
+              {"type": "object", "required": ["bcc"]}
+            ]},
+            {"anyOf": [
+              {"type": "object", "required": ["text"]},
+              {"type": "object", "required": ["html"]}
+            ]}
+          ]
+        }"#,
+    ));
+
+    let mut members = intersection(response_type(&forge, "a.get")).members();
+    let base = object(members.next().unwrap());
+    assert!(field(base, "from").is_required());
+    assert!(field(base, "subject").is_required());
+    assert_eq!(scalar(field(base, "cc").ty()), Scalar::String);
+    assert!(!field(base, "cc").is_required());
+    assert!(base.extra().is_none());
+
+    for expected in [&["to", "cc", "bcc"][..], &["text", "html"][..]] {
+        let group = union(members.next().unwrap());
+        assert!(!group.is_exclusive());
+        assert_eq!(group.members().len(), expected.len());
+        for (branch, &name) in group.members().zip(expected) {
+            let branch = object(branch);
+            assert_eq!(field_names(branch), [name]);
+            assert!(field(branch, name).is_required());
+            assert_eq!(scalar(field(branch, name).ty()), Scalar::Unknown);
+            assert_eq!(scalar(branch.extra().unwrap()), Scalar::Unknown);
+        }
+    }
+    assert!(members.next().is_none());
 }
 
 #[test]

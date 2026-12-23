@@ -99,7 +99,7 @@ A property with schema `false` or `x-forge-skip: true` is omitted. Field order i
 
 ## Unions
 
-A union contains at least two distinct members and at most one enum. Forge merges adjacent enums and flattens nested unions that have no discriminator. Constraint-only members (such as schemas containing only `required` or `not`) are omitted.
+A union contains at least two distinct members and at most one enum. Forge merges adjacent enums and flattens nested unions that have no discriminator. An `anyOf` made entirely of `type: object` branches that only list `required` fields keeps each branch as an open object. The named fields are required and their values have type `Unknown`, so the branches test for presence without imposing field types or rejecting other keys. Other constraint-only branches, such as those using `not`, are omitted.
 
 `is_exclusive()` indicates whether a value matches at most one member. It is `true` for `oneOf`, type lists, and nullable types, and `false` for `anyOf`.
 

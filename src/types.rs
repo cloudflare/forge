@@ -39,10 +39,10 @@ pub enum Type<'f> {
     /// Any of the members: from `anyOf`, `oneOf`, or a `type` that lists
     /// more than one type.
     ///
-    /// A member that only constrains the value, such as one with only
-    /// `required` or `not`, is left out, and so is the whole `anyOf` or
-    /// `oneOf` when every member is one. A `type` next to `anyOf` or
-    /// `oneOf` is left out, and `properties` next to them make an
+    /// Constraint-only members are normally left out. An `anyOf` composed
+    /// entirely of required-only object schemas keeps each as an open object
+    /// with required fields of type [`Scalar::Unknown`]. A `type` next to
+    /// `anyOf` or `oneOf` is left out, and `properties` next to them make an
     /// [`Intersection`] of their object and the union.
     Union(Union<'f>),
     /// All of the members: from `allOf`.
