@@ -9,33 +9,11 @@ use serde_json::Value;
 
 use crate::syntax::YamlStyle;
 
-/// Strip a leading UTF-8 BOM, if present.
-pub(super) fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
-    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Format {
+enum Format {
     Json,
     /// YAML, indented as the style says, which it is written back in.
     Yaml(YamlStyle),
-}
-
-impl Format {
-    /// Pick a format by the first non-whitespace byte after any UTF-8 BOM
-    /// (`{`/`[` suggests JSON, anything else YAML). Content wins over
-    /// extension; `Document::parse` and `Overlay::parse` also fall back from
-    /// JSON to YAML so flow-style YAML root mappings (`{key: val}`) still work.
-    pub fn sniff(bytes: &[u8]) -> Format {
-        for &b in strip_utf8_bom(bytes) {
-            match b {
-                b' ' | b'\t' | b'\r' | b'\n' => {}
-                b'{' | b'[' => return Format::Json,
-                _ => return Format::Yaml(YamlStyle::of(bytes)),
-            }
-        }
-        Format::Yaml(YamlStyle::default())
-    }
 }
 
 /// A parsed document plus the bytes it came from, so an unmutated document
@@ -62,29 +40,13 @@ pub struct Document {
     source_path: Option<PathBuf>,
 }
 
-/// Parse JSON or YAML bytes (stripping any UTF-8 BOM) into a [`Value`] and
-/// the detected [`Format`]. If `format` is `Format::Json` (e.g. a `{`-prefixed
-/// flow-style YAML file) and JSON parsing fails, falls back to YAML.
-pub(super) fn parse_value(bytes: &[u8], format: Format, label: &str) -> Result<(Value, Format), Err> {
-    let content = strip_utf8_bom(bytes);
-    match format {
-        Format::Json => match serde_json::from_slice::<Value>(content) {
-            Ok(v) => Ok((v, Format::Json)),
-            Err(json_err) => match parse_yaml(content) {
-                Ok(v) => Ok((v, Format::Yaml(YamlStyle::of(content)))),
-                Err(yaml_err) => Err(format!("could not parse {label}JSON ({json_err}) or YAML ({yaml_err})").into()),
-            },
-        },
-        Format::Yaml(style) => Ok((
-            parse_yaml(content).map_err(|e| format!("could not parse {label}YAML: {e}"))?,
-            Format::Yaml(style),
-        )),
-    }
-}
-
 impl Document {
-    pub fn parse(bytes: Vec<u8>, format: Format) -> Result<Document, Err> {
-        let (value, format) = parse_value(&bytes, format, "")?;
+    pub fn parse(bytes: Vec<u8>) -> Result<Document, Err> {
+        let (syntax, value) = Syntax::parse(&bytes).map_err(|err| format!("could not parse document: {err}"))?;
+        let format = match syntax {
+            Syntax::Json => Format::Json,
+            Syntax::Yaml => Format::Yaml(YamlStyle::of(&bytes)),
+        };
         let original_len = bytes.len();
         Ok(Document {
             value,
@@ -158,12 +120,6 @@ impl Document {
             )),
         }
     }
-}
-
-fn parse_yaml(bytes: &[u8]) -> Result<Value, Err> {
-    // serde_json::Value (with preserve_order) uses IndexMap for objects, so
-    // key insertion order survives.
-    Syntax::Yaml.read(bytes)
 }
 
 pub(super) fn type_name(v: &Value) -> &'static str {
