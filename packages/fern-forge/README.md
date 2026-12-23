@@ -132,7 +132,9 @@ projection with both SDK names, read from `x-forge-group-name` and
 data, confirmation text, argument configuration, and parameter overrides belong
 to the alias that declares them. Primary metadata can appear on the same
 operation and contributes another projection. SDK addresses within the alias
-array must be unique; duplicate group-and-method pairs are rejected as ambiguous.
+array must be unique; duplicate group-and-method pairs are rejected as ambiguous. An
+alias that repeats the primary SDK address is ignored with a warning, and the
+primary projection keeps the page.
 
 Every alias produces its own operation page unless multiple mappings resolve to
 the same SDK URL. For a route collision, `astro-fern` generates a page only when
