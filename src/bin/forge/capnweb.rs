@@ -21,33 +21,32 @@
 
 use std::collections::HashSet;
 
-use forge::ts::{File, Fragment, Ident, Module, PREAMBLE, frag, p};
-use forge::{Err, Forge, Group, Method, Plugin};
+use forge::ts::{self, Fragment, Ident, Module, frag, p};
+use forge::{Err, File, Forge, Group, Method, Plugin};
 
 use rayon::prelude::*;
 
 use crate::ts::client::{Request, group_name, method_doc, method_name, request_name, response_name, skipped};
 use crate::ts::types::{doc, identifier, key};
-use crate::ts::{self, path};
+use crate::ts::{path, runtime_file};
 
 /// Generates a Cap'n Web server.
 pub struct Generator;
 
 impl Plugin for Generator {
-    type File = ts::File;
+    type File = Box<dyn File>;
 
     /// Returns the options.ts every server imports, then the server.ts and
     /// index.ts of each group, which are generated in parallel.
-    fn generate(&self, forge: &Forge) -> Result<impl Iterator<Item = ts::File>, Err> {
+    fn generate(&self, forge: &Forge) -> Result<impl Iterator<Item = Box<dyn File>>, Err> {
         let (_, source) = OPTIONS_SOURCE.split_once('\n').unwrap_or_default();
-        let mut files = vec![ts::File::Runtime {
-            path: OPTIONS.as_str().to_owned(),
-            content: format!("{PREAMBLE}{source}"),
-        }];
+        let mut files: Vec<Box<dyn File>> = vec![runtime_file(OPTIONS, source)];
         let groups: Vec<Group<'_>> = forge.groups().collect();
         let per_group = groups
             .par_iter()
-            .map(|&group| Ok(vec![ts::File::Ts(server(group)?), ts::File::Ts(index(group))]))
+            .map(|&group| -> Result<Vec<Box<dyn File>>, Err> {
+                Ok(vec![Box::new(server(group)?), Box::new(index(group))])
+            })
             .collect::<Result<Vec<_>, Err>>()?;
         files.extend(per_group.into_iter().flatten());
         Ok(files.into_iter())
@@ -139,12 +138,12 @@ const RESERVED: [&str; 18] = [
 
 /// Returns the server.ts of `group`, which declares its `Api`: its methods
 /// that the SDK keeps, then its subgroups.
-fn server(group: Group<'_>) -> Result<File, Err> {
+fn server(group: Group<'_>) -> Result<ts::File, Err> {
     let methods: Vec<Method<'_>> = group.methods().filter(|&m| !skipped(m)).collect();
     let groups: Vec<Group<'_>> = group.children().collect();
     check(group, &methods, &groups)?;
 
-    let mut f = File::new(Module::group(group).sub("server.ts"));
+    let mut f = ts::File::new(Module::group(group).sub("server.ts"));
     let client = sdk(group).ident("Client").ty();
     let what = if group.parent().is_none() {
         "the API".to_owned()
@@ -216,7 +215,7 @@ fn check(group: Group<'_>, methods: &[Method<'_>], groups: &[Group<'_>]) -> Resu
 }
 
 /// Declares a method of a server that calls the method of the Client.
-fn method(f: &mut File, group: Group<'_>, m: Method<'_>) {
+fn method(f: &mut ts::File, group: Group<'_>, m: Method<'_>) {
     let name = method_name(m);
     f.doc(&doc(&method_doc(m), m.is_deprecated()));
     p!(
@@ -243,7 +242,7 @@ fn method(f: &mut File, group: Group<'_>, m: Method<'_>) {
 
 /// Declares the getter of a server that returns the `Api` of a subgroup,
 /// wrapping the SDK client of the subgroup.
-fn subgroup(f: &mut File, sub: Group<'_>) {
+fn subgroup(f: &mut ts::File, sub: Group<'_>) {
     let name = group_name(sub);
     let api = api_ident(sub);
     p!(f, "get ", key(&name), "(): ", api, " {");
@@ -282,8 +281,8 @@ fn access(name: &str) -> String {
 
 /// Returns the index.ts of `group`, the module of its server, which exports
 /// only its `Api`.
-fn index(group: Group<'_>) -> File {
-    let mut f = File::new(Module::group(group).sub("index.ts"));
+fn index(group: Group<'_>) -> ts::File {
+    let mut f = ts::File::new(Module::group(group).sub("index.ts"));
     p!(f, "export { ", API, r#" } from "./server.js";"#);
     f
 }
