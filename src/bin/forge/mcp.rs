@@ -27,11 +27,12 @@
 //! `path`, `query` and `headers`, each keyed by the parameters' names on the
 //! wire, and the JSON body as `body`, as the API takes it.
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 
-use forge::ts::{self, Ident, Module, PREAMBLE, p};
-use forge::{Availability, Content, Err, Field, Forge, Group, HttpMethod, Location, Method, Model, Name, Plugin, Type};
+use forge::ts::{self, Ident, Module, p};
+use forge::{
+    Availability, Content, Err, Field, File, Forge, Group, HttpMethod, Location, Method, Model, Name, Plugin, Type,
+};
 use serde_json::{Map, Value, json};
 
 mod schema;
@@ -43,21 +44,22 @@ use schema::{Direction, Refs, Schemas, reach};
 pub struct Generator;
 
 impl Plugin for Generator {
-    type File = File;
+    type File = Box<dyn File>;
 
     /// Returns `index.ts` with every tool, and the runtime, then the files
     /// of each group, which are generated in parallel.
-    fn generate(&self, forge: &Forge) -> Result<impl Iterator<Item = File>, Err> {
+    fn generate(&self, forge: &Forge) -> Result<impl Iterator<Item = Box<dyn File>>, Err> {
         let groups: Vec<Group<'_>> = forge
             .groups()
             .filter(|&group| verdicts(group).iter().any(|(_, name)| name.is_some()))
             .collect();
 
-        let mut files = vec![File::Ts(index(forge, &groups))];
-        files.extend(RUNTIME.iter().map(|&(path, source)| File::Text {
-            path: RUNTIME_DIR.sub(path).as_str().to_owned(),
-            content: format!("{PREAMBLE}{source}"),
-        }));
+        let mut files: Vec<Box<dyn File>> = vec![Box::new(index(forge, &groups))];
+        files.extend(
+            RUNTIME
+                .iter()
+                .map(|&(path, source)| crate::ts::runtime_file(RUNTIME_DIR.sub(path), source)),
+        );
         let all: Vec<Group<'_>> = forge.groups().collect();
         let per_group = all
             .par_iter()
@@ -70,7 +72,7 @@ impl Plugin for Generator {
 
 /// Returns the files of `group`: a `tools.ts` with the tools of its methods,
 /// and the schemas of the models placed in it.
-fn group_files(group: Group<'_>) -> Result<Vec<File>, Err> {
+fn group_files(group: Group<'_>) -> Result<Vec<Box<dyn File>>, Err> {
     let mut tools = Vec::new();
     for (m, name) in verdicts(group) {
         if let Some(name) = name {
@@ -78,9 +80,9 @@ fn group_files(group: Group<'_>) -> Result<Vec<File>, Err> {
         }
     }
     tools.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut files = Vec::new();
+    let mut files: Vec<Box<dyn File>> = Vec::new();
     if !tools.is_empty() {
-        files.push(File::Ts(tools_file(group, &tools)));
+        files.push(Box::new(tools_file(group, &tools)));
     }
     files.extend(model_files(
         Module::group(group),
@@ -88,30 +90,6 @@ fn group_files(group: Group<'_>) -> Result<Vec<File>, Err> {
         std::iter::once(group).chain(group.descendants()),
     ));
     Ok(files)
-}
-
-/// A file of the server.
-pub enum File {
-    /// A generated TypeScript file.
-    Ts(ts::File),
-    /// A file written as it is.
-    Text { path: String, content: String },
-}
-
-impl forge::File for File {
-    fn path(&self) -> &str {
-        match self {
-            File::Ts(f) => forge::File::path(f),
-            File::Text { path, .. } => path,
-        }
-    }
-
-    fn content(&self) -> Result<Cow<'_, [u8]>, Err> {
-        match self {
-            File::Ts(f) => forge::File::content(f),
-            File::Text { content, .. } => Ok(Cow::Borrowed(content.as_bytes())),
-        }
-    }
 }
 
 /// The directory of the runtime library.
@@ -557,7 +535,7 @@ fn model_files<'f>(
     dir: Module,
     placed: impl Iterator<Item = Model<'f>>,
     groups: impl Iterator<Item = Group<'f>>,
-) -> Vec<File> {
+) -> Vec<Box<dyn File>> {
     let placed: HashSet<Model<'f>> = placed.collect();
     if placed.is_empty() {
         return Vec::new();
@@ -577,14 +555,14 @@ fn model_files<'f>(
             }
         }
     }
-    let mut files = Vec::new();
+    let mut files: Vec<Box<dyn File>> = Vec::new();
     for (kind, reached) in [(SchemaFile::Input, inputs), (SchemaFile::Output, outputs)] {
         let mut models: Vec<Model<'f>> = reached.into_iter().filter(|m| placed.contains(m)).collect();
         if models.is_empty() {
             continue;
         }
         models.sort_by_cached_key(|&m| schema::key(m));
-        files.push(File::Ts(schema_file(dir.sub(kind.file()), &models, kind)));
+        files.push(Box::new(schema_file(dir.sub(kind.file()), &models, kind)));
     }
     files
 }

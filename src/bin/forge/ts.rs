@@ -3,8 +3,8 @@
 //! Every group gets a client.ts, a models.ts and an index.ts in its
 //! directory. The root also gets the runtime library, in `_/`.
 
-use forge::ts::{self, Ident, Module};
-use forge::{Err, Forge, Group, Model, Plugin};
+use forge::ts::{Ident, Module, PREAMBLE};
+use forge::{Err, File, Forge, Group, Model, Plugin, RawFile};
 use rayon::prelude::*;
 
 pub(crate) mod client;
@@ -18,14 +18,14 @@ pub(crate) mod types;
 pub struct Generator;
 
 impl Plugin for Generator {
-    type File = ts::File;
+    type File = Box<dyn File>;
 
     /// Returns the runtime library, then the files of each group, which are
     /// generated in parallel.
-    fn generate(&self, forge: &Forge) -> Result<impl Iterator<Item = ts::File>, Err> {
-        let mut files: Vec<ts::File> = RUNTIME
+    fn generate(&self, forge: &Forge) -> Result<impl Iterator<Item = Box<dyn File>>, Err> {
+        let mut files: Vec<Box<dyn File>> = RUNTIME
             .iter()
-            .map(|&(path, source)| ts::File::with_content(RUNTIME_DIR.sub(path), source))
+            .map(|&(path, source)| runtime_file(RUNTIME_DIR.sub(path), source))
             .collect();
         let groups: Vec<Group<'_>> = forge.groups().collect();
         let per_group = groups
@@ -39,9 +39,18 @@ impl Plugin for Generator {
 
 /// Returns the client.ts, models.ts and index.ts of `group`. A group without
 /// models has an empty models.ts, which isn't written.
-fn group_files(group: Group<'_>) -> Result<Vec<ts::File>, Err> {
+fn group_files(group: Group<'_>) -> Result<Vec<Box<dyn File>>, Err> {
     let models = models::models(group).map_err(|errs| errs.join("\n"))?;
-    Ok(vec![client::client(group), models, index::index(group)])
+    Ok(vec![
+        Box::new(client::client(group)),
+        Box::new(models),
+        Box::new(index::index(group)),
+    ])
+}
+
+/// Boxes a fixed TypeScript source file with [`PREAMBLE`] prepended.
+pub(crate) fn runtime_file(module: Module, source: &str) -> Box<dyn File> {
+    Box::new(RawFile::new(module.as_str(), format!("{PREAMBLE}{source}")))
 }
 
 /// Returns the names of the groups down to `group`, in camelCase and

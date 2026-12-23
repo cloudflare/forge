@@ -163,7 +163,7 @@ To run WebAssembly plugins from your binary using `forge::wasm::WasmPlugin`, add
 
 ### 2. Implement `forge::Plugin`
 
-Deserialize a `Forge` with Serde. Linking runs during deserialization, so invalid documents fail immediately with all errors reported. Implement `forge::Plugin` and `forge::File`, then pass the generated iterator to `forge::write`:
+Deserialize a `Forge` with Serde. Linking runs during deserialization, so invalid documents fail immediately with all errors reported. Implement `forge::Plugin` and `forge::File`, then pass the generated iterator to `forge::write`. For fixed-byte files you can use `forge::RawFile` directly, and set `type File = Box<dyn forge::File>;` when mixing file types such as `forge::ts::File` and `forge::RawFile`.
 
 ```rust title="src/main.rs"
 use std::borrow::Cow;
