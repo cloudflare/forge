@@ -41,7 +41,7 @@ export interface SearchPage {
 }
 
 function truncate(value: string, limit = METADATA_LIMIT): string {
-  return [...value].slice(0, limit).join('');
+  return Array.from(value).slice(0, limit).join('');
 }
 
 function clean(value: string): string {
@@ -73,7 +73,7 @@ function record(page: SearchPage, rootHref: string, base: string): SearchManifes
   const title = clean(page.title);
   const path = `${base.replace(/\/$/, '')}${page.href}`;
   if (!title) throw new Error(`search manifest: page "${page.coordinate}" has no title`);
-  if (!path.startsWith('/') || !path.endsWith('/') || [...path].length > METADATA_LIMIT) {
+  if (!path.startsWith('/') || !path.endsWith('/') || Array.from(path).length > METADATA_LIMIT) {
     throw new Error(`search manifest: page "${page.coordinate}" has no usable path ("${path}")`);
   }
 

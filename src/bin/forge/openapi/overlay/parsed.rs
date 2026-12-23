@@ -201,7 +201,7 @@ fn parse_overlay(value: Value) -> Result<Overlay, Err> {
         Version::V1_0 | Version::V1_1 => &["overlay", "info", "extends", "actions"],
         Version::V1_2 | Version::FutureV1(_) => &["overlay", "info", "$self", "extends", "components", "actions"],
     };
-    for (k, _) in obj.iter() {
+    for (k, _) in &obj {
         if k.starts_with("x-") {
             continue;
         }
@@ -251,7 +251,7 @@ fn parse_overlay(value: Value) -> Result<Overlay, Err> {
     // ---- components (1.2 only; rejected above as an unknown key in 1.0/1.1) ----
     let components_actions = match obj.shift_remove("components") {
         Some(c) => parse_components(c)?,
-        None => Default::default(),
+        None => std::collections::BTreeMap::new(),
     };
 
     // ---- actions ----
@@ -328,7 +328,7 @@ fn validate_info(info: &Value, version: Version) -> Result<(), Err> {
     } else {
         &["title", "version"]
     };
-    for (k, val) in obj.iter() {
+    for (k, val) in obj {
         if k.starts_with("x-") {
             continue;
         }
@@ -422,7 +422,7 @@ fn parse_action(
         }
         // Reusable Action Reference Object. Allowed keys: $ref, target,
         // description, x-*.
-        for (k, val) in obj.iter() {
+        for (k, val) in &obj {
             if k.starts_with("x-") {
                 continue;
             }
@@ -588,7 +588,7 @@ fn parse_components(v: Value) -> Result<std::collections::BTreeMap<String, Field
                 .into());
             };
             // Peer-fields check.
-            for (rk, rv) in ra.iter() {
+            for (rk, rv) in &ra {
                 if rk.starts_with("x-") {
                     continue;
                 }

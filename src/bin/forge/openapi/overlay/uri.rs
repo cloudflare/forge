@@ -5,6 +5,7 @@
 //! module turns a successfully validated reference into a local file path
 //! (or an error naming the resolved URI).
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use forge::Err;
@@ -155,6 +156,12 @@ pub fn has_fragment(uri: &str) -> bool {
     uri.contains('#')
 }
 
+/// The most `..` segments a relative reference from [`relative_file_ref`]
+/// walks up. Anything deeper than `../../` is fragile (brittle to small
+/// layout changes, hard for humans to follow), so it falls back to the
+/// absolute URI instead.
+const MAX_UP_HOPS: usize = 2;
+
 /// Try to express `target` as a path relative to the directory containing
 /// `base`. Both must be `file:` URIs. Returns `None` when a relative
 /// expression is impossible (different schemes, Windows cross-drive,
@@ -210,14 +217,11 @@ pub fn relative_file_ref(base: &str, target: &str) -> Option<String> {
     };
 
     let rel = make_relative(base_dir, &target_path)?;
-    // Threshold: anything deeper than `../../` is fragile (brittle to
-    // small layout changes, hard for humans to follow); fall back to the
-    // absolute URI instead. Count ALL ParentDir components, not just
-    // leading ones: fluent_uri::resolve_reference normalizes per RFC 3986
-    // §5.2.4 so leading-only is sufficient in practice, but counting all
-    // is defense-in-depth against future callers that might hand in a
+    // Count ALL ParentDir components, not just leading ones:
+    // fluent_uri::resolve_reference normalizes per RFC 3986 §5.2.4 so
+    // leading-only is sufficient in practice, but counting all is
+    // defense-in-depth against future callers that might hand in a
     // non-normalized target.
-    const MAX_UP_HOPS: usize = 2;
     let up_hops = rel
         .components()
         .filter(|c| matches!(c, std::path::Component::ParentDir))
@@ -321,7 +325,9 @@ fn percent_encode_path(s: &str) -> String {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
                 out.push(b as char);
             }
-            _ => out.push_str(&format!("%{b:02X}")),
+            _ => {
+                let _ = write!(out, "%{b:02X}");
+            }
         }
     }
     out

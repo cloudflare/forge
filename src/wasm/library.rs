@@ -18,6 +18,10 @@ mod wit_forge {
     clippy::mem_forget,
     reason = "wit-bindgen's generated code hands lowered buffers over with mem::forget"
 )]
+#[expect(
+    clippy::same_length_and_capacity,
+    reason = "wit-bindgen's generated code rebuilds lifted buffers with Vec::from_raw_parts"
+)]
 mod bindings {
     wit_bindgen::generate!({
         path: "src/wasm/forge.wit",

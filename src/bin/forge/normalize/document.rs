@@ -107,7 +107,7 @@ fn encode_yaml(document: &Value, original: &[u8]) -> Result<Vec<u8>, Err> {
     let yaml = YamlStyle::of(original).write(document)?;
     let starts = original
         .split(|&byte| byte == b'\n')
-        .map(|line| line.trim_ascii_end())
+        .map(<[u8]>::trim_ascii_end)
         .find(|line| !line.is_empty() && !line.starts_with(b"#"));
     let mut out = Vec::with_capacity(yaml.len() + 4);
     let marked = starts.is_some_and(|line| {

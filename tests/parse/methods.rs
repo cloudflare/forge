@@ -322,7 +322,7 @@ fn additional_operation_with_the_method_of_a_present_field_is_skipped() {
         }"#,
     );
 
-    let names: Vec<&Name> = group(&forge, "a").methods().map(|method| method.name()).collect();
+    let names: Vec<&Name> = group(&forge, "a").methods().map(forge::Method::name).collect();
     assert_eq!(names, [&Name::new("get")]);
 }
 

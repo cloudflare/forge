@@ -48,7 +48,7 @@ fn print(value: &Value) -> Result<(), Err> {
 /// Returns every method of `forge` as JSON, in the order of
 /// [`Forge::groups`], and by name within a group.
 fn methods(forge: &Forge) -> Value {
-    forge.groups().flat_map(|group| group.methods()).map(method).collect()
+    forge.groups().flat_map(forge::Group::methods).map(method).collect()
 }
 
 fn method(method: Method<'_>) -> Value {
@@ -60,7 +60,7 @@ fn method(method: Method<'_>) -> Value {
         "parameters": parameters(method).map_or(Value::Null, Value::Array),
         "hidden": method.is_hidden(),
         "deprecated": method.is_deprecated(),
-        "availability": method.availability().map(|availability| availability.as_str()),
+        "availability": method.availability().map(forge::Availability::as_str),
     })
 }
 
@@ -94,7 +94,7 @@ fn parameters(method: Method<'_>) -> Option<Vec<Value>> {
                 false
             };
             let name = field.name().kebab();
-            parameter(&mut result, options, name, field.is_required(), path, defaulted)?;
+            parameter(&mut result, options, &name, field.is_required(), path, defaulted)?;
         }
     }
     if let Some(headers) = method.headers() {
@@ -105,7 +105,7 @@ fn parameters(method: Method<'_>) -> Option<Vec<Value>> {
                 field.name().kebab()
             };
             let options = overrides.get(field.wire_name());
-            parameter(&mut result, options, name, field.is_required(), false, false)?;
+            parameter(&mut result, options, &name, field.is_required(), false, false)?;
         }
     }
     if let Some(body) = method.body() {
@@ -147,7 +147,7 @@ fn is_multipart(media_type: &str) -> bool {
 fn parameter(
     out: &mut Vec<Value>,
     options: Option<&Json>,
-    name: String,
+    name: &str,
     required: bool,
     positional: bool,
     defaulted: bool,
@@ -166,7 +166,7 @@ fn parameter(
     }
     let name = match options.get("flagName") {
         Some(n) => n.as_str()?,
-        None => &name,
+        None => name,
     };
     if name.is_empty() || Name::new(name).kebab() != name || out.iter().any(|p| p["name"] == name) {
         return None;
@@ -270,7 +270,7 @@ fn properties<'f>(
                 let wire = path.iter().map(|f| f.wire_name()).collect::<Vec<_>>().join(".");
                 let name = path.iter().map(|f| f.name().kebab()).collect::<Vec<_>>().join("-");
                 let required = body_required && path.iter().all(|f| f.is_required());
-                return parameter(out, overrides.get(&wire), name, required, false, false);
+                return parameter(out, overrides.get(&wire), &name, required, false, false);
             }
             for member in i.members() {
                 properties(member, multipart, body_required, path, active, overrides, out)?;
@@ -290,7 +290,7 @@ fn properties<'f>(
                     let name = field.name().kebab();
                     let options = overrides.get(field.wire_name());
                     let required = body_required && field.is_required();
-                    parameter(out, options, name, required, false, false)?;
+                    parameter(out, options, &name, required, false, false)?;
                 } else {
                     path.push(field);
                     properties(field.ty(), multipart, body_required, path, active, overrides, out)?;
@@ -308,7 +308,7 @@ fn properties<'f>(
                     _ => true,
                 };
             let required = body_required && path.iter().all(|f| f.is_required());
-            parameter(out, overrides.get(&wire), name, required, positional, false)?;
+            parameter(out, overrides.get(&wire), &name, required, positional, false)?;
         }
         _ => return None,
     }

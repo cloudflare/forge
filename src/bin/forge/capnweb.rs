@@ -1,7 +1,7 @@
 //! The Cap'n Web server generator, following rfcs/capnweb.md.
 //!
 //! The server is a thin layer over the TypeScript SDK that the `ts` target
-//! generates: every group gets an `Api`, an RpcTarget that holds the SDK
+//! generates: every group gets an `Api`, an `RpcTarget` that holds the SDK
 //! client of the group and forwards each call to it. The server imports the
 //! SDK from `#sdk`, which the package maps to the SDK with subpath imports
 //! in its package.json:
