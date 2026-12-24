@@ -108,8 +108,9 @@ approved zone mapping.
   `/tooling/<command path>/`. They render on request, inside `CommandPage.astro`,
   with the same API sidebar as the API pages (`ApiNavigation.astro`), opened at
   the overview or the command's product.
-  The commands come from `hand-written-commands.json` on the main branch of
-  cloudflare/cf (`src/cf-metadata.ts`), fetched on each build.
+  The commands come from `hand-written-commands.json` in cloudflare/cf at
+  `FORGE_CF_REVISION`, `main` by default (`src/cf-metadata.ts`), fetched on each
+  build.
 - `src/components/ui/` holds the Nimbus starter components the site owns,
   including the API layout, sidebar, field rows, and code rail, with Cloudflare
   notices, Terraform, and tooling added.
@@ -483,6 +484,9 @@ Build-time environment variables:
   that exact spec, as `deploy-docs.yml` does.
 - `FORGE_OPENAPI_SPEC`: a spec file, to build from it instead of
   cloudflare/api-schemas.
+- `FORGE_CF_REVISION`: a cloudflare/cf commit, to build the `cf` command pages
+  and samples from that exact metadata. Without it, builds read cf's `main`
+  branch.
 - `SITE_URL`: the origin the reference is published at, such as
   `https://developers.cloudflare.com`. Canonical URLs, `og:url`, the share
   cards' `og:image`, the sitemap and the links in `llms.txt` and the Markdown
