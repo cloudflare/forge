@@ -8,7 +8,7 @@ import { forgeApi, prepareForgeSpec } from './src/forge-api.ts';
 import { forgeOpenApiSource } from './src/openapi-source.ts';
 
 function siteUrl(value = '') {
-  if (!value.trim()) return 'https://docs.cf-api-docs.workers.dev';
+  if (!value.trim()) return 'https://developers.cloudflare.com';
   const url = URL.parse(value.trim());
   if (url?.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash) {
     throw new Error(`SITE_URL must be an https origin such as https://developers.cloudflare.com, not "${value}"`);
