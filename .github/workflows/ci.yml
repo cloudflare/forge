@@ -33,6 +33,13 @@ jobs:
       - name: Lint and format check
         run: pnpm check
 
+      # Annotates paths and commands in AGENTS.md files that no longer exist.
+      # Fails only when the score drops below min-score.
+      - name: Check agent instruction files
+        uses: vishwakulkarni/tidyagents@dbe5588da302841c5c19b493c673c9b61732cde0 # v0.4.0
+        with:
+          min-score: 80
+
       - name: Typecheck
         run: pnpm typecheck
 
