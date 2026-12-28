@@ -1,0 +1,62 @@
+---
+title: API descriptions
+description: Forge separates the form people write from the strict form used for checks, so a description can be easy to read and still be precise enough to compare, translate, and generate from.
+content_type: concept
+sidebar:
+  order: 3
+---
+
+An API description has two jobs that pull in different directions. People need it to be quick to write and easy to review. Forge needs it to be strict enough to prove that data can be translated from one version to another. Forge gives each job its own form.
+
+<Aside type="note" title="Status">
+Today, Forge reads OpenAPI directly into the [model](/concepts/the-model/) that plugins use. The normal form, the native authoring form, and other input formats are planned.
+</Aside>
+
+## Two forms
+
+The following table compares the two forms of a description:
+
+| Form | Written by | Designed for |
+| --- | --- | --- |
+| **Authoring form** | People and agents | Reading, reviewing, and adopting |
+| **Normal form** | Forge | Checking, comparing versions, and proving that translations work |
+
+The goal is that you only ever work in the authoring form. Forge will convert it to the normal form, run its checks there, and report problems at the file and line you wrote. The normal form is written in [CUE](https://cuelang.org), a language built for expressing constraints on data.
+
+Plugins see neither form. They read the [model](/concepts/the-model/), which arranges one version of the API as groups, methods, and types. A plugin therefore keeps working when a new input format is added.
+
+## Write OpenAPI, or a native form
+
+**OpenAPI is supported for the long term**, as an input and as an output. Going from an OpenAPI document to an SDK that matches it takes one command. That works today and will keep working, with no need to [publish versions](/approach/versions/#versions-are-optional) or move to another format.
+
+OpenAPI usually describes an API after it has been built, which limits how much it can guide the design. The planned native form is for teams that want the description to come first. It is designed to be read, because agents will do more of the writing and people will do more of the reviewing. Teams should move to it because they prefer it, and nobody will have to.
+
+Other formats, starting with AsyncAPI, are planned as imports. Extensions from other tools are converted at the edge, so nothing after that point depends on another vendor's format. [`forge normalize`](/reference/cli/#forge-normalize) does this today for OpenAPI extensions.
+
+## Behavior first, transports second
+
+An API's data and operations change slowly. The ways to reach it keep multiplying: HTTP, WebSockets, gRPC, GraphQL, and MCP. In the planned design, you describe the data and the operations once, and each transport is a mapping on top of them.
+
+Every mapping has a default, so most operations need no transport details. When a default cannot be guaranteed for an operation, a lint rule tells you immediately and you state the mapping yourself.
+
+Requests and events stay separate. An HTTP operation is called and answers, whereas an event arrives without being asked for. They are two kinds of operation that share the same object definitions.
+
+## Rules that keep translation possible
+
+A strict form is useful only if the description leaves no room for guessing. The normal form follows four rules:
+
+- **Unions are tagged.** Each value says which case it is, so it can be translated between versions and represented in every language. In OpenAPI, a [`discriminator`](/concepts/types/#discriminators) does this. Forge accepts untagged unions today.
+- **Objects are closed.** Fields that the description does not declare are rejected, so every change to an API is a declared change. To allow other keys, say so.
+- **Descriptions are self-contained.** References to remote URLs are rejected, because the content behind a URL can change after a version is published. Forge already [reads one self-contained document](/concepts/pipeline/#prepared-input).
+- **Extensions are converted on the way in.** One vocabulary reaches the checks and the plugins.
+
+## OpenAPI as an output
+
+Many tools read OpenAPI, so Forge will also generate it, whatever form the description was written in. The generated document will be valid and equivalent to the original. It will not be identical text, because redundant or repeated constraints are simplified on the way through.
+
+## Related resources
+
+- To see what descriptions make possible, refer to [API versions](/approach/versions/).
+- To check which formats work today, refer to [Input support](/start/input-support/).
+- To write OpenAPI for Forge, refer to [OpenAPI documents](/openapi/overview/).
+- To explore what plugins read, refer to [The model](/concepts/the-model/).

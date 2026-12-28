@@ -6,7 +6,7 @@ sidebar:
   order: 1
 ---
 
-Running Forge in continuous integration (CI) detects when committed SDKs and tools do not match your OpenAPI specification. Follow these steps to set up a drift check in GitHub Actions. The same commands apply to any CI provider.
+Running Forge in continuous integration (CI) detects when committed SDKs and tools do not match your OpenAPI specification. It also puts the change to the SDK in the same pull request as the change to the API, so reviewers see a breaking change before it merges. Follow these steps to set up a drift check in GitHub Actions. The same commands apply to any CI provider.
 
 ## 1. Pin the Forge version
 
@@ -23,7 +23,7 @@ Install `@cloudflare/forge` from npm and pin an exact version in `package.json`.
 }
 ```
 
-Remove the output directory before regenerating. Forge overwrites matching paths but never deletes stale files, so removing `sdk` ensures deleted groups do not leave old files behind.
+Remove the output directory before regenerating. Forge overwrites matching paths but never deletes stale files, so removing `sdk` ensures deleted groups do not leave old files behind. Keep handwritten files in another directory, as [Custom code](/approach/custom-code/) explains, so that this command never deletes them.
 
 ## 2. Add the CI workflow
 

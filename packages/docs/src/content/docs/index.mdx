@@ -1,30 +1,59 @@
 ---
 title: Forge
-description: Forge converts inputs to outputs.  What those inputs and outputs are, is up to you - but it's still "batteries included".
+description: Forge is an open source toolchain that turns API descriptions into SDKs, CLIs, MCP servers and docs, built so that an API can keep changing without breaking the people who use it.
 content_type: overview
 ---
 
-Forge is a free pluggable toolchain for generating  code to interact with APIs.  Traditionally, this means things like taking an OpenAPI spec and generating something like a TypeScript SDK for it.  But Forge goes way beyond just that.
+**Change your API as fast as you want, without breaking the people who depend on it.**
 
-Forge's design is that OpenAPI is just one input among many, including GraphQL, AsyncAPI, Protobuf, Cap'n Proto, and more.  Similarly, on the output side, Forge is targeting generating CLIs, language SDKs, MCPs, library bindings, servers, documentation sites, and just about anything else you can dream up.  Forge is written in Rust, but has 1st-class support for Wasm, which means if you want to target OCaml, you can write that target code in OCaml, too.
+Forge is a free, open source toolchain that turns API descriptions into everything people and agents use to call an API: SDKs, CLIs, Model Context Protocol (MCP) servers, documentation, and schemas in other formats. It is being built around API versions, so that a breaking change becomes a routine step: you publish a new version, and older clients keep working because Forge knows how to translate between the two.
+
+Versions are optional. If you want to go straight from the OpenAPI document you have today to an SDK that matches it, [one command](/start/get-started/) does that.
+
+Today, Forge reads OpenAPI, generates TypeScript SDKs, Cap'n Web servers, and MCP tools, gives [documentation sites](/approach/documentation/) the same model to build from, and runs any plugin you write. The [roadmap](/approach/roadmap/) shares what we are thinking about next, without promising any of it.
 
 ## Start here
 
 <CardGrid>
   <LinkCard
     title="About Forge"
-    description="Learn how Forge combines a shared API model with a pluggable generator architecture."
+    description="Learn what Forge is for, what makes it different, and what works today."
     href="/start/about/"
-  />
-  <LinkCard
-    title="Input support"
-    description="Review the API description formats and file layouts Forge accepts today."
-    href="/start/input-support/"
   />
   <LinkCard
     title="Get started"
     description="Generate a TypeScript SDK and MCP tools from a small OpenAPI document."
     href="/start/get-started/"
+  />
+  <LinkCard
+    title="Adopt Forge on an existing API"
+    description="Bring a large OpenAPI document to Forge one group at a time."
+    href="/guides/adopting/"
+  />
+</CardGrid>
+
+## The Forge approach
+
+<CardGrid>
+  <LinkCard
+    title="API lifecycle"
+    description="Follow an API from its description to published versions, generated output, and your own code."
+    href="/approach/lifecycle/"
+  />
+  <LinkCard
+    title="API versions"
+    description="See how lenses let older clients keep working when an API changes."
+    href="/approach/versions/"
+  />
+  <LinkCard
+    title="Custom code"
+    description="Add your own code to generated output without patches or merge conflicts."
+    href="/approach/custom-code/"
+  />
+  <LinkCard
+    title="Agents"
+    description="Give agents dependable parts to work with, and let them change APIs safely."
+    href="/approach/agents/"
   />
 </CardGrid>
 

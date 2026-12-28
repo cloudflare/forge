@@ -63,11 +63,11 @@ packages/
 
 ## Where changes go
 
-Use the following guidelines when implementing changes:
+Before you propose a large change, read [API lifecycle](/approach/lifecycle/) and the [Roadmap](/approach/roadmap/) to see how it fits the direction of the project. Use the following guidelines when implementing changes:
 
 - **OpenAPI rules**: Implement linking rules in `src/link.rs` with focused tests in `tests/parse/` showing the input document and expected model. Document the rule on the corresponding public Rust API item.
 - **Model changes**: Update the Rust API first, then update the WebAssembly Interface Type (WIT) in `src/wasm/forge.wit` and its builders in `src/wasm/types.rs`, and then update the JavaScript library in `packages/forge/src/`. Sync the WIT into the npm package with `pnpm --filter @cloudflare/forge wit` (packing rejects a stale copy). `tests/wasm.rs` verifies that native and WebAssembly model dumps match byte for byte.
-- **Built-in targets**: Implement targets in `src/bin/forge/`. The TypeScript SDK runtime copied into generated SDKs lives in `src/bin/forge/ts/lib/` with its own test suite.
+- **Built-in targets**: Implement targets in `src/bin/forge/`. The TypeScript SDK runtime copied into generated SDKs lives in `src/bin/forge/ts/lib/` with its own test suite. Generated code must work without edits, so give users an option or a hook for the parts that differ between them. A new runtime dependency in generated code is a breaking change.
 
 ## Run the docs site
 
@@ -84,6 +84,7 @@ pnpm --filter forge-docs build
 
 - To trace how Forge parses, links, runs plugins, and writes files, refer to [The pipeline](/concepts/pipeline/).
 - For the Rust crate's public modules, types, and traits, refer to [Rust API](/reference/rust-api/).
+- To learn how generated and handwritten code stay apart, refer to [Custom code](/approach/custom-code/).
 
 ## Next steps
 

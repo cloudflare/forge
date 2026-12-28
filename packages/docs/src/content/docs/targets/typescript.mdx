@@ -1,12 +1,12 @@
 ---
 title: TypeScript SDK
-description: The forge generate --target ts command produces clients, methods, models, codecs, errors, an envelope hook, and supporting files with defined limitations and runtime requirements.
+description: The forge generate --target ts command produces clients, methods, models, codecs, errors, and supporting files, accepts custom code through options, and has defined limitations and runtime requirements.
 content_type: reference
 sidebar:
   order: 2
 ---
 
-`--target ts` generates an experimental TypeScript SDK with zero runtime dependencies. Like every built-in target, it is a plugin built into the Forge binary. It produces a client per group, a model per schema, codecs where wire and language representations differ, and a small embedded runtime.
+`--target ts` generates an experimental TypeScript SDK with zero runtime dependencies. Adding one would be a breaking change. Like every built-in target, it is a plugin built into the Forge binary. It produces a client per group, a model per schema, codecs where wire and language representations differ, and a small embedded runtime.
 
 Run the `ts` target with `forge generate`:
 
@@ -160,11 +160,33 @@ The following table lists the properties of `ApiError`:
 | `details` | The response body decoded against the error schema declared for that status, raw text if no schema matches, or `undefined` when empty. |
 | `response` | The `Response` object after its body has been read. |
 
-## Envelope hook
+## Custom code
 
-Some APIs wrap every payload in an envelope, such as `{ "success": true, "result": { ... } }`. The runtime calls `unwrapEnvelope(response, body)` in `_/hooks/envelope.ts` on every `2XX` JSON body before decoding, and decodes its return value. The default implementation returns `body` unchanged. Replace it to extract the inner payload described by your schemas.
+Do not edit the generated files, because Forge overwrites them on every run. Pass options to `createClient`, or export the SDK from a file of your own along with your additions. For both approaches, refer to [Custom code](/approach/custom-code/).
 
-Forge overwrites `_/hooks/envelope.ts` on every run, so copy a customized hook back after regenerating.
+### Unwrap an envelope
+
+Some APIs wrap every payload in an envelope, such as `{ "success": true, "result": { ... } }`, while the API description declares only the inner payload. Unwrap the response in a `fetch` function of your own, outside the output directory:
+
+```ts title="src/client.ts"
+import { createClient as createGenerated, type Client, type ClientOptions } from '../sdk/index.js';
+
+/** Returns the `result` of a successful response, which is what the API description declares. */
+const unwrap: typeof fetch = async (input, init) => {
+  const response = await fetch(input, init);
+  const text = await response.text();
+  if (!response.ok || text === '') return new Response(text || null, response);
+  return new Response(JSON.stringify(JSON.parse(text).result), response);
+};
+
+export function createClient(options: ClientOptions): Client {
+  return createGenerated({ fetch: unwrap, ...options });
+}
+```
+
+Error responses pass through unchanged, so `ApiError` still reads their message. `JSON.parse` rounds integers larger than `Number.MAX_SAFE_INTEGER`, so use a parser that preserves them if your API returns `int64` values of that size.
+
+The generated runtime also has an `unwrapEnvelope` function in `_/hooks/envelope.ts`, which returns each body unchanged. It is part of the generated output, so changes to it are lost on the next run.
 
 ## Limitations
 
@@ -178,6 +200,7 @@ Type-checking requires TypeScript 6 or later (which includes `Temporal` types) w
 
 ## Related resources
 
+- To add helpers or change how requests are sent, refer to [Custom code](/approach/custom-code/).
 - To see how generators make layout, naming, and typing choices, refer to [Target design](/plugins/designing-a-target/).
 - To understand how Forge builds request and response types, refer to [Requests and responses](/concepts/requests-and-responses/).
 - To generate and type-check an SDK from a sample document, refer to [Get started](/start/get-started/).

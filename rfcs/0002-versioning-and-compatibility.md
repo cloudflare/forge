@@ -9,6 +9,10 @@ number.
 The WIT world ships with Forge but keeps its own version. It changes only when
 the interface between Forge and a plugin changes.
 
+These are the versions of Forge itself. The versions of an API that Forge
+generates from are separate, and the docs describe them under
+[API versions](../packages/docs/src/content/docs/approach/versions.mdx).
+
 A change is breaking when a developer must change a spec, Rust or JavaScript
 code, or plugin; rebuild a plugin; or migrate incompatible generated code.
 
@@ -43,6 +47,9 @@ is compatible only if a plugin built against the previous version still runs.
   same Forge release. A source-breaking change to any of them is breaking.
 - **Generated code:** If a Forge change makes downstream code migrate, it is
   breaking even when the spec and plugin still compile.
+- **Runtime dependencies:** Adding a runtime dependency to generated code is
+  breaking. The people who use the code own its package manifest, so they have to
+  act before it works again.
 
 ## Release requirements
 

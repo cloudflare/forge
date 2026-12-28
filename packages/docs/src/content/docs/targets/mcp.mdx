@@ -187,9 +187,10 @@ Generated from the pet store document in [Get started](/start/get-started/), `to
 
 Because each tool is plain data, you can transform tools before registering them: spreading `{ ...tool, inputSchema }` preserves the hidden operation symbol. Call `operation(tool)` to read the underlying HTTP operation metadata, unread `x-` extensions, and response schemas if your server implements its own `tools/call` handler.
 
-To customize generated output such as tool naming conventions, write a custom [plugin](/plugins/overview/) against the same model. For design patterns used by this target, refer to [Target design](/plugins/designing-a-target/).
+Make these changes in your server's own files, because Forge overwrites the generated ones on every run. To customize generated output such as tool naming conventions, write a custom [plugin](/plugins/overview/) against the same model. For design patterns used by this target, refer to [Target design](/plugins/designing-a-target/).
 
 ## Related resources
 
+- To compare the ways to customize output, refer to [Custom code](/approach/custom-code/).
 - To learn how operations become methods and carry metadata, refer to [Groups and methods](/concepts/groups-and-methods/).
 - To generate a TypeScript SDK and MCP tools from a sample document, refer to [Get started](/start/get-started/).

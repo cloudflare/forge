@@ -8,7 +8,7 @@ sidebar:
 
 `parse` from `@cloudflare/forge` reads one supported, bundled YAML or JSON document into [the model](/concepts/the-model/) directly in your JavaScript process. It does not bundle external references or combine multiple documents. For accepted formats, refer to [Input support](/start/input-support/).
 
-`parse` returns the same `Forge` model object that a [TypeScript plugin](/plugins/typescript/) receives, with identical groups, methods, models, and types. Use it when a tool needs the checked model without generating files, such as a documentation site or linter.
+`parse` returns the same `Forge` model object that a [TypeScript plugin](/plugins/typescript/) receives, with identical groups, methods, models, and types. Use it when a tool needs the checked model without generating files, such as a linter or a [documentation site](/approach/documentation/) that reads the model while it builds.
 
 Because `parse` runs Forge compiled to WebAssembly, it requires neither the native `forge` CLI binary nor a plugin.
 

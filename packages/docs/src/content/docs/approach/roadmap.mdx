@@ -1,0 +1,107 @@
+---
+title: Roadmap
+description: "How we currently see Forge developing, shared in the open. None of it is a promise: priorities change, and anything that is not GA is experimental and may never become GA."
+content_type: reference
+sidebar:
+  order: 7
+---
+
+This page shares our internal view of where Forge could go. **None of it is a promise.** We are not committing to build anything listed here, to a date, or to an order.
+
+Our priorities can shift, will shift, and already have. That happens because of the world around Forge as much as because of our own choices, for example when a new protocol arrives or when agents turn out to need something else. Anything on this page can move, change, or disappear without notice.
+
+The same goes for the rest of these docs. Where a page says that something is planned, it describes what we currently intend, not a commitment.
+
+<Aside type="caution" title="We stand by GA targets, and only those">
+No target is generally available (GA) yet. Treat everything that is not GA as experimental, including what you can use today. It can change or be removed, and it may never become GA.
+</Aside>
+
+## How to read the tables
+
+The tables on this page use the following terms:
+
+| Status | Meaning |
+| --- | --- |
+| GA | Generally available. We stand by it. |
+| Experimental | Usable in the current release. It can change, and it may never become GA. |
+| In progress | Being worked on now. It may never be released. |
+| Next | What we currently expect to look at after that. |
+| Later | An idea we like, with no plan to start it yet. |
+
+## Descriptions and versions
+
+The following table lists the parts of Forge that read, check, and publish API descriptions. Versions are [optional](/approach/versions/#versions-are-optional): generating an SDK straight from an OpenAPI document works without them.
+
+| Part | Status |
+| --- | --- |
+| OpenAPI 3.0, 3.1, and 3.2 as input | Experimental |
+| [Overlays](/reference/cli/#forge-openapi-overlay) and [conversion of other tools' extensions](/reference/cli/#forge-normalize) | Experimental |
+| [Normal form](/approach/descriptions/#two-forms) and its checks | In progress |
+| [Versions, lenses, and lacunas](/approach/versions/) | In progress |
+| Registry of published versions | In progress |
+| AsyncAPI as input | Next |
+| [Native authoring form](/approach/descriptions/#write-openapi-or-a-native-form) | Next |
+
+We would also like permissions to become part of the same description, so that a tool can show a person or an agent only the operations they are allowed to use.
+
+## Languages and tools
+
+The following table lists targets that generate SDKs, CLIs, and tools:
+
+| Target | Status |
+| --- | --- |
+| [TypeScript SDK](/targets/typescript/) | Experimental |
+| [MCP tools](/targets/mcp/) | Experimental |
+| CLI | In progress |
+| Terraform provider | In progress |
+| Rust, Python, and Go SDKs | Next |
+| PHP SDK | Later |
+
+## Schemas
+
+The following table lists targets that write the API in another description format:
+
+| Target | Status |
+| --- | --- |
+| OpenAPI | Next |
+| Cap'n Proto | Next |
+| AsyncAPI | Next |
+| Protobuf | Next |
+| GraphQL | Next |
+| OpenRPC | Later |
+| Postman, Insomnia, and Yaak collections | Later |
+
+## Libraries
+
+The following table lists targets that generate code for a particular library or platform:
+
+| Target | Status |
+| --- | --- |
+| [Cap'n Web server](/targets/overview/) | Experimental |
+| Cloudflare Workers | Next |
+| Workers bindings | Later |
+| TanStack Query | Later |
+| Effect | Later |
+| yargs | Later |
+| cURL | Later |
+
+## Built from other targets
+
+Some targets read what other targets produced. The following table lists them:
+
+| Target | Status |
+| --- | --- |
+| [Documentation](/approach/documentation/) | In progress |
+| Servers | Later |
+
+## Targets not listed here
+
+If you need a target, the dependable way to get it is to write it. You do not have to wait for this page to change. Forge runs any [plugin](/plugins/overview/) that you write, for any language or library, with the same model that the built-in targets read. Languages that are not on this page, such as Java, C#, Ruby, Swift, and Kotlin, are a good place to start.
+
+To suggest a target or tell the project what you need, [open an issue](https://github.com/cloudflare/forge/issues/new).
+
+## Related resources
+
+- To see everything you can use today, refer to [About Forge](/start/about/#what-works-today).
+- To learn why so much of this work is about versions, refer to [API versions](/approach/versions/).
+- To write a target of your own, refer to [Get started with plugins](/plugins/get-started/).

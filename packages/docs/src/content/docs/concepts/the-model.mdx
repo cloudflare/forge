@@ -6,7 +6,9 @@ sidebar:
   order: 2
 ---
 
-The model is the boundary between Forge's input readers and its generators, and it is the only input a plugin receives. Forge organizes the model for code generation rather than mirroring OpenAPI syntax: instead of raw paths, parameters, and schemas, plugins read groups of methods and the models those methods use. Future input formats may expand the model, while plugins continue reading the model instead of parsing source formats.
+The model is the boundary between Forge's input readers and its generators, and it is the only input a plugin receives. Forge organizes the model for code generation rather than mirroring OpenAPI syntax: instead of raw paths, parameters, and schemas, plugins read groups of methods and the models those methods use. New input formats may expand the model, while plugins continue reading the model instead of parsing source formats.
+
+Each model describes one version of an API. Comparing versions and translating between them is planned as a step before the model is built. For details, refer to [API versions](/approach/versions/).
 
 The following diagram shows a sample Forge model tree:
 

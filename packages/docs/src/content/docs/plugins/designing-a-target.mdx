@@ -75,6 +75,17 @@ Forge attaches metadata that CLIs, SDKs, documentation sites, and agents can act
 - **`availability()`**: The MCP target adds stage notes such as `"This method is beta."` or `"This method is in preview."` to tool descriptions. Documentation sites can render stage badges, and CLIs can gate alpha commands behind a flag.
 - **HTTP method**: The MCP target derives `readOnlyHint`, `destructiveHint`, and `idempotentHint` from the HTTP method (`GET` is read-only, while `PUT` and `DELETE` are destructive and idempotent).
 
+## Room for custom code
+
+People will want to add to what your target generates. Because generated files are [never edited by hand](/approach/custom-code/), decide how they can:
+
+- **Options and hooks**: Accept functions for the parts that differ between users, most often the one that sends a request. The TypeScript SDK and the MCP tools both accept a `fetch` function.
+- **Exports**: Export everything a caller needs from an entry point, so that a handwritten file can export it again along with its own additions.
+- **Plain data**: Prefer output that code can transform. MCP tools are an array of objects, so a server can change them with `map` before it registers them.
+- **Scaffolding**: Do not generate files that people are expected to change. Forge writes every returned file on every run.
+
+Keep runtime dependencies few. The people who use the output own their package manifest, so generated code that starts to need a new dependency stops working until they add it. Treat that as a breaking change to your target.
+
 ## Custom extensions
 
 When a target needs metadata not present in the core model (such as CLI table columns), add custom `x-` keys to your OpenAPI document and read them with [`method.extension()`](/concepts/groups-and-methods/#extensions-for-plugins). Unread extensions on parameters, schemas, bodies, responses, and media types also pass through on the corresponding field, model, or content. For the complete list, refer to [Extensions for plugins](/openapi/extensions/#extensions-for-plugins). Validate custom extension values inside your plugin and fail with the method path if invalid, because Forge does not validate custom schemas.

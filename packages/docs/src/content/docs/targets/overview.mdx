@@ -7,7 +7,7 @@ sidebar:
   label: Overview
 ---
 
-A target defines what Forge generates from its checked API model. You select one target per run with `--target`. Every target reads the same checked model, so your group and method names shape the TypeScript client, the Model Context Protocol (MCP) tool names, and custom plugin output consistently. Three targets ship built in (each implemented as a plugin like any other), and custom [plugins](/plugins/overview/) can generate any other surface.
+A target defines what Forge generates from its checked API model. You select one target per run with `--target`. Every target reads the same checked model, so your group and method names shape the TypeScript client, the Model Context Protocol (MCP) tool names, and custom plugin output consistently. Three targets ship built in (each implemented as a plugin like any other), and custom [plugins](/plugins/overview/) can generate any other surface. We are also working on or considering SDKs for more languages, a CLI, Terraform, and other description formats. For the full list, and why none of it is a promise, refer to [Roadmap](/approach/roadmap/).
 
 The following table lists the available targets:
 
@@ -23,6 +23,9 @@ Choose the target that matches your output:
 - **Typed TypeScript client**: Use `ts`. Start with [Get started](/start/get-started/).
 - **Cap'n Web API**: Use `capnweb` on top of `ts`, for example when serving an RPC API from a Worker.
 - **AI agents**: Use `mcp` to turn each method into a tool with JSON Schema inputs and behavior hints for an MCP server.
+- **Documentation**: Read the same model with `parse` while your site builds. Refer to [Documentation](/approach/documentation/).
 - **Any other surface**: [Write a plugin](/plugins/overview/) for another language, a CLI, API reference pages, validators, mocks, or route tables.
 
-To generate multiple targets, run Forge once per target. For all command options, refer to [CLI](/reference/cli/#forge-generate).
+To generate multiple targets, run Forge once per target, each into its own directory. For all command options, refer to [CLI](/reference/cli/#forge-generate).
+
+To add your own code to the output of any target, refer to [Custom code](/approach/custom-code/).

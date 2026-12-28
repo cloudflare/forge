@@ -1,0 +1,55 @@
+---
+title: Agents
+description: Forge gives agents dependable parts to choose from and join together, and a way to change APIs quickly without breaking the people who use them.
+content_type: concept
+sidebar:
+  order: 6
+---
+
+Agents use APIs, and they increasingly build them. Forge is designed for both. It generates the surfaces that agents call, and it gives agents that write code small, dependable parts to work with.
+
+<Aside type="note" title="Status">
+MCP tools, confirmation metadata, and sandboxed plugins work today. Version checks that protect fast-moving APIs are planned.
+</Aside>
+
+## Agents choose, Forge generates
+
+A language model that writes an API client from memory can get any line of it wrong. A model that picks a generated client and calls it has far fewer chances to make a mistake. The less raw code a model writes, the better the result.
+
+Forge therefore generates small pieces that people and models can combine: a client for one group, a tool for one method, a schema for one type. Each piece comes from the checked description, so an agent can rely on it without reading its source.
+
+Not every piece needs the same guarantee. A set of instructions for an agent is a good first version of a task. When the task matters and repeats, move it into a plugin, which follows the same steps on every run and can be tested.
+
+## Agents as API users
+
+Forge generates [MCP tools](/targets/mcp/) with one tool per method. Each tool has a JSON Schema for its arguments and hints about what it does. Metadata in the API description tells agents when to be careful:
+
+- [`x-forge-require-confirmation`](/openapi/extensions/#x-forge-require-confirmation) marks an operation that needs a person's agreement before it runs.
+- [`x-forge-availability`](/openapi/extensions/#x-forge-availability) says that an operation is in alpha, beta, or preview.
+- [`x-forge-sensitive`](/openapi/extensions/#x-forge-sensitive) marks fields that hold secrets.
+
+You write this once. SDKs, CLIs, tools, and documentation can all act on it.
+
+## Agents as API authors
+
+When an agent can change an API in minutes, the limit is how quickly people can be sure that the change is safe. Three parts of the design address that:
+
+- **Checks run before review.** Forge reports the problems in a description together, each with the operation or schema it belongs to, which gives an agent precise feedback to act on.
+- **Versions absorb breaking changes.** The planned [lenses](/approach/versions/#lenses) translate for older clients, so a fast change does not become an outage for someone else.
+- **Descriptions are made for reading.** Agents do more of the writing, so the authoring form is designed for the person who reviews it.
+
+## Agents as plugin authors
+
+A [plugin](/plugins/overview/) is one function that takes a model and returns files. That makes it a good task for an agent:
+
+- The whole input is one typed object, so there is no API format to parse.
+- WebAssembly plugins run in a [sandbox](/concepts/sandbox/) without access to your files, network, or environment variables.
+- The output is a list of files, which you can [snapshot, compile, and compare](/plugins/testing/).
+
+This site publishes [`/llms.txt`](/llms.txt) and a Markdown version of every page, so an agent can read the same documentation you do.
+
+## Related resources
+
+- To generate tools for an MCP server, refer to [MCP tools](/targets/mcp/).
+- To write a plugin with an agent, start from [Get started with plugins](/plugins/get-started/).
+- To learn how older clients keep working, refer to [API versions](/approach/versions/).
