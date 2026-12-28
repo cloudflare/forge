@@ -59,6 +59,8 @@ export interface SnippetOperation {
   method: string;
   pathParams: SnippetParam[];
   queryParams: SnippetParam[];
+  /** Effective OpenAPI security alternatives. Each lists the schemes required together. */
+  security?: string[][];
   /** Header parameters. Optional, so inputs built without them stay valid. */
   headerParams?: SnippetParam[];
   /** Request requiredness and every media-type representation. */

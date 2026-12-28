@@ -240,11 +240,23 @@ const SENT_HEADERS = new Set([
   'x-auth-user-service-key',
 ]);
 
+function curlAuthHeaders(security: SnippetOperation['security']): string[] {
+  if (security?.length === 0 || security?.some((requirement) => requirement.length === 0)) return [];
+  const supportsToken = security?.some((requirement) => requirement.includes('api_token'));
+  const supportsGlobalKey = security?.some(
+    (requirement) => requirement.length === 2 && requirement.includes('api_email') && requirement.includes('api_key'),
+  );
+  if (!supportsToken && supportsGlobalKey) {
+    return ['-H "X-Auth-Email: $CLOUDFLARE_EMAIL"', '-H "X-Auth-Key: $CLOUDFLARE_API_KEY"'];
+  }
+  return ['-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"'];
+}
+
 const renderCurl: SnippetRenderer = ({ op }) => {
   const url = `${CLOUDFLARE_API_BASE}${interpolatePath(op.path)}`;
   const verb = op.method.toUpperCase();
   const head = verb === 'GET' ? `curl ${url}` : `curl -X ${verb} ${url}`;
-  const args = [head, '-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"'];
+  const args = [head, ...curlAuthHeaders(op.security)];
   for (const param of op.headerParams ?? []) {
     if (param.required && !SENT_HEADERS.has(param.name.toLowerCase())) {
       args.push(`-H "${param.name}: $${toEnvVar(param.name)}"`);

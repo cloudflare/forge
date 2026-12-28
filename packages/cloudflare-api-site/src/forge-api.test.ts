@@ -411,6 +411,33 @@ test('an alias path that is also a real section keeps the real page', () => {
   assert.equal(redirects['/b/items/'], undefined);
 });
 
+test('curl samples use the operation security override and inherit token support', () => {
+  const members = '/organizations/{organization_id}/members';
+  const { document } = prepare({
+    ...spec,
+    security: [{ api_token: [] }, { api_email: [], api_key: [] }],
+    paths: {
+      [members]: {
+        get: operation('organizations.members.list', ['organizations', 'members'], 'list', {
+          security: [{ api_email: [], api_key: [] }],
+        }),
+      },
+      '/zones': { get: operation('zones.list', ['zones'], 'list') },
+    },
+  });
+  const paths = document.paths as Record<string, { get: { 'x-codeSamples': { lang: string; source: string }[] } }>;
+  const curl = (path: string) =>
+    paths[path]?.get['x-codeSamples'].find((sample) => sample.lang === 'curl')?.source ?? '';
+  const memberSample = curl(members);
+  assert.ok(
+    memberSample.startsWith('curl https://api.cloudflare.com/client/v4/organizations/$ORGANIZATION_ID/members'),
+  );
+  assert.ok(memberSample.includes('-H "X-Auth-Email: $CLOUDFLARE_EMAIL"'));
+  assert.ok(memberSample.includes('-H "X-Auth-Key: $CLOUDFLARE_API_KEY"'));
+  assert.doesNotMatch(memberSample, /Authorization:/);
+  assert.ok(curl('/zones').includes('-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"'));
+});
+
 test('the SDK samples are the Stainless snippets of their operation, and an SDK without one is left out', () => {
   const { document } = prepare(
     spec,

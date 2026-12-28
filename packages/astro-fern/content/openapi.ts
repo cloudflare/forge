@@ -164,8 +164,11 @@ export const responseSchema = z.looseObject({
 /** Parsed response/reference fields recognized by astro-fern, with unknown fields preserved. */
 export type ResponseSchema = z.infer<typeof responseSchema>;
 
+const securityRequirementsSchema = z.array(z.record(z.string(), z.array(z.string())));
+
 /** Loose validator for operation fields and Fern extensions consumed by astro-fern. */
 export const operationSchema = z.looseObject({
+  security: securityRequirementsSchema.optional(),
   operationId: z.string().optional(),
   summary: z.string().optional(),
   description: z.string().optional(),
@@ -209,6 +212,7 @@ const componentsSchema = z.looseObject({
 
 /** A loose OpenAPI document schema that validates every field consumed by astro-fern. */
 export const openApiDocumentSchema = z.looseObject({
+  security: securityRequirementsSchema.optional(),
   info: z.looseObject({ description: z.string().optional() }).optional(),
   components: componentsSchema.optional(),
   paths: z.record(z.string(), pathItemSchema).optional(),
