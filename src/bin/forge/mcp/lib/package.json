@@ -12,9 +12,9 @@
     "test": "node --import ./test/register.ts --test \"test/**/*.test.ts\""
   },
   "devDependencies": {
-    "@modelcontextprotocol/server": "2.3.1",
-    "@types/node": "24.19.0",
-    "typescript": "7.0.2"
+    "@modelcontextprotocol/server": "2.6.0",
+    "@types/node": "26.6.12",
+    "typescript": "7.1.2"
   },
   "peerDependencies": {
     "@modelcontextprotocol/server": "^2.3.1"

@@ -62,8 +62,8 @@
     "prepack": "node -e \"console.error('error: this directory has no binaries; pack the package with just pack from the repository root'); process.exit(1)\""
   },
   "devDependencies": {
-    "@bytecodealliance/jco": "1.37.0",
-    "typescript": "7.0.2"
+    "@bytecodealliance/jco": "1.44.0",
+    "typescript": "7.1.2"
   },
   "peerDependencies": {
     "@bytecodealliance/jco": "^1.37.0"
