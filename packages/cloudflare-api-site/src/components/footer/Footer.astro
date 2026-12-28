@@ -24,11 +24,6 @@ const groups: FooterColumn[][] = columns
   });
 
 const copyrightText = copyright.replace('{year}', String(new Date().getFullYear()));
-
-// The consent manager developers.cloudflare.com uses. Its production script
-// serves only the production domain; every other host gets its test script.
-const ONETRUST_ID = 'b1e05d49-f072-4bae-9116-bdb78af15448';
-const oneTrustId = Astro.site?.hostname === 'developers.cloudflare.com' ? ONETRUST_ID : `${ONETRUST_ID}-test`;
 ---
 
 <footer class="nb-footer w-full border-t border-dashed border-border bg-background" data-pagefind-ignore>
@@ -80,9 +75,18 @@ const oneTrustId = Astro.site?.hostname === 'developers.cloudflare.com' ? ONETRU
   </div>
 </footer>
 
-<script is:inline src="https://ot.www.cloudflare.com/public/vendor/onetrust/scripttemplates/otSDKStub.js" charset="UTF-8" data-domain-script={oneTrustId}></script>
 <script is:inline>
-  window.OptanonWrapper = () => {};
+  (() => {
+    window.OptanonWrapper = () => {};
+    // The consent manager developers.cloudflare.com uses. Its production script
+    // serves only the production domain; every other host gets its test script.
+    const id = 'b1e05d49-f072-4bae-9116-bdb78af15448';
+    const script = document.createElement('script');
+    script.src = 'https://ot.www.cloudflare.com/public/vendor/onetrust/scripttemplates/otSDKStub.js';
+    script.charset = 'UTF-8';
+    script.dataset.domainScript = location.hostname === 'developers.cloudflare.com' ? id : `${id}-test`;
+    document.head.appendChild(script);
+  })();
 </script>
 <script>
   import './onetrust-focus.client.ts';
