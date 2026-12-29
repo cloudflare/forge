@@ -7,7 +7,7 @@ sidebar:
   label: Overview
 ---
 
-Forge runs a **plugin** against its checked [model](/concepts/the-model/) to generate files. Plugins consume the shared model instead of parsing API source formats directly. Every target is a plugin, including the built-in TypeScript SDK and Model Context Protocol (MCP) tool generators, so custom plugins receive the same model. Write plugins in TypeScript, Rust, or any language that compiles to a WebAssembly component. Start with [Get started with plugins](/plugins/get-started/).
+Forge runs a **plugin** against its checked [model](/concepts/the-model/) to generate files. Plugins consume the shared model instead of parsing API source formats directly. Every target is a plugin, including the built-in TypeScript SDK and Model Context Protocol (MCP) tool generators, so custom plugins receive the same model. A plugin is also how you change what a built-in target generates: fork its source, or write your own, and Forge never has to merge your changes into generated files. To choose between a plugin and simpler options, refer to [Custom code](/approach/custom-code/). Write plugins in TypeScript, Rust, or any language that compiles to a WebAssembly component. Start with [Get started with plugins](/plugins/get-started/).
 
 - [Get started with plugins](/plugins/get-started/): Write, build, and run your first plugin in TypeScript.
 - [How plugins work](/plugins/how-plugins-work/): Compare plugin formats, execution models, and the generator contract.

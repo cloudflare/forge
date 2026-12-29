@@ -1,0 +1,46 @@
+---
+title: Documentation
+description: Documentation sites pull from Forge when they build, and each target supplies its own code samples, so the docs describe what was really generated.
+content_type: concept
+sidebar:
+  order: 5
+---
+
+API documentation is useful only if it matches what people install. A page generated from the API description alone can be wrong about the SDK, because an SDK renames things, leaves some methods out, and gains commands written by hand. Forge treats documentation as an output that reads what the other targets produced.
+
+<Aside type="note" title="Status">
+Reading the model from a documentation build works today, with `parse`. Code samples supplied by targets, and pages that cover handwritten commands, are planned.
+</Aside>
+
+## Docs pull from Forge
+
+A documentation site asks Forge for what it needs while it builds. Forge does not know that the site exists, publish to it, or require a particular framework. Any site that can run a function at build time can use Forge.
+
+Today, that function is `parse` from `@cloudflare/forge`. It returns the same model that plugins read, so a page lists the same groups, methods, and types as the SDK:
+
+```js
+import { readFile } from 'node:fs/promises';
+import { parse } from '@cloudflare/forge';
+
+const forge = parse(await readFile('openapi.yaml', 'utf8'));
+const methods = forge.groups.flatMap((group) => group.methods);
+```
+
+For a complete example, refer to [Read an API description in JavaScript](/guides/parse/).
+
+## Targets supply their own samples
+
+The plugin that generates a TypeScript client knows how a call to that client looks. In the planned design, each target supplies code samples for the methods it generates, and the documentation site states which samples it wants. Samples then change when the generated code changes, and nobody maintains a second generator that only writes samples.
+
+## Docs describe the real output
+
+Targets do not all contain the same methods. For example, the TypeScript SDK [omits methods that send or return anything other than JSON](/targets/typescript/#limitations), and the MCP target [leaves out deprecated methods](/targets/mcp/#tool-eligibility). CLIs also have commands that never call the API, such as one that starts a local server.
+
+The goal is one reference that covers all of it: what each target generated, under the name it used, next to the commands that people added by hand.
+
+## Related resources
+
+- To read the model in your own build, refer to [Read an API description in JavaScript](/guides/parse/).
+- To generate pages as files instead, refer to [Get started with plugins](/plugins/get-started/).
+- To learn how handwritten commands fit in, refer to [Custom code](/approach/custom-code/).
+- To see what is planned, refer to [Roadmap](/approach/roadmap/).

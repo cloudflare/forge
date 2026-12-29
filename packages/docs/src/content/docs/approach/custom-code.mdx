@@ -1,0 +1,102 @@
+---
+title: Custom code
+description: Forge never asks you to edit generated files. Configure the output with options and hooks, add your own files next to it, or change it with a plugin.
+content_type: concept
+sidebar:
+  order: 4
+---
+
+Generated code covers the parts of an SDK or CLI that follow from the API. The rest is yours: a helper that combines three calls, a command that runs locally, or analytics on every request. Forge keeps the two apart, so that regenerating never damages your work and your work never blocks a release.
+
+<Aside type="note" title="Status">
+Every option on this page works today except scaffolding, which is planned.
+</Aside>
+
+## Who owns each file
+
+The difference between two kinds of files explains the rest of this page. The question to ask is who changes the file next:
+
+| Kind | Changed by | When you run Forge again |
+| --- | --- | --- |
+| **Generated** | Forge only | Overwritten, and safe to delete at any time |
+| **Scaffolding** | You, after Forge creates it once | Left alone |
+
+Generated files start with a `DO NOT EDIT` comment and live in the output directory, which belongs to Forge. Scaffolding is for files such as an entry point or a `package.json`, which every project needs once and then makes its own. Until Forge creates scaffolding for you, write those files yourself, outside the output directory.
+
+## Where your code goes
+
+Start with the first of these approaches that covers your case.
+
+### 1. Use options and hooks
+
+Most customization changes how a request is sent: authentication, analytics, retries, logging, or an unusual response format. Generated clients take options for this. The TypeScript SDK accepts your own `fetch`, and the MCP tools take one in `registerTools`:
+
+```ts
+const client = createClient({
+  baseUrl: 'https://api.example.com/v1',
+  token: process.env.API_TOKEN!,
+  fetch: async (input, init) => {
+    const started = performance.now();
+    const response = await fetch(input, init);
+    console.log(response.status, response.url, performance.now() - started);
+    return response;
+  },
+});
+```
+
+For the other options, refer to [TypeScript SDK](/targets/typescript/#clients) and [MCP tools](/targets/mcp/#registertools).
+
+### 2. Add your code next to the output
+
+To add helpers or commands, create an entry point of your own that exports everything Forge generated along with your additions. In this example, `sdk/` belongs to Forge and `src/` belongs to you:
+
+```ts title="src/index.ts"
+import type { Client } from '../sdk/index.js';
+import type { Pet } from '../sdk/pets/index.js';
+
+export * from '../sdk/index.js';
+
+/** Adds several pets, one after another. */
+export async function importPets(client: Client, names: string[]): Promise<Pet[]> {
+  const pets: Pet[] = [];
+  for (const name of names) {
+    pets.push(await client.pets.create({ name }));
+  }
+  return pets;
+}
+```
+
+People who use your package import `importPets` and `createClient` from the same place. Forge can rebuild `sdk/` at any time, and the compiler tells you if a change to the API affects your code.
+
+### 3. Write or fork a plugin
+
+To change what Forge generates, such as the shape of a client or the way names are written, write a [plugin](/plugins/overview/). The built-in targets are plugins, so you can start from their source and keep your changes in your own copy. A plugin gives you full control of the output, including matching an SDK that you already publish.
+
+A fork is the right place for changes to core behavior. The parts inside a built-in target can change in any release, so your own code should depend only on its output and its options.
+
+## Fix the description first
+
+Many changes that look like customization are corrections. If a method has the wrong name, a field has the wrong type, or an operation should not be public, change the API description. Every target and every page of documentation then gets the fix. Forge reads [extensions](/openapi/extensions/) for names, grouping, and visibility, and [overlays](/reference/cli/#forge-openapi-overlay) let you correct a document that you do not control.
+
+## Why there are no patches or merges
+
+Some generators let you edit generated files, then carry your edits forward with patch files or three-way merges. Forge does not, and there is no plan to add it. The approach works well for the first few edits and becomes a problem as they accumulate:
+
+- **Releases stop.** A conflict in one line of one file blocks the release of everything generated with it, including changes from people who have never seen that file.
+- **SDKs drift apart.** A method renamed in a patch to one language keeps its old name in all the others.
+- **Documentation becomes wrong.** Docs are generated from the description, which does not include the patch. They describe methods that no longer exist and leave out methods that do.
+- **Mistakes stay where they are.** A patch hides an error in the description from every other target that has it.
+- **Trust declines.** When generated and handwritten code share a file, a reviewer cannot tell which lines were checked by the generator and which need a test.
+
+A clear boundary can feel strict when you reach it, but you find out early. A patch lets you continue until the day it cannot be applied.
+
+## Dependencies
+
+Your project owns its `package.json`, or the equivalent in your language, and Forge does not edit it. If generated code starts to need a new runtime dependency, you have to act before it works again. Forge therefore treats adding a runtime dependency to generated code as a breaking change. The TypeScript SDK has none.
+
+## Related resources
+
+- For the options a generated client accepts, refer to [TypeScript SDK](/targets/typescript/).
+- To start a custom target, refer to [Get started with plugins](/plugins/get-started/).
+- To regenerate output on every change, refer to [Generate in CI](/guides/ci/).
+- To see where extending fits in the process, refer to [API lifecycle](/approach/lifecycle/).

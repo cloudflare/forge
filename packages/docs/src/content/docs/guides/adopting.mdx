@@ -63,6 +63,7 @@ Once your groups generate cleanly, enrich the document with optional metadata:
 
 - Add group descriptions with [`x-forge-commands`](/openapi/extensions/#x-forge-commands).
 - Add [`x-forge-require-confirmation`](/openapi/extensions/#x-forge-require-confirmation) on destructive or irreversible operations so Model Context Protocol (MCP) tools and CLIs warn callers.
+- Add a [`discriminator`](/openapi/overview/#standard-fields-that-matter) to each union, so that generated types can tell its members apart.
 - Give schemas human-readable names in `components.schemas` (for example, rename `zones_zone` to `Zone`), because Forge derives model names from schema keys.
 
 ## 6. Verify output in CI
@@ -91,3 +92,5 @@ Regenerate on every change in continuous integration (CI) and fail the build if 
 ## Next steps
 
 - To automate regeneration and drift checks in CI, refer to [Generate in CI](/guides/ci/).
+- To add your own code to the generated SDK, refer to [Custom code](/approach/custom-code/).
+- To prepare your API for versions, refer to [API versions](/approach/versions/#prepare-today).

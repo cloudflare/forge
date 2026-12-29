@@ -1,58 +1,78 @@
 ---
 title: About Forge
-description: Forge builds one checked API model and passes it to plugins, so every SDK, CLI, tool, and server it generates agrees on names and types.
+description: Forge turns API descriptions into the SDKs, CLIs, tools, and docs that people and agents use, and is being built to keep older clients working when an API changes.
 content_type: concept
 sidebar:
   order: 1
 ---
 
-Forge is an open-source, schema-first code generator built around one typed, language-neutral API model. It passes that model to **plugins** that write files, including SDKs, CLIs, Model Context Protocol (MCP) servers, and documentation.
+Forge is an open source toolchain that turns API descriptions into the SDKs, CLIs, Model Context Protocol (MCP) servers, documentation, and schemas that people and agents use to call an API.
 
-All aspects of Forge are completely free, open source, and licensed under Apache 2.0. Cloudflare uses it to generate its own API surfaces, starting with the [`cf` CLI](https://blog.cloudflare.com/cloudflare-cf-cli-launch/).
+Its goal is larger than generating those files: a team should be able to change its API as fast as it wants without breaking anyone who depends on it.
 
-## Why Forge is useful
+<Aside type="note" title="Today and planned">
+Forge is under active development. These docs describe how it works today, and say so wherever something is planned. A plan is not a promise, and the [Roadmap](/approach/roadmap/) explains how to read one. For what you can use now, refer to [What works today](#what-works-today).
+</Aside>
 
-Large APIs need multiple developer surfaces that stay in sync with every change: language SDKs, CLIs, MCP servers, and all with up-to-date reference documentation.  Most generators do this in a very "OpenAPI-centric" way, but Forge isn't like these run-of-the-mill OpenAPI SDK generators.  OpenAPI is definitely an important input, but so is AsyncAPI (WebSockets), Protobuf (gRPC), Cap'n Proto, and even custom inputs.
+## The problem Forge solves
 
-## Why Forge is different
+Every API now needs an SDK in several languages, a CLI, an MCP server for agents, and documentation that matches all of them. Code generators solved the first part of that problem: they turn a description of an API into code.
 
-Many of the tools in the ecosystem today pull tricks like keeping their code generator hidden behind an API and charging you for every generation run.  That means that if they happen to have downtime in the middle of a critical incident, you suddenly won't be able to generate _your own SDKs_.  It also means that even if you have a support contract, the ownership or product direction of that generator can suddenly shift, again leaving you unable to generate your own SDKs.
+The harder part is change. A generator that starts from the latest description knows nothing about the one before it, so it cannot tell that a field was renamed or that a response gained a new case. A breaking change therefore lands on your users, and teams respond by avoiding it. They keep a mistake for years, or leave a product marked beta because removing the label is a promise to stay compatible.
 
-Forge, being completely free, doesn't have any of these issues.  You're free to run it wherever you'd like, as often as you'd like.  You might be surprised how much this one project-level decision affects the code.  Other generators' business model may be largely derived from a margin on CI-time it takes to generate code, which leads to a perverse incentive to be _slow_, rather than fast.
+Agents raise the stakes on both sides. They write code faster than teams can coordinate, and they call APIs in greater numbers than people do. An API has to move quickly and stay dependable at the same time.
 
-In Cloudflare's case, we saw this clearly - we used other prominent SDK generators on the market and three of the top options took 17 minutes, 10 minutes, and 3 minutes respectively.  Forge, for the same OpenAPI spec, takes 400 _milliseconds_.
+## What makes Forge different
 
-Similarly, no other tool on the market has an open and pluggable architecture for both the inputs and the outputs.  Why would they?  It would completely undermine their business if you didn't depend on them to implement the features you require.  With Forge, you're in charge.  We provide wide support for many inputs and outputs, but if you want to make an OCaml target, you don't have to wait for the Forge team to do it.  You can do it now in private or in public - and you can write it in OCaml, too.
+Four choices shape everything in Forge.
 
-## Pluggable by design
+### Versions are the foundation
 
-The generators that ship with Forge are plugins like any other. The TypeScript SDK generator and the MCP tool generator implement the same `Plugin` interface as custom plugins and read the same model through the same API. Built-in targets have no private access to internal state.
+Forge is being built to start from an API's history. Each published version stays exactly as it was published, and Forge keeps a translation between each version and the next. A client written for an older version keeps working because its requests and responses are translated for it. When something cannot be carried over, the client is told. For details, refer to [API versions](/approach/versions/).
 
-You can write a plugin in two ways:
+Using versions is your choice. If you want to go straight from the OpenAPI document you have today to an SDK that matches it, run `forge generate` and you are done. That works now, and it will never require a version history.
 
-1. **WebAssembly component**: Write a plugin in any language that compiles to a WebAssembly component. For TypeScript and JavaScript, `forge-plugin build` handles bundling and compilation. Run the component with `--target wasm://plugin.wasm`.
-1. **Rust library**: Depend on Forge as a Rust crate and run your plugin inside your own binary.
+### Generated code stays generated
 
-## Input and output
+Generated files belong to Forge, and you can delete and rebuild them at any time. You never edit them, so there are no patch files to maintain and no merges to resolve. Your own code has its own place: options and hooks, files next to the generated ones, or a plugin. For details, refer to [Custom code](/approach/custom-code/).
 
-Forge currently reads OpenAPI 3.0, 3.1, and 3.2 as a single bundled YAML or JSON document. Bundle multi-file descriptions before passing them to Forge. Every supported version produces the same shared model, so plugins do not need version-specific logic.
+### Agents work from dependable parts
 
-Input readers stay separate from output generators so Forge can expand to additional formats and file layouts over time. For the current input boundary and planned direction, refer to [Input support](/start/input-support/).
+An agent does better work when it chooses and joins parts that are known to be correct than when it writes everything itself. Forge produces those parts, such as typed clients, tools, schemas, and plugins that run in a sandbox. For details, refer to [Agents](/approach/agents/).
 
-## Current capabilities
+### You run it yourself
 
-Forge is under active development for Cloudflare's own API surfaces, so expect the model and plugin interface to expand.
+Forge is free, licensed under Apache 2.0, and runs wherever you run it. You can generate your SDKs without a hosted service, so nobody else's outage, pricing, or change of direction can stop you.
 
-Today, Forge provides:
+It is also fast, because nothing about it depends on charging for time spent generating. For Cloudflare's own OpenAPI document, three widely used generators took 17 minutes, 10 minutes, and 3 minutes. Forge takes 400 milliseconds.
+
+The architecture is open at both ends. The generators that ship with Forge are plugins like any other: they implement the same `Plugin` interface as yours, read the same model through the same API, and have no private access to internal state. If you want an OCaml SDK, you can write that target yourself, in public or in private, and you can write it in OCaml.
+
+## How Forge works
+
+An API moves through up to five steps with Forge:
+
+1. **Write**: You describe your API. OpenAPI works today and stays supported.
+2. **Check**: Forge validates the description. If you publish versions, it also compares the description with the last one and works out how to translate between them.
+3. **Publish** (optional): An approved version is recorded and never changes.
+4. **Generate**: Forge passes one checked model to a plugin for each target.
+5. **Extend**: You add your own code next to the output, or write your own plugin.
+
+Validation, generation, and plugins work today. Comparing and publishing versions is planned. For the whole path, refer to [API lifecycle](/approach/lifecycle/).
+
+## What works today
+
+Forge already generates Cloudflare's own API surfaces, starting with the [`cf` CLI](https://blog.cloudflare.com/cloudflare-cf-cli-launch/). The following parts are available to everyone:
 
 - **Input**: One bundled OpenAPI 3.0, 3.1, or 3.2 document, in YAML or JSON. Refer to [Input support](/start/input-support/).
 - **Built-in targets**: An experimental TypeScript SDK (`ts`), a Cap'n Web server over that SDK (`capnweb`), and MCP server tools in TypeScript (`mcp`). All three are built-in plugins.
 - **Plugins**: Sandboxed WebAssembly components built against a published WebAssembly Interface Type (WIT) definition, first-class TypeScript libraries, and native Rust plugins.
-- **JavaScript library**: `parse` from `@cloudflare/forge` reads a supported document into the same model in your own process. Refer to [Read an API description in JavaScript](/guides/parse/).
+- **Documentation**: `parse` from `@cloudflare/forge` reads a supported document into the same model in your own process, so a documentation site can build its pages from it. Refer to [Documentation](/approach/documentation/) and [Read an API description in JavaScript](/guides/parse/).
 
 ## Related resources
 
-- To follow how an input becomes a model and output files, refer to [The pipeline](/concepts/pipeline/).
+- To follow an API from its description to generated output, refer to [API lifecycle](/approach/lifecycle/).
+- To see what we are working on and thinking about, refer to [Roadmap](/approach/roadmap/).
 - To check the formats and file layouts Forge accepts, refer to [Input support](/start/input-support/).
 - To install the CLI or build from source, refer to [Install Forge](/start/install/).
 - To generate a TypeScript SDK and MCP tools from a sample document, refer to [Get started](/start/get-started/).

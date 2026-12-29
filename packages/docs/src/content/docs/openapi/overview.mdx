@@ -6,7 +6,9 @@ sidebar:
   order: 1
 ---
 
-Forge reads OpenAPI **3.0, 3.1, and 3.2**, in **YAML** or **JSON**. Swagger 2.0 is not read.
+Forge reads OpenAPI **3.0, 3.1, and 3.2**, in **YAML** or **JSON**. Swagger 2.0 is not read. OpenAPI is
+how you describe an API to Forge today, and it stays supported for the long term. Other ways to
+[describe an API](/approach/descriptions/) are planned next to it.
 
 It needs very little: for each operation you want in an SDK, the group it is in and its name.
 Everything else is optional, and improves the output.
@@ -76,7 +78,9 @@ Forge reads standard OpenAPI too, and these make the largest difference to the o
 - **`readOnly`** keeps a field out of what a client sends, in the targets that honor it.
 - **`deprecated`** on operations, schemas, properties and parameters is carried into the model, for
   targets to mark.
-- **`discriminator`** on a union names the property that tells its members apart.
+- **`discriminator`** on a union names the property that tells its members apart. Add one to every
+  union you can: it makes the generated types easier to use, and
+  [translating between versions](/approach/versions/) will depend on it.
 
 ## What is not read
 
@@ -100,3 +104,4 @@ one and its fix.
 - [Extensions](/openapi/extensions/): every extension Forge reads.
 - [Troubleshooting OpenAPI documents](/openapi/errors/): each error, and its fix.
 - [Adopt Forge on an existing API](/guides/adopting/): a large document, a group at a time.
+- [API descriptions](/approach/descriptions/): where OpenAPI fits in the design of Forge.

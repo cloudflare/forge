@@ -17,6 +17,26 @@ const headingSearchWeight: HastPluginDefinition = {
   },
 };
 
+// Turns a `mermaid` code fence into the `<pre class="mermaid">` that `src/scripts/mermaid.ts` draws.
+const mermaidFence: HastPluginDefinition = {
+  name: 'forge:mermaid-fence',
+  element: {
+    filter: ['pre'],
+    visit(node, ctx) {
+      const [code] = node.children;
+      if (code?.type !== 'element' || code.tagName !== 'code') return;
+      const classes = code.properties.className;
+      if (!Array.isArray(classes) || !classes.includes('language-mermaid')) return;
+      return {
+        type: 'element',
+        tagName: 'pre',
+        properties: { className: ['mermaid'] },
+        children: [{ type: 'text', value: ctx.textContent(code) }],
+      };
+    },
+  },
+};
+
 const nimbusConfig = defineNimbusConfig({
   // The canonical origin: canonical URLs, absolute OG image URLs, robots.txt,
   // the sitemap and the links in /llms.txt. Set `DOCS_SITE_URL` for any build
@@ -24,7 +44,7 @@ const nimbusConfig = defineNimbusConfig({
   site: process.env.DOCS_SITE_URL || 'http://localhost:4321',
   title: 'Forge',
   description:
-    'A pluggable, schema-first code generator. Forge reads an OpenAPI document into one typed model and hands it to plugins that write SDKs, MCP tools, servers and docs.',
+    'Change your API as fast as you want without breaking the people who depend on it. Forge turns API descriptions into SDKs, CLIs, MCP servers and docs, with plugins you can write in any language.',
   locale: 'en',
   github: REPO,
   editPattern: `${REPO}/edit/main/packages/docs/{path}`,
@@ -34,6 +54,7 @@ const nimbusConfig = defineNimbusConfig({
   sidebar: {
     items: [
       { label: 'Start Here', autogenerate: { directory: 'start' } },
+      { label: 'The Forge Approach', autogenerate: { directory: 'approach' } },
       { label: 'Core Concepts', autogenerate: { directory: 'concepts' } },
       { label: 'Writing Plugins', autogenerate: { directory: 'plugins' } },
       { label: 'Targets', autogenerate: { directory: 'targets' } },
@@ -66,6 +87,10 @@ export default defineConfig({
     prefetchAll: true,
     defaultStrategy: 'hover',
   },
+  // Leaves `mermaid` fences unhighlighted, for `mermaidFence`.
+  markdown: {
+    syntaxHighlight: { type: 'shiki', excludeLangs: ['mermaid'] },
+  },
   integrations: [
     nimbus(nimbusConfig, {
       // Frontmatter has to validate for a page to render, and a broken
@@ -77,7 +102,7 @@ export default defineConfig({
       },
       markdown: {
         // Wide tables scroll instead of overflowing the measure.
-        hastPlugins: [tableScroll(), headingSearchWeight],
+        hastPlugins: [tableScroll(), headingSearchWeight, mermaidFence],
         features: { headingAttributes: true },
       },
     }),

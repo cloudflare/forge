@@ -6,6 +6,7 @@ import interLatin from "@fontsource-variable/inter/files/inter-latin-wght-normal
 import "../styles/globals.css";
 import "../styles/prose.css";
 import "../styles/forge.css";
+import "../styles/mermaid.css";
 import { ClientRouter } from "astro:transitions";
 import { config } from "virtual:nimbus/config";
 import {
@@ -169,6 +170,9 @@ const resolvedMarkdownUrl =
       import { codeCopy, headingAnchors } from "@cloudflare/nimbus-docs/client";
       codeCopy();
       headingAnchors();
+    </script>
+    <script>
+      import "../scripts/mermaid";
     </script>
   </body>
 </html>

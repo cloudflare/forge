@@ -105,6 +105,8 @@ A union contains at least two distinct members and at most one enum. Forge merge
 
 ### Discriminators
 
+A discriminator tags a union: it names the property that says which member a value is. Tag every union you can. Many languages cannot represent an untagged union cleanly, and the planned [translation between versions](/approach/versions/) depends on knowing which member a value is.
+
 When a union schema declares a `discriminator`, Forge attaches a `Discriminator` describing the tag property and its value mapping. The following table lists its members:
 
 | Member | Description |

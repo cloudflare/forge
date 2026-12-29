@@ -6,11 +6,15 @@ sidebar:
   order: 1
 ---
 
-Every Forge run follows the same four stages, regardless of the target. Understanding these stages shows what a plugin can rely on and where each kind of error originates.
+Every Forge run follows the same four stages, regardless of the target. Understanding these stages shows what a plugin can rely on and where each kind of error originates. This page describes one run of `forge generate`. For the larger path that an API takes, from its description to published versions and your own code, refer to [API lifecycle](/approach/lifecycle/).
 
-```text
-API input ──read──► Doc ──link──► Forge ──run──► files ──write──► --out
-                 (source-specific)  (the model)     (Plugin)
+The following diagram shows the four stages and what each one passes to the next:
+
+```mermaid
+flowchart LR
+  read(Read) -- document --> link(Link)
+  link -- model --> run(Run)
+  run -- files --> write(Write)
 ```
 
 The read and link stages are specific to the source format. The model, plugin, and write stages form a shared boundary that future input readers can target. For what Forge accepts today and its planned direction, refer to [Input support](/start/input-support/).
@@ -21,9 +25,9 @@ The read and link stages are specific to the source format. The model, plugin, a
 
 OpenAPI-to-OpenAPI transforms run as separate commands and functions upstream of that boundary:
 
-- [`forge normalize`](/reference/cli/#forge-normalize): Rewrites supported third-party extensions into native `x-forge-*` extensions.
+- [`forge normalize`](/reference/cli/#forge-normalize): Rewrites supported third-party extensions into native `x-forge-*` extensions, so nothing after this point depends on another tool's format.
 - [`forge openapi overlay`](/reference/cli/#forge-openapi-overlay): Applies OpenAPI Overlay documents to a specification.
-- **Future transforms**: Upcoming document transforms, such as bundling external `$ref` files into one document, follow the same composable pattern.
+- **Future transforms**: Any later transform, such as bundling external `$ref` files into one document, would follow the same composable pattern.
 
 In the CLI, transform commands print to standard output by default so you can pipe them into `forge generate --input -`:
 
@@ -80,7 +84,9 @@ A WebAssembly plugin runs in a fresh instance on a single thread, so no state ca
 
 Forge renders all file contents in parallel. Only after every file renders successfully does Forge create directories and write files. If rendering fails for any file, the output directory stays untouched. Disk writes also run in parallel, so an I/O failure such as a full disk can leave some files written.
 
-Writing is additive. Forge creates needed directories, overwrites existing files at matching paths, **skips files with empty content**, and leaves unrelated files untouched. Forge does not delete stale files. To regenerate cleanly from scratch, remove the output directory first.
+Forge creates needed directories, overwrites existing files at matching paths, and **skips files with empty content**. It leaves other files in place, including files from an earlier run that are no longer generated.
+
+Treat the output directory as belonging to Forge: keep your own files outside it, and remove it before each run so that stale files do not remain. For where your own code goes, refer to [Custom code](/approach/custom-code/).
 
 ## What a plugin can rely on
 

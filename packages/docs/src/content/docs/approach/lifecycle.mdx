@@ -1,0 +1,81 @@
+---
+title: API lifecycle
+description: "An API moves through up to five steps with Forge: write a description, check it, publish a version if you want one, generate SDKs, tools, and docs, and extend them with your own code."
+content_type: concept
+sidebar:
+  order: 1
+---
+
+An API that uses Forge moves through the same steps each time it changes. Each step hands the next one something it can rely on, which is what lets a team change an API often without checking every SDK, tool, and page by hand.
+
+The following diagram shows the steps. Publishing a version is optional, so you can go straight from Check to Generate:
+
+```mermaid
+flowchart LR
+  write(Write) --> check(Check)
+  check --> publish(Publish)
+  publish --> generate(Generate)
+  check -. without versions .-> generate
+  generate --> extend(Extend)
+```
+
+<Aside type="note" title="Status">
+Today, Forge covers writing in OpenAPI, validating a single document, generating, and extending. Comparing versions and publishing them are planned.
+</Aside>
+
+## Versions are optional
+
+You can use Forge without publishing versions. To turn the OpenAPI document you have now into an SDK that matches it, run one command:
+
+```sh
+forge generate --input openapi.yaml --target ts --out sdk
+```
+
+Forge checks the document and generates from it. It does not need an earlier version, a registry, or a lens. If this is all you want from Forge, you can stop here, and you will never have to adopt the rest.
+
+## Write
+
+You describe your API in a form that is comfortable to write and review. OpenAPI works today and will stay supported. A native form designed for people is planned for teams that want more than OpenAPI can express. The description lives in your repository, next to the code that implements it. For details, refer to [API descriptions](/approach/descriptions/).
+
+## Check
+
+Forge validates the description before it generates anything. Today, it checks one OpenAPI document and lists the broken references, unsupported features, and name collisions together, each with the operation or schema it belongs to.
+
+Planned checks go further. Forge will convert what you wrote into a strict form that it can reason about, and, if you publish versions, compare it with the last one and work out how to translate data between the two. It will ask you only for the parts it cannot work out. For details, refer to [API versions](/approach/versions/).
+
+One set of checks will decide whether an API can be published. A description that passes in a pull request will then also pass at release.
+
+## Publish
+
+Publishing is planned, and it is optional. An approved version goes into a registry and never changes. Every SDK, tool, and page can then name the exact version it was generated from, and any later version can be compared with it.
+
+Releases go through pull requests. A release tag exists before anything has checked it, whereas a pull request is checked and reviewed first. Teams nominate the versions they want to release, and release policy decides which of them become public.
+
+## Generate
+
+Forge builds one typed [model](/concepts/the-model/) from the checked description and passes it to a plugin for each target. Because every target reads the same model, a method has the same name and types in the SDK, the CLI, the MCP tools, and the documentation. [The pipeline](/concepts/pipeline/) describes this step in detail.
+
+The built-in targets are repeatable: the same description and the same version of Forge give the same files. You can therefore delete the output and rebuild it at any time.
+
+## Extend
+
+Generated output rarely covers everything you want to ship. You can configure it through options and hooks, add your own files next to it, or change it with a plugin. None of these touch generated files, so the next run cannot conflict with your work. For details, refer to [Custom code](/approach/custom-code/).
+
+## What each step gives you
+
+The following table lists what each step produces and what is available today:
+
+| Step | Produces | Available today |
+| --- | --- | --- |
+| Write | A description of the API | OpenAPI 3.0, 3.1, and 3.2 |
+| Check | A validated description, and translations if you publish versions | Validation of one document |
+| Publish (optional) | A version that never changes | Planned |
+| Generate | SDKs, tools, docs, and schemas | TypeScript SDK, Cap'n Web server, MCP tools, docs that [read the model](/approach/documentation/), and any plugin |
+| Extend | Your own code and commands | Client options, your own files, and plugins |
+
+## Related resources
+
+- To learn how older clients keep working, refer to [API versions](/approach/versions/).
+- To see what might come next for each step, refer to [Roadmap](/approach/roadmap/).
+- To follow one run of `forge generate`, refer to [The pipeline](/concepts/pipeline/).
+- To run Forge on a sample document, refer to [Get started](/start/get-started/).

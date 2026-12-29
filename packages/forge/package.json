@@ -1,7 +1,7 @@
 {
   "name": "@cloudflare/forge",
   "version": "0.5.1",
-  "description": "Generates SDKs from OpenAPI documents.",
+  "description": "Turns API descriptions into SDKs, docs, MCP tools and anything else a plugin can write.",
   "keywords": [
     "codegen",
     "openapi",

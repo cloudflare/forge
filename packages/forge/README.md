@@ -1,6 +1,9 @@
 # @cloudflare/forge
 
-Generates SDKs from OpenAPI documents.
+Turns API descriptions into SDKs, docs, MCP tools and anything else a plugin can
+write. It reads OpenAPI today, and going from a document to an SDK that matches
+it takes one command, with no versions to set up. To learn where Forge is going, read
+[API lifecycle](https://github.com/cloudflare/forge/blob/main/packages/docs/src/content/docs/approach/lifecycle.mdx).
 
 ```sh
 npm install --save-dev @cloudflare/forge

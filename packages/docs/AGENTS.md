@@ -42,7 +42,8 @@ src/
 ├── layouts/                 # BaseLayout (head, theme bootstrap), DocsLayout (three columns)
 ├── lib/                     # cn.ts and the starter's helpers
 ├── pages/                   # [...slug].astro, 404, llms.txt, robots.txt, og/ (_card.ts is the card's look)
-└── styles/                  # globals.css (tokens and shell), prose.css
+├── scripts/                 # mermaid.ts, which draws the diagrams
+└── styles/                  # globals.css (tokens and shell), prose.css, mermaid.css
 public/                      # favicon, _headers
 cloudflare.config.ts         # the Worker cf deploys: assets only
 ```
@@ -92,6 +93,25 @@ Rules:
   which errors, which order, which defaults. Read the Rust doc comments (`src/lib.rs`,
   `src/types.rs`, `src/method.rs`, `src/link.rs`) or run `forge` on a small document before writing
   one. Output shown on a page is real output.
+- **Say what is planned.** The pages also explain where Forge is going, mostly in
+  `src/content/docs/approach/`. Present tense describes what works today. Anything else is called
+  planned: say "will" or "planned" in the sentence. A page that explains a planned design opens with
+  `<Aside type="note" title="Status">`, which says which parts work now, and can then describe the
+  design in the present tense. When a planned part ships, update that note, `approach/roadmap.mdx`
+  and "What works today" in `start/about.mdx` in the same change. Leave undecided designs out.
+- **Never promise planned work.** Give no dates, and don't say that something is coming.
+  `approach/roadmap.mdx` explains this to readers: priorities shift, we stand by GA targets only, and
+  everything else is experimental and may never become GA.
+- **Versions are optional.** Wherever a page presents versions as part of how Forge works, say that
+  going straight from an OpenAPI document to an SDK that matches it works without them.
+- **Forge turns API descriptions into SDKs, CLIs, MCP servers and docs.** Use the plural, not "one
+  API description", and always include docs in a list of what Forge produces.
+- **Keep to one vocabulary.** People write the _authoring form_, and Forge checks the _normal form_.
+  Plugins read _the model_. Never call any of them an IR. A _lens_ translates data between two
+  versions, and a _lacuna_ records what it could not carry over. _Generated_ files belong to Forge.
+  _Scaffolding_ is created once and belongs to the user.
+- **Never tell readers to edit generated files.** Point them to options and hooks, to a file of
+  their own, or to a plugin, as `approach/custom-code.mdx` explains.
 - **Every internal link must resolve.** `nimbus/internal-link` is an error, so a broken link fails
   `pnpm build`, which lints the pages after building them. It does not check `#anchors`; check
   those against the built HTML.
@@ -102,6 +122,9 @@ Rules:
 - **Nimbus's components first.** Use what the starter and registry have (`Aside`, `CardGrid`,
   `LinkCard`, `Steps`, `Tabs`, `PackageManagers`, and the rest from `nimbus-docs add`). A site
   component needs a reason no Nimbus component meets, written in the README's table of changes.
+- **Diagrams are Mermaid.** Write a `mermaid` code fence, and don't draw with text characters. Keep a
+  left-to-right flowchart to about five boxes, because it shrinks to fit the column. Directory trees
+  stay in `text` fences.
 - **Commands are `<PackageManagers>`.** Never hard-code `npm install` or `npx`.
 - **Never use short flags.** Write `--save-dev`, not `-D`, and `--recursive`, not `-r`, in every
   command, for every tool and package manager. Documentation exists to teach people who don't

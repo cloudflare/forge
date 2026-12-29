@@ -1,12 +1,12 @@
 ---
 title: Input support
-description: Forge currently accepts bundled OpenAPI documents in YAML or JSON and is designed to support additional API description formats and file layouts.
+description: Forge reads bundled OpenAPI documents in YAML or JSON today. A native form, AsyncAPI, and descriptions split across files are planned, and OpenAPI stays supported.
 content_type: concept
 sidebar:
   order: 2
 ---
 
-Forge converts an API description into its shared [model](/concepts/the-model/). Input readers own that conversion. Targets and plugins consume the checked model instead of parsing source files directly.
+Forge converts an API description into its shared [model](/concepts/the-model/). Input readers own that conversion. Targets and plugins consume the checked model instead of parsing source files directly, so a new input format does not require new generators.
 
 ## Supported today
 
@@ -20,14 +20,23 @@ Each `forge generate` or `parse` call accepts one bundled OpenAPI 3.0, 3.1, or 3
 
 For the exact OpenAPI fields, extensions, and versions Forge reads, refer to [OpenAPI documents](/openapi/overview/).
 
-## Future input support
+## Planned inputs
 
-Forge is designed to grow toward AsyncAPI, other API description formats, and multi-file inputs. None of those inputs are supported yet. Adding them may require new readers and changes to the shared model. This section describes direction, not a compatibility promise.
+None of the following inputs work yet. Listing them here is not a promise to build them, as the [Roadmap](/approach/roadmap/) explains:
 
-Keeping readers separate from targets lets generators focus on groups, methods, models, and types. As input support expands, plugins continue to consume the checked model instead of implementing their own source parsers.
+- **AsyncAPI**: Events and message-based APIs, described next to HTTP operations and sharing the same object definitions.
+- **A native form**: A way to write API descriptions that is designed to be easy to read and review. It is optional. Refer to [API descriptions](/approach/descriptions/#write-openapi-or-a-native-form).
+- **Descriptions split across files**: Bundling as a step that runs before generation, like the other [document transforms](/concepts/pipeline/#prepared-input).
+- **Other formats**: Forge's readers are separate from its generators so that more formats can be added over time.
+
+OpenAPI stays supported for the long term. References to remote URLs will stay unsupported, because the content behind a URL can change after a version of your API is published.
+
+New inputs may extend the shared model. Plugins will continue to read the model instead of implementing their own parsers.
 
 ## Related resources
 
 - To trace where input reading ends and the shared model begins, refer to [The pipeline](/concepts/pipeline/).
 - To explore what every target and plugin receives, refer to [The model](/concepts/the-model/).
+- To learn how input formats fit into the design of Forge, refer to [API descriptions](/approach/descriptions/).
+- To see how new inputs fit with the rest of the work, refer to [Roadmap](/approach/roadmap/).
 - To convert, bundle, and adopt Forge incrementally on an existing API, refer to [Adopt Forge on an existing API](/guides/adopting/).

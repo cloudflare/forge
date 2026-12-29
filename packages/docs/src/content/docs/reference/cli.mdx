@@ -52,7 +52,7 @@ forge generate --input openapi.yaml --target wasm://plugin.wasm --out out
 
 ### Output behavior
 
-Forge writes files under `--out`, creating subdirectories as needed and overwriting files at matching paths. **Unrelated files in `--out` are left untouched**, so remove the directory first to regenerate from scratch. Files with empty content are not written. Nothing is written to disk if document validation, plugin execution, or file rendering fails.
+Forge writes files under `--out`, creating subdirectories as needed and overwriting files at matching paths. **Other files in `--out` are left in place**, including stale files from an earlier run. Use a directory that holds only generated files, and remove it before each run. For where your own files go, refer to [Custom code](/approach/custom-code/). Files with empty content are not written. Nothing is written to disk if document validation, plugin execution, or file rendering fails.
 
 When running a `wasm://` target, Forge compiles the WebAssembly component in parallel with reading the document.
 

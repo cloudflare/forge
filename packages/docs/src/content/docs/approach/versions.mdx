@@ -1,0 +1,92 @@
+---
+title: API versions
+description: Forge is being built around published API versions that never change and lenses that translate data between them, so older clients keep working when an API makes a breaking change.
+content_type: concept
+sidebar:
+  order: 2
+---
+
+API versions are the foundation of where Forge is going. An SDK generated from one document matches the API as it is today. Keeping that SDK working while the API changes takes the API's history as well. Forge is being built to keep that history and to use it, so that a breaking change becomes one more version instead of a migration for every client.
+
+<Aside type="note" title="Status">
+Versions, lenses, and the registry are planned. Today, Forge generates from one document at a time and does not compare documents. [Prepare today](#prepare-today) lists what you can do now.
+</Aside>
+
+## Versions are optional
+
+Versions are for teams that want older clients to keep working through breaking changes. Generating does not depend on them. If you want an SDK that matches your OpenAPI document as it is right now, run [`forge generate`](/reference/cli/#forge-generate) on that document. That works today without a published version, a registry, or a lens, and it will not start to require them.
+
+The rest of this page explains what you gain if you do publish versions.
+
+## Versions
+
+A version is a complete, published description of an API. Three rules apply to it:
+
+- **It never changes.** A published version is stored in a registry and stays as it was, so anything generated from it can be generated again.
+- **It has one place in a single line.** Each version follows the one before it, without branches. Changing an old version would mean reworking every translation after it.
+- **It never gains new capabilities.** Clients upgrade to get new features. Older versions keep doing what they did when they were published.
+
+## Lenses
+
+A **lens** is a function that converts data from the shape it has in one version to the shape it has in the next, and back again. Lenses run on real requests and responses, which is what keeps older clients working.
+
+Your service implements only its newest version. When a client written for an older version sends a request, the lenses upgrade the request before it reaches the service, and convert the response back on the way out:
+
+```mermaid
+sequenceDiagram
+  participant client as Client on 1.0
+  participant lens as Lens
+  participant service as Service on 2.0
+  client->>lens: Request in the 1.0 shape
+  lens->>service: Request in the 2.0 shape
+  service-->>lens: Response in the 2.0 shape
+  lens-->>client: Response in the 1.0 shape
+```
+
+For example, suppose version 1.0 of a pet store gives each pet one `tag`, and version 2.0 replaces it with a list of `tags`. That is a breaking change, because a client that reads `tag` no longer finds it. With a lens, both of these responses describe the same pet:
+
+```json title="Version 1.0"
+{ "id": "p1", "name": "Rex", "tag": "small" }
+```
+
+```json title="Version 2.0"
+{ "id": "p1", "name": "Rex", "tags": ["small"] }
+```
+
+A client on 1.0 keeps sending and receiving `tag`. A client on 2.0 uses `tags`. The service only knows about `tags`.
+
+Lenses between neighboring versions combine, so a client that is five versions behind needs no special handling.
+
+### Where lenses come from
+
+Forge compares a new description with the last published version and works out the lenses it can. It asks you to write the rest, such as which of two new fields replaces an old one. You review lenses in the same pull request as the change that needs them, while the reason for the change is still fresh.
+
+## Lacunas
+
+Some data has no place in an older version. If a pet in version 2.0 has two tags, version 1.0 can show only one of them. The lens records that gap as a **lacuna**, and the client is told that something is missing instead of receiving an incomplete answer that looks complete.
+
+An agent or a person reading that response can then decide whether the missing part matters, and upgrade if it does.
+
+## What versions make possible
+
+Once history is part of the description, several long-standing problems become smaller:
+
+- **Publishing early is safe.** Publishing something normally creates an immediate duty to keep it the way it is. With a lens, you can publish, learn, and change it.
+- **Upgrades have a reason.** Clients move to a newer version for a feature they want. Staying where they are does not break them.
+- **Targets can use history too.** A Terraform provider has to convert stored state when its schema changes. That conversion is the same problem a lens solves, so a target needs the API's versions as well as its latest description.
+
+## Prepare today
+
+You can adopt habits now that make versions easier to introduce later:
+
+- **Commit your API description.** Keep the document in the repository of the service it describes, and change both in one pull request. Comparing versions requires the earlier one.
+- **Tag your unions.** Give every union a `discriminator`, so each value says which case it is. Untagged unions are hard to translate, between versions and between languages. Refer to [OpenAPI documents](/openapi/overview/#standard-fields-that-matter).
+- **Review generated output.** [Generate in CI](/guides/ci/) shows how to make each pull request include the change to the SDK, which makes a breaking change visible before it merges.
+
+These versions belong to your API. Forge's own releases are numbered separately, and [RFC 0002](https://github.com/cloudflare/forge/blob/main/rfcs/0002-versioning-and-compatibility.md) describes what each one promises.
+
+## Related resources
+
+- To see where versions fit in the process, refer to [API lifecycle](/approach/lifecycle/).
+- To learn what Forge needs from a description, refer to [API descriptions](/approach/descriptions/).
+- To see how versions and lenses fit with the rest of the work, refer to [Roadmap](/approach/roadmap/).

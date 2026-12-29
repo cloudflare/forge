@@ -8,7 +8,7 @@ sidebar:
 
 A Forge plugin is a single function: Forge passes the checked [model](/concepts/the-model/) of an API, and the plugin returns the files to write. Forge parses and validates the input beforehand and writes the returned files afterward. The plugin interface receives the model rather than raw input files.
 
-Every built-in target is a plugin like any other. The TypeScript SDK generator, the Cap'n Web server generator, and the Model Context Protocol (MCP) tool generator implement the same `Plugin` trait and read the same model as custom plugins. Forge's test suite compiles the TypeScript target to WebAssembly and verifies that it emits identical output to the native build. If a built-in target is close to what you need, you can fork its source and customize it without modifying Forge itself.
+Every built-in target is a plugin like any other. The TypeScript SDK generator, the Cap'n Web server generator, and the Model Context Protocol (MCP) tool generator implement the same `Plugin` trait and read the same model as custom plugins. Forge's test suite compiles the TypeScript target to WebAssembly and verifies that it emits identical output to the native build. If a built-in target is close to what you need, you can fork its source and customize it without modifying Forge itself. For smaller changes, refer to [Custom code](/approach/custom-code/).
 
 ## Plugin authoring options
 
@@ -44,7 +44,7 @@ A plugin does not parse OpenAPI documents, resolve `$ref` pointers, determine wh
 
 Most plugins iterate over `forge.groups` to emit one set of files per [group](/concepts/groups-and-methods/), along with root-level files such as an entry point or `README.md`.
 
-A complete SDK generator can also emit package manifests, compiler configurations, continuous integration (CI) workflows, and other root files. Forge writes them the same way as generated source files.
+A plugin can also emit package manifests, compiler configurations, and other root files, but consider who changes each file next. Forge writes every returned file on every run, which overwrites any changes made since the last one. Files that a project edits after they are created, such as `package.json` or a continuous integration (CI) workflow, are scaffolding. Leave them out of the plugin's output and document what the project needs, until Forge can [create scaffolding once](/approach/custom-code/#who-owns-each-file).
 
 Because each model is [placed in exactly one group](/concepts/models/) (the deepest group shared by every method that uses it), emitting `group.models` alongside each group's methods guarantees every model is written once. The root group appears first in `forge.groups` and holds ungrouped methods along with models shared across multiple top-level groups.
 
