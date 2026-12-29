@@ -14,6 +14,7 @@ mod codec;
 mod index;
 mod models;
 mod operation;
+mod pagination;
 pub(crate) mod types;
 
 /// Generates a TypeScript SDK.
@@ -47,7 +48,7 @@ impl Plugin for Generator {
 fn group_files(group: Group<'_>) -> Result<Vec<File>, Err> {
     let models = models::models(group).map_err(|errs| errs.join("\n"))?;
     Ok(vec![
-        File::Ts(client::client(group)),
+        File::Ts(client::client(group).map_err(|errs| errs.join("\n"))?),
         File::Ts(models),
         File::Ts(index::index(group)),
     ])
@@ -111,11 +112,12 @@ fn request_options() -> Ident {
 
 /// The sources of the runtime library, by path in lib/src
 /// (specs/12-runtime-library.md).
-const RUNTIME: [(&str, &str); 5] = [
+const RUNTIME: [(&str, &str); 6] = [
     ("codec.ts", include_str!("ts/lib/src/codec.ts")),
     ("error.ts", include_str!("ts/lib/src/error.ts")),
     ("hooks/envelope.ts", include_str!("ts/lib/src/hooks/envelope.ts")),
     ("index.ts", include_str!("ts/lib/src/index.ts")),
+    ("pagination.ts", include_str!("ts/lib/src/pagination.ts")),
     ("transport.ts", include_str!("ts/lib/src/transport.ts")),
 ];
 

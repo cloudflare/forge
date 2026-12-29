@@ -28,6 +28,7 @@ const COMPATIBILITY: &str = r##"{
         "x-fern-sdk-method-name": "get",
         "x-fern-ignore": false,
         "x-fern-availability": "beta",
+        "x-fern-pagination": {"offset": "$request.page", "results": "$response.items"},
         "parameters": [
           {
             "name": "page",
@@ -220,6 +221,15 @@ fn normalized_compatibility_keys_are_read_by_forge() {
         .find(|method| *method.name() == Name::new("get"))
         .unwrap();
     assert_eq!(method.availability(), Some(Availability::Beta));
+    assert_eq!(
+        method
+            .extension("x-forge-pagination")
+            .unwrap()
+            .get("offset")
+            .unwrap()
+            .as_str(),
+        Some("$request.page")
+    );
 
     let Type::Object(request) = method.request().unwrap() else {
         panic!("the normalized parameter is not an object");
