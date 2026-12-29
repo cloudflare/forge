@@ -278,12 +278,20 @@ if (rows.length > 0 && !home) {
     const render = (matches: NavListRow[]) => {
       const shown = matches.slice(0, LIMIT);
       const ul = (fallback?.content.querySelector("ul")?.cloneNode(false) as HTMLUListElement | undefined) ?? document.createElement("ul");
-      for (const { method, path, title, url } of shown) {
+      for (const { method, path, title, url, ancestors } of shown) {
         const template = templates.get(method!.toUpperCase()) ?? fallback;
         const li = template!.content.querySelector("li")!.cloneNode(true) as HTMLLIElement;
         const a = li.querySelector("a")!;
         a.href = based(url);
-        a.querySelector("[data-slot=api-operation-name]")!.textContent = title;
+        const name = a.querySelector("[data-slot=api-operation-name]")!;
+        name.textContent = title;
+        if (ancestors) {
+          const section = document.createElement("div");
+          section.className = "order-first text-xs text-muted-foreground [overflow-wrap:anywhere]";
+          section.textContent = ancestors.join(" › ");
+          // The name sits in a row with the Deprecated badge, so the label goes after that row, inside the column the link lays out.
+          name.parentElement!.after(section);
+        }
         li.querySelector("code")!.textContent = path ?? "";
         ul.append(li);
       }
