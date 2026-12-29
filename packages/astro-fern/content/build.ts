@@ -702,7 +702,10 @@ export function buildDocsModelResult(
             const accessorPath = toSdkGroupPath(metadata.groupName, operationId);
             const parsedMethodName = sdkMethodNameSchema.safeParse(metadata.methodName);
             const methodName = parsedMethodName.success ? parsedMethodName.data : operationId;
-            const snippetInput = { op: toSnippetOp(docOp), accessorPath, methodName };
+            const security = (op.security ?? doc.security)?.map((requirement) => Object.keys(requirement));
+            const snippetOp = toSnippetOp(docOp);
+            if (security !== undefined) snippetOp.security = security;
+            const snippetInput = { op: snippetOp, accessorPath, methodName };
             docOp.snippets = opts.snippetSnapshotIds
               ? opts.snippetSnapshotIds.flatMap((snapshotId) =>
                   renderSnippets({ ...snippetInput, snapshotId }).map((snippet) => ({ ...snippet, snapshotId })),

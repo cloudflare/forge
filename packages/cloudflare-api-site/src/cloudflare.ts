@@ -231,22 +231,36 @@ function sampleBody(schema: SnippetParam): unknown {
   return Object.fromEntries(fields.map((field) => [field.name, field.example]));
 }
 
-/** Headers a curl sample already sends, or that the token it shows stands in for. */
-const SENT_HEADERS = new Set([
-  'authorization',
-  'content-type',
-  'x-auth-email',
-  'x-auth-key',
-  'x-auth-user-service-key',
-]);
+/** Authentication parameters covered by the selected credentials. */
+const AUTH_HEADERS = new Set(['authorization', 'x-auth-email', 'x-auth-key', 'x-auth-user-service-key']);
+
+function curlAuthHeaders(security: SnippetOperation['security']): string[] {
+  if (security?.length === 0 || security?.some((requirement) => requirement.length === 0)) return [];
+  const supportsToken = security?.some((requirement) => requirement.includes('api_token'));
+  const supportsGlobalKey = security?.some(
+    (requirement) => requirement.length === 2 && requirement.includes('api_email') && requirement.includes('api_key'),
+  );
+  if (!supportsToken && supportsGlobalKey) {
+    return ['-H "X-Auth-Email: $CLOUDFLARE_EMAIL"', '-H "X-Auth-Key: $CLOUDFLARE_API_KEY"'];
+  }
+  if (
+    !supportsToken &&
+    security?.some((requirement) => requirement.length === 1 && requirement[0] === 'user_service_key')
+  ) {
+    return ['-H "X-Auth-User-Service-Key: $CLOUDFLARE_USER_SERVICE_KEY"'];
+  }
+  return ['-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"'];
+}
 
 const renderCurl: SnippetRenderer = ({ op }) => {
   const url = `${CLOUDFLARE_API_BASE}${interpolatePath(op.path)}`;
   const verb = op.method.toUpperCase();
   const head = verb === 'GET' ? `curl ${url}` : `curl -X ${verb} ${url}`;
-  const args = [head, '-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"'];
+  const authHeaders = curlAuthHeaders(op.security);
+  const args = [head, ...authHeaders];
   for (const param of op.headerParams ?? []) {
-    if (param.required && !SENT_HEADERS.has(param.name.toLowerCase())) {
+    const name = param.name.toLowerCase();
+    if (param.required && name !== 'content-type' && !(authHeaders.length && AUTH_HEADERS.has(name))) {
       args.push(`-H "${param.name}: $${toEnvVar(param.name)}"`);
     }
   }
