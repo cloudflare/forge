@@ -438,6 +438,42 @@ test('curl samples use the operation security override and inherit token support
   assert.ok(curl('/zones').includes('-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN"'));
 });
 
+test('curl samples inherit Global API key security and respect explicit overrides', () => {
+  const header = (name: string) => ({ in: 'header', name, required: true, schema: { type: 'string' } });
+  const route = (name: string, options = {}) => ({ get: operation(name + '.list', [name], 'list', options) });
+  const { document } = prepare({
+    ...spec,
+    security: [{ api_email: [], api_key: [] }],
+    paths: {
+      '/inherited': route('inherited'),
+      '/public': route('public', { security: [] }),
+      '/custom': route('custom', {
+        security: [{}, { api_token: [] }],
+        parameters: [header('Authorization'), header('X-Auth-Key'), header('Content-Type')],
+      }),
+      '/service': route('service', {
+        security: [{ user_service_key: [] }],
+        parameters: [header('X-Auth-User-Service-Key')],
+      }),
+    },
+  });
+  const paths = document.paths as Record<string, { get: { 'x-codeSamples': { lang: string; source: string }[] } }>;
+  const curl = (path: string) => {
+    const source = paths[path]?.get['x-codeSamples'].find((sample) => sample.lang === 'curl')?.source;
+    assert.ok(source);
+    return source;
+  };
+  assert.match(curl('/inherited'), /X-Auth-Email:/);
+  assert.match(curl('/inherited'), /X-Auth-Key:/);
+  assert.doesNotMatch(curl('/public'), /-H /);
+  assert.ok(curl('/custom').includes('Authorization: $AUTHORIZATION'));
+  assert.ok(curl('/custom').includes('X-Auth-Key: $X_AUTH_KEY'));
+  assert.doesNotMatch(curl('/custom'), /Content-Type|Bearer/);
+  const service = curl('/service');
+  assert.ok(service.includes('X-Auth-User-Service-Key: $CLOUDFLARE_USER_SERVICE_KEY'));
+  assert.equal(service.match(/-H /g)?.length, 1);
+});
+
 test('the SDK samples are the Stainless snippets of their operation, and an SDK without one is left out', () => {
   const { document } = prepare(
     spec,
