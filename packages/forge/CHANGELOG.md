@@ -5,6 +5,26 @@ Notable changes to `cloudflare-forge` (the Rust crate) and
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Pre-1.0,
 a breaking change bumps the minor and a non-breaking change bumps the patch.
 
+## [Unreleased]
+
+### Added
+
+- `Field::is_write_only()` in Rust and `writeOnly` in JavaScript read
+  `writeOnly` on a property's schema, the schema its `$ref` points to, and its
+  `allOf` members, as `readOnly` is read. Forge keeps a write-only field,
+  required or not, in the shared model.
+
+### Fixed
+
+- The MCP target leaves write-only fields out of its output schemas and
+  response schemas, including their `required` entries, so a response that
+  omits them passes the schema. Tool arguments keep them.
+
+### Changed
+
+- **Breaking:** the WIT is `forge:plugin@0.7.0`. `field-info` has a
+  `write-only` field. Rebuild WebAssembly plugins against the new WIT.
+
 ## [0.5.1] - 2026-12-18
 
 ### Added

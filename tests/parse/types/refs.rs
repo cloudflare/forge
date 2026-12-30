@@ -586,6 +586,87 @@ fn all_of_that_leads_back_to_itself_is_not_read_only() {
 }
 
 #[test]
+fn property_that_is_a_ref_is_write_only_when_its_schema_is() {
+    let forge = parse(&responding_with_schemas(
+        r##"{"type": "object", "properties": {"password": {"$ref": "#/components/schemas/Password"}}}"##,
+        r#"{"Password": {"type": "string", "writeOnly": true}}"#,
+    ));
+
+    assert!(field(object(response_type(&forge, "a.get")), "password").is_write_only());
+}
+
+#[test]
+fn property_write_only_follows_a_chain_of_refs_and_all_of_members() {
+    let forge = parse(&responding_with_schemas(
+        r##"{"type": "object", "properties": {"password": {"$ref": "#/components/schemas/Password"}}}"##,
+        r##"{
+          "Password": {"allOf": [{"$ref": "#/components/schemas/Secret"}]},
+          "Secret": {"type": "string", "writeOnly": true}
+        }"##,
+    ));
+
+    assert!(field(object(response_type(&forge, "a.get")), "password").is_write_only());
+}
+
+#[test]
+fn write_only_next_to_a_property_ref_counts_in_3_1() {
+    let forge = parse(&responding_with_schemas_3_1(
+        r##"{"type": "object", "properties": {"password": {"$ref": "#/components/schemas/Password", "writeOnly": true}}}"##,
+        r#"{"Password": {"type": "string"}}"#,
+    ));
+
+    assert!(field(object(response_type(&forge, "a.get")), "password").is_write_only());
+}
+
+#[test]
+fn write_only_next_to_a_property_ref_is_ignored_in_3_0() {
+    let forge = parse(&responding_with_schemas(
+        r##"{"type": "object", "properties": {"password": {"$ref": "#/components/schemas/Password", "writeOnly": true}}}"##,
+        r#"{"Password": {"type": "string"}}"#,
+    ));
+
+    assert!(!field(object(response_type(&forge, "a.get")), "password").is_write_only());
+}
+
+#[test]
+fn write_only_false_next_to_a_ref_does_not_undo_its_schemas_in_3_1() {
+    let forge = parse(&responding_with_schemas_3_1(
+        r##"{"type": "object", "properties": {"password": {"$ref": "#/components/schemas/Password", "writeOnly": false}}}"##,
+        r#"{"Password": {"type": "string", "writeOnly": true}}"#,
+    ));
+
+    assert!(field(object(response_type(&forge, "a.get")), "password").is_write_only());
+}
+
+#[test]
+fn write_only_in_an_all_of_member_counts() {
+    let forge = parse(&responding_with_schemas(
+        r##"{"type": "object", "properties": {"password": {"allOf": [{"$ref": "#/components/schemas/Password"}, {"writeOnly": true}]}}}"##,
+        r#"{"Password": {"type": "string"}}"#,
+    ));
+
+    assert!(field(object(response_type(&forge, "a.get")), "password").is_write_only());
+}
+
+#[test]
+fn write_only_in_an_any_of_or_one_of_member_does_not_count() {
+    let forge = parse(&responding_with_schemas(
+        r##"{
+          "type": "object",
+          "properties": {
+            "a": {"anyOf": [{"$ref": "#/components/schemas/Password"}, {"type": "string", "writeOnly": true}]},
+            "b": {"oneOf": [{"$ref": "#/components/schemas/Password"}, {"type": "integer", "writeOnly": true}]}
+          }
+        }"##,
+        r#"{"Password": {"type": "string"}}"#,
+    ));
+
+    let ty = object(response_type(&forge, "a.get"));
+    assert!(!field(ty, "a").is_write_only());
+    assert!(!field(ty, "b").is_write_only());
+}
+
+#[test]
 fn sensitive_in_an_all_of_member_counts() {
     let forge = parse(&responding_with_schemas(
         r##"{

@@ -273,6 +273,8 @@ pub struct FieldInfo {
     pub deprecated: bool,
     #[cfg_attr(feature = "wasm", component(name = "read-only"))]
     pub read_only: bool,
+    #[cfg_attr(feature = "wasm", component(name = "write-only"))]
+    pub write_only: bool,
     pub sensitive: bool,
     pub default: Option<Json>,
     pub extensions: Vec<(String, Json)>,
@@ -493,6 +495,7 @@ fn type_info(forge: &CoreForge, data: &TypeData) -> TypeInfo {
                     description: s(field.description),
                     deprecated: field.deprecated,
                     read_only: field.read_only,
+                    write_only: field.write_only,
                     sensitive: field.sensitive,
                     default: field.default.map(|id| json(&forge.defaults[id.index()])),
                     extensions: extensions(forge, field.extensions),

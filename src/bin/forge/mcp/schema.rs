@@ -8,9 +8,10 @@
 //!
 //! Arguments and responses are built separately, since a model differs
 //! between them: arguments describe what a client sends, so read-only fields
-//! are left out; responses describe what the API returns, so they keep them.
-//! Response schemas carry no descriptions or defaults, since they are for
-//! checking responses rather than showing to a model.
+//! are left out; responses describe what the API returns, so write-only fields
+//! are left out and read-only ones kept. Response schemas carry no descriptions
+//! or defaults, since they are for checking responses rather than showing to a
+//! model.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
@@ -173,9 +174,13 @@ impl Schemas {
 }
 
 /// Reports whether a schema of `direction` has `field`: arguments leave out
-/// read-only fields, since a client doesn't send them.
+/// read-only fields, since a client doesn't send them, and responses leave out
+/// write-only fields, since the API doesn't return them.
 fn kept(field: Field<'_>, direction: Direction) -> bool {
-    direction == Direction::Output || !field.is_read_only()
+    match direction {
+        Direction::Input => !field.is_read_only(),
+        Direction::Output => !field.is_write_only(),
+    }
 }
 
 /// Adds to `out` each model that a schema of `t` in `direction` refers to,

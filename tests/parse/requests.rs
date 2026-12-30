@@ -1,7 +1,7 @@
 use forge::{Json, Location, Name, Number, Scalar, Type};
 
 use crate::common::{
-    field, field_names, intersection, kind, kinds, method, model_of, object, parse, parse_err, scalar,
+    field, field_names, intersection, kind, kinds, method, model_of, object, parse, parse_err, response_type, scalar,
 };
 
 #[test]
@@ -542,7 +542,7 @@ fn param_ref_without_a_description_has_the_params() {
 }
 
 #[test]
-fn param_field_is_never_read_only() {
+fn param_field_is_never_read_only_or_write_only() {
     let forge = parse(
         r##"{
           "openapi": "3.1.0",
@@ -557,12 +557,12 @@ fn param_field_is_never_read_only() {
                     "name": "id",
                     "in": "path",
                     "required": true,
-                    "schema": {"type": "string", "readOnly": true}
+                    "schema": {"type": "string", "readOnly": true, "writeOnly": true}
                   },
                   {
                     "name": "since",
                     "in": "query",
-                    "schema": {"$ref": "#/components/schemas/Since", "readOnly": true}
+                    "schema": {"$ref": "#/components/schemas/Since", "readOnly": true, "writeOnly": true}
                   },
                   {"name": "page", "in": "query", "schema": {"$ref": "#/components/schemas/Page"}}
                 ],
@@ -573,7 +573,7 @@ fn param_field_is_never_read_only() {
           "components": {
             "schemas": {
               "Since": {"type": "string"},
-              "Page": {"type": "integer", "readOnly": true}
+              "Page": {"type": "integer", "readOnly": true, "writeOnly": true}
             }
           }
         }"##,
@@ -582,11 +582,12 @@ fn param_field_is_never_read_only() {
     let params = object(method(&forge, "a.get").request().unwrap());
     for name in ["id", "since", "page"] {
         assert!(!field(params, name).is_read_only(), "{name}");
+        assert!(!field(params, name).is_write_only(), "{name}");
     }
 }
 
 #[test]
-fn query_string_property_is_never_read_only() {
+fn query_string_property_is_never_read_only_or_write_only() {
     let forge = parse(
         r#"{
           "openapi": "3.2.0",
@@ -602,7 +603,7 @@ fn query_string_property_is_never_read_only() {
                     "in": "querystring",
                     "content": {"application/x-www-form-urlencoded": {"schema": {
                       "type": "object",
-                      "properties": {"status": {"type": "string", "readOnly": true, "x-forge-sensitive": true}}
+                      "properties": {"status": {"type": "string", "readOnly": true, "writeOnly": true, "x-forge-sensitive": true}}
                     }}}
                   }
                 ],
@@ -615,6 +616,7 @@ fn query_string_property_is_never_read_only() {
 
     let status = field(object(method(&forge, "a.list").request().unwrap()), "status");
     assert!(!status.is_read_only());
+    assert!(!status.is_write_only());
     assert!(status.is_sensitive());
 }
 
@@ -1101,7 +1103,7 @@ fn array_body_is_the_last_field_of_the_params() {
 }
 
 #[test]
-fn body_field_is_neither_read_only_nor_sensitive() {
+fn body_field_is_neither_read_only_nor_write_only_nor_sensitive() {
     let forge = parse(
         r#"{
           "openapi": "3.0.3",
@@ -1118,6 +1120,7 @@ fn body_field_is_neither_read_only_nor_sensitive() {
                   "type": "array",
                   "items": {"type": "string"},
                   "readOnly": true,
+                  "writeOnly": true,
                   "x-forge-sensitive": true
                 }}}},
                 "responses": {"204": {"description": "ok"}}
@@ -1129,6 +1132,7 @@ fn body_field_is_neither_read_only_nor_sensitive() {
 
     let body = field(object(method(&forge, "a.update").request().unwrap()), "body");
     assert!(!body.is_read_only());
+    assert!(!body.is_write_only());
     assert!(!body.is_sensitive());
 }
 
@@ -1166,6 +1170,51 @@ fn read_only_field_of_a_body_model_is_kept() {
     assert_eq!(field_names(pet), ["id", "name"]);
     assert!(field(pet, "id").is_read_only());
     assert!(!field(pet, "name").is_read_only());
+}
+
+#[test]
+fn required_write_only_field_of_a_body_model_is_kept() {
+    let forge = parse(
+        r##"{
+          "openapi": "3.0.3",
+          "info": {"title": "t", "version": "1"},
+          "paths": {
+            "/a": {
+              "post": {
+                "x-forge-group-name": "a",
+                "x-forge-method-name": "create",
+                "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Database"}}}},
+                "responses": {"200": {
+                  "description": "ok",
+                  "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Database"}}}
+                }}
+              }
+            }
+          },
+          "components": {
+            "schemas": {
+              "Database": {
+                "type": "object",
+                "required": ["host", "password"],
+                "properties": {
+                  "host": {"type": "string"},
+                  "password": {"type": "string", "writeOnly": true}
+                }
+              }
+            }
+          }
+        }"##,
+    );
+
+    let request = model_of(method(&forge, "a.create").request().unwrap());
+    let response = model_of(response_type(&forge, "a.create"));
+    assert_eq!(request, response);
+    let database = object(request.ty());
+    assert_eq!(field_names(database), ["host", "password"]);
+    let password = field(database, "password");
+    assert!(password.is_write_only());
+    assert!(password.is_required());
+    assert!(!field(database, "host").is_write_only());
 }
 
 #[test]
