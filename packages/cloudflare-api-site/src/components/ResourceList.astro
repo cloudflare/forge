@@ -1,117 +1,76 @@
 ---
 /**
- * A section page's resources: rows divided by hairlines, each the resource's
- * name and how many endpoints it holds. Hover fills the row and the hairlines
- * either side step aside (on devices that hover, so a tap leaves nothing
- * behind); keyboard focus draws an inset ring.
+ * A section page's resources, each with its endpoints. A resource's own
+ * resources follow it under one rule with theirs, and the level below those is
+ * named as links.
  */
 import { withBase } from '@cloudflare/nimbus-docs/runtime';
-import type { ApiRef } from '@cloudflare/nimbus-docs/api';
-import { endpointCount } from '@/forge-pages';
+import type { ApiIndexSection, ApiRef, ApiSectionPage } from '@cloudflare/nimbus-docs/api';
+import ApiOperationList from '@/components/ui/api-layout/ApiOperationList.astro';
+import { apiIndex } from '@/api-index';
 
 interface Props {
-  sections: ApiRef[];
+  page: ApiSectionPage;
+  version?: string | null;
 }
 
-const { sections } = Astro.props;
+const { page, version = null } = Astro.props;
+const index = await apiIndex(Astro, page.collection, version);
+const resources = (page.sections ?? []).map((ref) => ({ ref, section: index.get(ref.href) }));
+const total = (section: ApiIndexSection): number =>
+  section.operations.length + section.sections.reduce((sum, child) => sum + total(child), 0);
 const plural = (n: number, one: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : `${one}s`}`;
+const href = (ref: ApiRef) => withBase(ref.href, import.meta.env.BASE_URL);
 ---
 
-<section>
-  <h2 class="fl-title mb-3 flex items-baseline justify-between gap-4">
-    Resources
-    <span class="text-xs font-normal text-muted-foreground">{plural(sections.length, 'resource')}</span>
-  </h2>
-  <ul class="resource-list">
-    {
-      sections.map((s) => {
-        const count = endpointCount(s.href);
-        return (
-          <li>
-            <a href={withBase(s.href, import.meta.env.BASE_URL)}>
-              <span class="resource-label">{s.label}</span>
-              {count !== undefined && (
-                <span class="resource-count">
-                  {count.toLocaleString('en-US')}
-                  <span class="sr-only">{count === 1 ? ' endpoint' : ' endpoints'}</span>
-                </span>
-              )}
+{
+  resources.length > 0 && (
+    <section class="flex flex-col gap-8">
+      <h2 class="fl-title -mb-5 flex items-baseline justify-between gap-4">
+        Resources
+        <span class="text-xs font-normal text-muted-foreground">{plural(resources.length, 'resource')}</span>
+      </h2>
+      {resources.map(({ ref, section }) => (
+        <div>
+          <h3 class="mb-1 flex items-baseline justify-between gap-4 text-base font-semibold">
+            <a href={href(ref)} class="text-foreground no-underline underline-offset-4 hover:underline">
+              {ref.label}
             </a>
-          </li>
-        );
-      })
-    }
-  </ul>
-</section>
-
-<style>
-  .resource-list {
-    margin: 0 -0.75rem;
-    padding: 0;
-    list-style: none;
-  }
-
-  li {
-    position: relative;
-  }
-
-  li + li::before {
-    position: absolute;
-    inset: 0 0.75rem auto;
-    border-top: 1px solid var(--nb-border);
-    content: '';
-  }
-
-  a {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    min-height: 2.75rem;
-    padding: 0 0.75rem;
-    border-radius: 0.5rem;
-    color: var(--nb-foreground);
-    text-decoration: none;
-    -webkit-tap-highlight-color: transparent;
-    transition: background-color 120ms ease-out;
-  }
-
-  @media (hover: hover) {
-    a:hover {
-      background: var(--nb-accent);
-    }
-
-    li:hover::before,
-    li:hover + li::before {
-      opacity: 0;
-    }
-  }
-
-  a:focus-visible {
-    outline: none;
-    box-shadow: inset 0 0 0 2px var(--nb-ring);
-  }
-
-  /* The hairlines either side of a hovered or focused row step aside. */
-  li:has(:focus-visible)::before,
-  li:has(:focus-visible) + li::before {
-    opacity: 0;
-  }
-
-  .resource-label {
-    min-width: 0;
-    overflow: hidden;
-    font-size: 0.9375rem;
-    font-weight: 500;
-    line-height: 1.5rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .resource-count {
-    flex: none;
-    color: var(--nb-muted-foreground);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-  }
-</style>
+            {section && <span class="text-xs font-normal text-muted-foreground">{plural(total(section), 'endpoint')}</span>}
+          </h3>
+          {section && section.operations.length > 0 && <ApiOperationList operations={section.operations} />}
+          {section && section.sections.length > 0 && (
+            <div class="ms-1 mt-3 flex flex-col gap-4 border-s border-border ps-4">
+              {section.sections.map((child) => (
+                <div>
+                  <h4 class="mb-0 flex items-baseline justify-between gap-4 text-sm font-semibold">
+                    <a href={href(child.ref)} class="text-foreground no-underline underline-offset-4 hover:underline">
+                      {child.ref.label}
+                    </a>
+                    <span class="text-xs font-normal text-muted-foreground">{plural(total(child), 'endpoint')}</span>
+                  </h4>
+                  {child.operations.length > 0 && <ApiOperationList operations={child.operations} />}
+                  {child.sections.length > 0 && (
+                    <p class="m-0 mt-1 text-sm text-muted-foreground">
+                      Also:{' '}
+                      {child.sections.map((grandchild, i) => (
+                        <>
+                          {i > 0 && ', '}
+                          <a href={href(grandchild.ref)} class="text-muted-foreground underline underline-offset-4 hover:text-foreground">
+                            {grandchild.ref.label}
+                          </a>{' '}
+                          ({total(grandchild)}
+                          <span class="sr-only"> {total(grandchild) === 1 ? 'endpoint' : 'endpoints'}</span>)
+                        </>
+                      ))}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+    </section>
+  )
+}

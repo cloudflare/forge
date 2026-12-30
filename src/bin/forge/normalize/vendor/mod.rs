@@ -1,4 +1,4 @@
-//! Compatibility-source adapters for [`super::json::normalize`].
+//! Compatibility-source adapters for [`super::document::normalize`].
 //!
 //! A [`Source`] names the normalizers that apply to operations, parameters,
 //! and schemas. A key is listed only at the OpenAPI object kind where Forge

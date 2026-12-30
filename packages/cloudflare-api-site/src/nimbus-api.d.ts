@@ -5,5 +5,6 @@ declare module '@cloudflare/nimbus-docs/types' {
     'x-fern-availability': string | { status: string; message?: string };
     'x-forge-require-confirmation': string;
     'x-cloudflare-terraform': TerraformOperationData;
+    'x-api-token-group': string[];
   }
 }

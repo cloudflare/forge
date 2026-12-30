@@ -29,6 +29,7 @@ const product = command && commandProduct(command);
       href={product ? `/${product.slug}/` : '/'}
       markdownUrl={markdownUrl}
       ogCard={commandCard(commandTitle(command), command)}
+      cli
     >
       <CommandLine slot="request" command={command.command} tail={command.usage.slice(command.command.length).trim()} label="Copy command" />
       <CommandReference command={command} />

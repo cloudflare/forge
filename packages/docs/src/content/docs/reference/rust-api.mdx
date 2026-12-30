@@ -33,12 +33,20 @@ The following table lists the Cargo features provided by `cloudflare-forge`:
 
 ## Read a document
 
-`Forge` implements `serde::Deserialize` for supported JSON OpenAPI inputs. Linking runs during deserialization, returning all errors one per line if validation fails. For accepted formats, refer to [Input support](/start/input-support/).
+`Forge` implements `serde::Deserialize`, so it reads a supported OpenAPI document in any Serde format. Linking runs during deserialization, returning all errors one per line if validation fails. For accepted formats, refer to [Input support](/start/input-support/).
 
 Deserialize a document into `Forge` with `serde_json`:
 
 ```rust
 let forge: forge::Forge = serde_json::from_slice(&bytes)?;
+```
+
+`Syntax` reads YAML or JSON the way the `forge` command does. `Syntax::of` says which syntax a document is in: JSON if it starts with `{` or `[`, and YAML if not. `read` reads it, and an error says the line and column:
+
+```rust
+use forge::{Forge, Syntax};
+
+let forge: Forge = Syntax::of(&bytes).read(&bytes)?;
 ```
 
 ## The model

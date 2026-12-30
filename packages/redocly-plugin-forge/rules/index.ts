@@ -18,6 +18,7 @@ import { validAliases } from './valid-aliases.ts';
 import { validAvailability } from './valid-availability.ts';
 import { validGroupName } from './valid-group-name.ts';
 import { validIdentifiers } from './valid-identifiers.ts';
+import { validSchemaDefaultFormats } from './valid-schema-default-formats.ts';
 import { validSchemaDefaults } from './valid-schema-defaults.ts';
 
 export const ruleDefinitions: RuleDefinition[] = [
@@ -40,5 +41,6 @@ export const ruleDefinitions: RuleDefinition[] = [
   validAvailability,
   validGroupName,
   validIdentifiers,
+  validSchemaDefaultFormats,
   validSchemaDefaults,
 ].sort((left, right) => left.name.localeCompare(right.name));

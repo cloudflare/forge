@@ -1,0 +1,17 @@
+openapi: 3.1.0
+info: { title: Example, version: '1' }
+paths: {}
+components:
+  schemas:
+    Absolute: { type: string, format: date-time, default: '2025-02-28T10:00:00Z' }
+    Offset: { type: string, format: date-time, default: '2025-02-28T10:00:00+01:00' }
+    Absent: { type: string, format: date-time }
+    Missing: { type: string, default: anything }
+    Custom: { type: string, format: custom, default: anything }
+    Nullable: { type: [string, 'null'], format: email, default: null }
+    WrongType: { type: integer, format: email, default: invalid }
+    Fraction: { type: integer, format: int32, default: 1.5 }
+    Int32: { type: integer, format: int32, default: 42 }
+    Regex: { type: string, format: regex, default: '[' }
+    InheritedName: { type: string, format: constructor, default: anything }
+    Int64BeyondSignedRange: { type: integer, format: int64, default: 100000000000000000000 }

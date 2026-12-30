@@ -220,12 +220,17 @@ test("the home's later parts keep the page header, without the hero or the home'
   await expect(page.locator('main > [aria-hidden="true"]')).toHaveCount(0);
 });
 
-test('a product with commands lists its Developer Tooling group', async ({ page }) => {
+test('a product with commands lists its CLI commands after its resources', async ({ page }) => {
   await page.goto('/api/d1/');
   const group = page
-    .locator('details[data-nb-nav-group="tags.d1"] > ul > li > details')
-    .filter({ has: page.locator('summary', { hasText: 'Developer Tooling' }) });
+    .locator('details[data-nb-nav-group="tags.d1"] > ul > li:last-child > details')
+    .filter({ has: page.locator('summary', { hasText: 'CLI commands' }) });
   await expect(group.locator('a[href^="/api/tooling/d1/"]').first()).toBeAttached();
+  await page.goto('/api/');
+  const d1 = page.locator('details[data-nb-nav-group="tags.d1"]');
+  await expect(d1.locator('> ul > li')).toHaveCount(1);
+  await d1.locator('> summary').click();
+  await expect(d1.locator('> ul > li:last-child > details > summary')).toHaveText('CLI commands');
 });
 
 test('operation page renders the operation, its samples, its response example, with no version switcher', async ({
@@ -245,6 +250,37 @@ test('operation page renders the operation, its samples, its response example, w
   await expect(page.locator('header [data-slot="version-switcher"]')).toHaveCount(0);
   const groupRow = page.locator('[data-nb-api-nav] details > summary').first();
   expect(await groupRow.evaluate((el) => getComputedStyle(el).listStyleType)).toBe('none');
+});
+
+test('the pinned code rail stops above previous/next', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(operation);
+  const card = page.locator('[data-nb-api-coderail]');
+  const bar = page.locator('main [data-slot="pagination-bar"]');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect(bar).toBeInViewport();
+  const rail = (await card.boundingBox())!;
+  expect(rail.y + rail.height).toBeLessThanOrEqual((await bar.boundingBox())!.y);
+});
+
+test('the API token lists its permissions, folded after eight, and the Markdown keeps them all', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/api/workers/methods/list/');
+  await expect(page.locator('.nb-md-intro')).not.toContainText('Accepted token permissions');
+  const summary = page.locator('main summary', { hasText: /^\+\d+ more permissions$/ });
+  const more = summary.locator('..');
+  await expect(page.locator('main').getByText(/^Token permissions · any one of \d+$/)).toBeVisible();
+  const folded = more.locator('li').last();
+  await expect(folded).toBeHidden();
+  await summary.click();
+  await expect(folded).toBeVisible();
+  await expect(summary).toBeFocused();
+  const name = (await folded.innerText()).replace(/^\W+/, '');
+  const markdown = await (await request.get('/api/workers/methods/list/index.md')).text();
+  expect(markdown).toMatch(/^Accepted token permissions \(at least one required\):.*$/m);
+  expect(markdown).toContain(`\`${name}\``);
 });
 
 test('code sample picker defaults to the cf CLI and switches samples', async ({ page }) => {
@@ -318,7 +354,7 @@ test('a link to a Terraform heading lands on it', async ({ page }) => {
   await expect(page.locator('#terraform-1')).toBeInViewport();
 });
 
-test('a resource page lists its endpoints, then its child resources', async ({ page }) => {
+test("a resource page lists its endpoints, then its child resources' endpoints", async ({ page }) => {
   await page.goto('/api/zero-trust/devices/');
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     'content',
@@ -327,9 +363,18 @@ test('a resource page lists its endpoints, then its child resources', async ({ p
   const headings = page.locator('main h2');
   await expect(headings.nth(0)).toHaveText(/^Endpoints\s*5 endpoints$/);
   await expect(headings.nth(1)).toHaveText(/^Resources\s*\d+ resources$/);
-  await expect(page.locator('main a[href="/api/zero-trust/devices/ip-profiles/"]')).toHaveText(
-    /^IP Profiles\s*\d+\s*endpoints?$/,
+  const resource = page.locator('main h3', { has: page.locator('a[href="/api/zero-trust/devices/ip-profiles/"]') });
+  await expect(resource).toHaveText(/^IP Profiles\s*5 endpoints$/);
+  await expect(page.locator('main a[href="/api/zero-trust/devices/ip-profiles/methods/list/"]')).toContainText(
+    'List IP profiles',
   );
+});
+
+test("a resource with no endpoints of its own lists its resources' endpoints", async ({ page }) => {
+  await page.goto('/api/workers/legacy/');
+  await expect(page.locator('main h2')).toHaveText([/^Resources/]);
+  await expect(page.locator('main [data-slot="api-operation-row"]').first()).toBeVisible();
+  await expect(page.locator('main a[href="/api/workers/legacy/scripts/subdomain/"]')).toBeVisible();
 });
 
 test('a resource marks its deprecated endpoints', async ({ page }) => {
@@ -385,6 +430,29 @@ test('a command page marks itself in the sidebar, its groups open', async ({ pag
     'href',
     '/api/tooling/deploy/',
   );
+});
+
+test('a command page is badged CLI, and the tooling directory is not', async ({ page }) => {
+  await page.goto('/api/tooling/d1/migrations/list/');
+  await expect(page.locator('[data-slot="page-header"] [data-slot="badge"]')).toHaveText('CLI');
+  await page.goto('/api/tooling/');
+  await expect(page.locator('[data-slot="page-header"] [data-slot="badge"]')).toHaveCount(0);
+});
+
+test('a long command stays on one line and scrolls sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/api/tooling/d1/migrations/list/');
+  const command = page.locator('code.command-line');
+  const { height, scrollWidth, clientWidth } = await command.evaluate((el) => ({
+    height: el.getBoundingClientRect().height,
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(Math.round(height)).toBe(42);
+  expect(scrollWidth).toBeGreaterThan(clientWidth);
+  await command.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => command.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
 });
 
 test('command pages have a Markdown version, listed in llms.txt', async ({ page, request }) => {

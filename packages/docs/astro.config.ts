@@ -2,9 +2,20 @@ import { defineConfig } from 'astro/config';
 import cloudflare from '@astrojs/cloudflare';
 import tailwindcss from '@tailwindcss/vite';
 import nimbus, { defineConfig as defineNimbusConfig } from '@cloudflare/nimbus-docs';
-import { tableScroll } from '@cloudflare/nimbus-docs/markdown';
+import { tableScroll, type HastPluginDefinition } from '@cloudflare/nimbus-docs/markdown';
 
 const REPO = 'https://github.com/cloudflare/forge';
+
+// Gives section headings Pagefind's highest search weight.
+const headingSearchWeight: HastPluginDefinition = {
+  name: 'forge:heading-search-weight',
+  element: {
+    filter: ['h2', 'h3', 'h4'],
+    visit(node) {
+      return { ...node, properties: { ...node.properties, dataPagefindWeight: '10' } };
+    },
+  },
+};
 
 const nimbusConfig = defineNimbusConfig({
   // The canonical origin: canonical URLs, absolute OG image URLs, robots.txt,
@@ -66,7 +77,7 @@ export default defineConfig({
       },
       markdown: {
         // Wide tables scroll instead of overflowing the measure.
-        hastPlugins: [tableScroll()],
+        hastPlugins: [tableScroll(), headingSearchWeight],
         features: { headingAttributes: true },
       },
     }),

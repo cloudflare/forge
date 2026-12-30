@@ -1,0 +1,26 @@
+[
+  {
+    "ruleId": "forge/valid-schema-default-formats",
+    "severity": "warn",
+    "message": "Default value does not match format 'ipv4'.",
+    "location": "openapi.yaml#/components/schemas/Address/default"
+  },
+  {
+    "ruleId": "forge/valid-schema-default-formats",
+    "severity": "warn",
+    "message": "Default value does not match format 'int32'.",
+    "location": "openapi.yaml#/components/schemas/Overflow/default"
+  },
+  {
+    "ruleId": "forge/valid-schema-default-formats",
+    "severity": "warn",
+    "message": "Default value does not match format 'date-time'.",
+    "location": "openapi.yaml#/components/schemas/Relative/default"
+  },
+  {
+    "ruleId": "forge/valid-schema-defaults",
+    "severity": "error",
+    "message": "Default value '42' is not a string.",
+    "location": "openapi.yaml#/components/schemas/WrongType/default"
+  }
+]

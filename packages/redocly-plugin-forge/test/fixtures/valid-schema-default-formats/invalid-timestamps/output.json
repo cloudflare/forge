@@ -1,0 +1,14 @@
+[
+  {
+    "ruleId": "forge/valid-schema-default-formats",
+    "severity": "warn",
+    "message": "Default value does not match format 'date-time'.",
+    "location": "openapi.yaml#/components/schemas/InvalidDay/default"
+  },
+  {
+    "ruleId": "forge/valid-schema-default-formats",
+    "severity": "warn",
+    "message": "Default value does not match format 'date-time'.",
+    "location": "openapi.yaml#/components/schemas/MissingTimezone/default"
+  }
+]

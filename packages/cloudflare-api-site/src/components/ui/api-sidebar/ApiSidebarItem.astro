@@ -25,7 +25,7 @@ import { withBase } from "@cloudflare/nimbus-docs/runtime";
 
 interface Props {
   item: ApiNavItem;
-  /** Extra groups listed after a section's Overview row, by the section's `href`. */
+  /** Extra groups listed after a section's children, by the section's `href`. */
   groups?: Map<string, SidebarItem[]>;
 }
 
@@ -52,17 +52,17 @@ const onActiveTrail = Boolean(item.expanded || item.active);
             <SidebarLink label="Overview" href={item.href} isCurrent={item.active} />
           </li>
         )}
-        {extra && (
-          <li>
-            <SidebarGroup label="Developer Tooling" items={extra} collapsed />
-          </li>
-        )}
         {!deferred &&
           item.children.map((child) => (
             <li>
               <Astro.self item={child} groups={groups} />
             </li>
           ))}
+        {extra && !deferred && (
+          <li>
+            <SidebarGroup label="CLI commands" items={extra} collapsed />
+          </li>
+        )}
       </ul>
     </details>
   ) : (

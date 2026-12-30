@@ -35,7 +35,7 @@ You can write a plugin in two ways:
 
 ## Input and output
 
-Forge currently reads OpenAPI 3.0, 3.1, and 3.2 as a single bundled JSON document. Convert YAML to JSON and bundle multi-file descriptions before passing them to Forge. Every supported version produces the same shared model, so plugins do not need version-specific logic.
+Forge currently reads OpenAPI 3.0, 3.1, and 3.2 as a single bundled YAML or JSON document. Bundle multi-file descriptions before passing them to Forge. Every supported version produces the same shared model, so plugins do not need version-specific logic.
 
 Input readers stay separate from output generators so Forge can expand to additional formats and file layouts over time. For the current input boundary and planned direction, refer to [Input support](/start/input-support/).
 
@@ -45,7 +45,7 @@ Forge is under active development for Cloudflare's own API surfaces, so expect t
 
 Today, Forge provides:
 
-- **Input**: One bundled OpenAPI 3.0, 3.1, or 3.2 JSON document. Refer to [Input support](/start/input-support/).
+- **Input**: One bundled OpenAPI 3.0, 3.1, or 3.2 document, in YAML or JSON. Refer to [Input support](/start/input-support/).
 - **Built-in targets**: An experimental TypeScript SDK (`ts`), a Cap'n Web server over that SDK (`capnweb`), and MCP server tools in TypeScript (`mcp`). All three are built-in plugins.
 - **Plugins**: Sandboxed WebAssembly components built against a published WebAssembly Interface Type (WIT) definition, first-class TypeScript libraries, and native Rust plugins.
 - **JavaScript library**: `parse` from `@cloudflare/forge` reads a supported document into the same model in your own process. Refer to [Read an API description in JavaScript](/guides/parse/).

@@ -60,10 +60,8 @@ export const operationProjectionFieldsSchema = z.object({
   'x-fern-sdk-method-name': nonEmptyStringSchema,
   'x-fern-availability': forgeAvailabilitySchema.optional(),
   'x-fern-ignore': z.boolean().optional(),
-  // Forge's native group / method / availability names ride alongside the Fern
-  // compatibility keys in the current release spec. Accept them so strict alias
-  // parsing does not reject the duplication; fern-forge projects from the Fern
-  // keys that astro-fern itself reads.
+  // Forge's native names. Aliases are named with them; the primary projection
+  // still reads the Fern keys above, which astro-fern reads too.
   'x-forge-group-name': sdkGroupSchema.optional(),
   'x-forge-method-name': nonEmptyStringSchema.optional(),
   'x-forge-availability': forgeAvailabilitySchema.optional(),
@@ -125,11 +123,20 @@ export function rejectUnknownForgeKeys(
   }
 }
 
-export function projectionSchema(strict: boolean) {
-  const schema = strict ? operationProjectionFieldsSchema.strict() : operationProjectionFieldsSchema.loose();
-  return schema.superRefine((value, context) => {
+export function projectionSchema() {
+  return operationProjectionFieldsSchema.loose().superRefine((value, context) => {
     rejectUnknownForgeKeys(value, knownOperationForgeKeys, context);
   });
+}
+
+export function aliasProjectionSchema() {
+  return operationProjectionFieldsSchema
+    .partial({ 'x-fern-sdk-group-name': true, 'x-fern-sdk-method-name': true })
+    .required({ 'x-forge-group-name': true, 'x-forge-method-name': true })
+    .strict()
+    .superRefine((value, context) => {
+      rejectUnknownForgeKeys(value, knownOperationForgeKeys, context);
+    });
 }
 
 /** Validates operation metadata while temporarily allowing missing required SDK names. */

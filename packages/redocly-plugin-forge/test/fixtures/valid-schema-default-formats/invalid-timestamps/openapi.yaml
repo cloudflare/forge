@@ -1,0 +1,7 @@
+openapi: 3.1.0
+info: { title: Example, version: '1' }
+paths: {}
+components:
+  schemas:
+    InvalidDay: { type: string, format: date-time, default: '2025-02-30T10:00:00Z' }
+    MissingTimezone: { type: string, format: date-time, default: '2025-02-28T10:00:00' }

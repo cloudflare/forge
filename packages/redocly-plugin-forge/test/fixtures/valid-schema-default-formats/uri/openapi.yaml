@@ -1,0 +1,8 @@
+openapi: 3.1.0
+info: { title: Example, version: '1' }
+paths: {}
+components:
+  schemas:
+    Absolute: { type: string, format: uri, default: 'https://example.com/path' }
+    Relative: { type: string, format: uri, default: /path }
+    Empty: { type: string, format: uri, default: '' }

@@ -1,4 +1,4 @@
-//! Normalizes one JSON document.
+//! Normalizes one document, in YAML or JSON.
 //!
 //! The key a tool writes is looked up in the sources of [`super::vendor`], at
 //! the kinds of OpenAPI object where its native replacement belongs. A key
@@ -8,19 +8,22 @@
 //! A native key is never replaced. When a document says the same thing with a
 //! native key and another, the native one is kept.
 //!
-//! The document is read with `serde_json` and written again, in the order its
-//! keys were in, with the indentation of its first indented line. That is
+//! The document is read and written again in the syntax it was in, in the
+//! order its keys were in, and indented as it was: JSON with the indentation
+//! of its first indented line, and YAML as [`YamlStyle`] finds it. That is
 //! simple, but it is not a minimal edit. The package README lists what is lost
 //! under "Known limitations".
 
 use std::collections::BTreeMap;
 
+use forge::{Err, Syntax};
 use serde::Serialize;
 use serde_json::Value;
 use serde_json::ser::PrettyFormatter;
 
 use super::vendor::{Change, Detail, Source};
 use super::walk;
+use crate::syntax::YamlStyle;
 
 /// What [`normalize`] does.
 #[derive(Clone, Copy)]
@@ -75,42 +78,66 @@ impl Report {
 #[derive(Debug)]
 pub(super) struct Normalized {
     /// The document, if it is different from what was read.
-    pub(super) json: Option<Vec<u8>>,
+    pub(super) document: Option<Vec<u8>>,
     /// What was done to it.
     pub(super) report: Report,
 }
 
-/// Rewrites the keys of the document `json` that a native key replaces.
-pub(super) fn normalize(json: &[u8], options: &Options) -> Result<Normalized, serde_json::Error> {
-    let mut document: Value = serde_json::from_slice(json)?;
-    let report = walk::walk(&mut document, options);
+/// Rewrites the keys of `document`, written in `syntax`, that a native key
+/// replaces.
+pub(super) fn normalize(document: &[u8], syntax: Syntax, options: &Options) -> Result<Normalized, Err> {
+    let mut value: Value = syntax.read(document)?;
+    let report = walk::walk(&mut value, options);
     if !report.changed() {
-        return Ok(Normalized { json: None, report });
+        return Ok(Normalized { document: None, report });
     }
+    let document = match syntax {
+        Syntax::Json => encode_json(&value, document)?,
+        Syntax::Yaml => encode_yaml(&value, document)?,
+    };
     Ok(Normalized {
-        json: Some(encode(&document, json)),
+        document: Some(document),
         report,
     })
 }
 
-/// Encodes `document` as `original` was written, as far as that is known: with
-/// its indentation, which is that of the first line that is indented, on one
-/// line if it was, and with a newline at the end if it had one.
-fn encode(document: &Value, original: &[u8]) -> Vec<u8> {
+/// Encodes `document` as the YAML `original` was written, as far as that is
+/// known: in its [`YamlStyle`], and starting with `---` if it did.
+fn encode_yaml(document: &Value, original: &[u8]) -> Result<Vec<u8>, Err> {
+    let yaml = YamlStyle::of(original).write(document)?;
+    let starts = original
+        .split(|&byte| byte == b'\n')
+        .map(|line| line.trim_ascii_end())
+        .find(|line| !line.is_empty() && !line.starts_with(b"#"));
+    let mut out = Vec::with_capacity(yaml.len() + 4);
+    let marked = starts.is_some_and(|line| {
+        line.strip_prefix(b"---")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(b" ") || rest.starts_with(b"\t"))
+    });
+    if marked && !yaml.starts_with("---") {
+        out.extend_from_slice(b"---\n");
+    }
+    out.extend_from_slice(yaml.as_bytes());
+    Ok(out)
+}
+
+/// Encodes `document` as the JSON `original` was written, as far as that is
+/// known: with its indentation, which is that of the first line that is
+/// indented, on one line if it was, and with a newline at the end if it had
+/// one.
+fn encode_json(document: &Value, original: &[u8]) -> Result<Vec<u8>, Err> {
     let mut out = Vec::with_capacity(original.len() + original.len() / 16);
     match indentation(original) {
         Some(indent) => {
             let mut serializer = serde_json::Serializer::with_formatter(&mut out, PrettyFormatter::with_indent(indent));
-            document
-                .serialize(&mut serializer)
-                .expect("a document is written as JSON to the memory");
+            document.serialize(&mut serializer)?;
         }
-        None => serde_json::to_writer(&mut out, document).expect("a document is written as JSON to the memory"),
+        None => serde_json::to_writer(&mut out, document)?,
     }
     if original.ends_with(b"\n") {
         out.push(b'\n');
     }
-    out
+    Ok(out)
 }
 
 /// Returns what `original` is indented with, or none if it is on one line.
@@ -140,7 +167,7 @@ mod tests {
     fn a_document_on_one_line_is_written_on_one_line() {
         assert_eq!(indentation(br#"{"a":1}"#), None);
         assert_eq!(
-            encode(&serde_json::json!({"a": 1, "b": [1, 2]}), br#"{"a":1}"#),
+            encode_json(&serde_json::json!({"a": 1, "b": [1, 2]}), br#"{"a":1}"#).unwrap(),
             br#"{"a":1,"b":[1,2]}"#
         );
     }
@@ -156,9 +183,29 @@ mod tests {
     }
 
     #[test]
+    fn yaml_is_written_as_yaml_in_the_style_it_was_in() {
+        let original = b"# The pets.\n---\npaths:\n    /a:\n        get:\n            tags:\n            - a\n";
+        let document = serde_json::json!({"paths": {"/a": {"get": {"tags": ["a"], "x-forge-hidden": true}}}});
+        assert_eq!(
+            String::from_utf8(encode_yaml(&document, original).unwrap()).unwrap(),
+            "---\npaths:\n    /a:\n        get:\n            tags:\n            - a\n            x-forge-hidden: true\n"
+        );
+    }
+
+    #[test]
+    fn a_document_marked_with_a_comment_on_the_line_is_still_marked() {
+        let document = serde_json::json!({"a": 1});
+        for original in [&b"--- # pets\na: 1\n"[..], b"---\ta: 1\n", b"---\na: 1\n"] {
+            let yaml = encode_yaml(&document, original).unwrap();
+            assert!(yaml.starts_with(b"---\n"), "{}", String::from_utf8_lossy(&yaml));
+        }
+        assert!(!encode_yaml(&document, b"---x: 1\n").unwrap().starts_with(b"---"));
+    }
+
+    #[test]
     fn the_newline_at_the_end_is_kept_if_there_was_one() {
         let document = serde_json::json!({"a": 1});
-        assert!(encode(&document, b"{\n  \"a\": 1\n}\n").ends_with(b"}\n"));
-        assert!(encode(&document, b"{\n  \"a\": 1\n}").ends_with(b"}"));
+        assert!(encode_json(&document, b"{\n  \"a\": 1\n}\n").unwrap().ends_with(b"}\n"));
+        assert!(encode_json(&document, b"{\n  \"a\": 1\n}").unwrap().ends_with(b"}"));
     }
 }

@@ -76,13 +76,13 @@ test('aliases participate in product discovery and retain projection-specific da
     'x-fern-sdk-method-name': undefined,
     'x-forge-aliases': [
       {
-        'x-fern-sdk-group-name': 'first.items',
-        'x-fern-sdk-method-name': 'get',
+        'x-forge-group-name': 'first.items',
+        'x-forge-method-name': 'get',
         'x-forge-hidden': true,
       },
       {
-        'x-fern-sdk-group-name': 'second.items',
-        'x-fern-sdk-method-name': 'fetch',
+        'x-forge-group-name': 'second.items',
+        'x-forge-method-name': 'fetch',
         'x-forge-require-confirmation': 'Fetch the shared item?',
       },
     ],
@@ -112,7 +112,7 @@ test('x-forge-hidden records approval state without hiding documentation', () =>
   assert.equal(model.products[0]?.sections[0]?.operations.length, 1);
 });
 
-test('accepts the Forge-native operation extensions carried alongside the Fern keys', () => {
+test('accepts the Forge-native operation extensions and names aliases with them', () => {
   const source = operation({
     'x-forge-group-name': 'widgets.items',
     'x-forge-method-name': 'update',
@@ -121,8 +121,9 @@ test('accepts the Forge-native operation extensions carried alongside the Fern k
     'x-forge-skip': true,
     'x-forge-aliases': [
       {
-        'x-fern-sdk-group-name': 'widgets.legacy_items',
-        'x-fern-sdk-method-name': 'update',
+        'x-fern-sdk-group-name': 'widgets.old_items',
+        'x-fern-sdk-method-name': 'patch',
+        'x-fern-availability': 'beta',
         'x-forge-group-name': 'widgets.legacy_items',
         'x-forge-method-name': 'update',
         'x-forge-availability': 'deprecated',
@@ -130,8 +131,14 @@ test('accepts the Forge-native operation extensions carried alongside the Fern k
     ],
   });
   const model = buildDocsModel({ source, products: [product], extensions: [forgeExtension()] });
-  const slugs = (model.products[0]?.sections[0]?.operations ?? []).map((entry) => entry.slug).sort();
-  assert.deepEqual(slugs, ['items/methods/update', 'legacy-items/methods/update']);
+  const operations = model.products[0]?.sections[0]?.operations ?? [];
+  assert.deepEqual(operations.map((entry) => entry.slug).sort(), [
+    'items/methods/update',
+    'legacy-items/methods/update',
+  ]);
+  const alias = operations.find((entry) => entry.slug === 'legacy-items/methods/update');
+  assert.ok(alias);
+  assert.equal(getOperationExtensionData(alias, 'forge')?.availability, 'deprecated');
 });
 
 test('x-forge-hidden only breaks SDK route collisions against one approved operation', () => {
@@ -185,8 +192,8 @@ test('x-forge-aliases can place one operation at multiple routes in the same pro
     source: operation({
       'x-forge-aliases': [
         {
-          'x-fern-sdk-group-name': 'widgets.legacy_items',
-          'x-fern-sdk-method-name': 'edit',
+          'x-forge-group-name': 'widgets.legacy_items',
+          'x-forge-method-name': 'edit',
         },
       ],
     }),
@@ -206,15 +213,38 @@ test('x-forge-aliases can place one operation at multiple routes in the same pro
   );
 });
 
+test('ignores an alias that repeats the primary SDK address, with a warning', () => {
+  const source = operation({
+    'x-forge-aliases': [
+      { 'x-forge-group-name': 'widgets.legacy_items', 'x-forge-method-name': 'edit' },
+      { 'x-forge-group-name': 'widgets.items', 'x-forge-method-name': 'update', 'x-forge-availability': 'deprecated' },
+    ],
+  });
+  let model: ReturnType<typeof buildDocsModel> | undefined;
+  const warnings = captureWarnings(() => {
+    model = buildDocsModel({ source, products: [product], extensions: [forgeExtension()] });
+  });
+
+  assert.deepEqual(
+    model?.products[0]?.sections[0]?.operations.map((entry) => entry.placement?.projectionId),
+    ['primary', 'forge:alias:widgets.legacy_items/edit'],
+  );
+  assert.equal(warnings.length, 1);
+  assert.match(
+    warnings[0] ?? '',
+    /Ignored x-forge-aliases entries that repeat the primary SDK address on 1 operation\(s\)\. Examples: "widgets_update"/,
+  );
+});
+
 test('alias projection identities remain stable when aliases are reordered', () => {
   const aliases = [
     {
-      'x-fern-sdk-group-name': 'widgets.legacy_items',
-      'x-fern-sdk-method-name': 'fetch',
+      'x-forge-group-name': 'widgets.legacy_items',
+      'x-forge-method-name': 'fetch',
     },
     {
-      'x-fern-sdk-group-name': 'widgets.archived_items',
-      'x-fern-sdk-method-name': 'read',
+      'x-forge-group-name': 'widgets.archived_items',
+      'x-forge-method-name': 'read',
     },
   ];
   const projections = (orderedAliases: typeof aliases) => {
@@ -231,8 +261,8 @@ test('alias projection identities remain stable when aliases are reordered', () 
   const reordered = [...aliases].reverse();
   reordered[1] = {
     ...reordered[1],
-    'x-fern-sdk-group-name': ' widgets . legacy_items ',
-    'x-fern-sdk-method-name': ' fetch ',
+    'x-forge-group-name': ' widgets . legacy_items ',
+    'x-forge-method-name': ' fetch ',
   };
   assert.deepEqual(projections(aliases), projections(reordered));
   assert.deepEqual(projections(aliases), [
@@ -309,8 +339,8 @@ test('retains the primary projection when aliases are also configured', () => {
   const source = operation({
     'x-forge-aliases': [
       {
-        'x-fern-sdk-group-name': 'secondary.items',
-        'x-fern-sdk-method-name': 'update',
+        'x-forge-group-name': 'secondary.items',
+        'x-forge-method-name': 'update',
       },
     ],
   });
@@ -370,12 +400,12 @@ test('rejects malformed, misplaced, and unknown Forge metadata', () => {
         source: operation({
           'x-forge-aliases': [
             {
-              'x-fern-sdk-group-name': 'widgets.legacy_items',
-              'x-fern-sdk-method-name': 'get',
+              'x-forge-group-name': 'widgets.legacy_items',
+              'x-forge-method-name': 'get',
             },
             {
-              'x-fern-sdk-group-name': 'widgets . legacy_items',
-              'x-fern-sdk-method-name': 'get',
+              'x-forge-group-name': 'widgets . legacy_items',
+              'x-forge-method-name': 'get',
             },
           ],
         }),
@@ -383,6 +413,17 @@ test('rejects malformed, misplaced, and unknown Forge metadata', () => {
         extensions: [forgeExtension()],
       }),
     /duplicate SDK address "widgets\.legacy_items\.get"/,
+  );
+  assert.throws(
+    () =>
+      buildDocsModel({
+        source: operation({
+          'x-forge-aliases': [{ 'x-fern-sdk-group-name': 'widgets.legacy_items', 'x-fern-sdk-method-name': 'get' }],
+        }),
+        products: [product],
+        extensions: [forgeExtension()],
+      }),
+    /x-forge-group-name/,
   );
   assert.throws(
     () =>

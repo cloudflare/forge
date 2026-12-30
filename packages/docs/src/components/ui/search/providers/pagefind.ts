@@ -3,15 +3,16 @@ import type { SearchProvider, SearchResult } from "@cloudflare/nimbus-docs/types
 import { config, searchIndex } from "virtual:nimbus/config";
 
 interface PagefindSubResult {
-  title?: string;
-  url?: string;
+  title: string;
+  url: string;
+  excerpt: string;
 }
 
 interface PagefindResultData {
   url: string;
   excerpt?: string;
   meta?: { title?: string };
-  sub_results?: PagefindSubResult[];
+  sub_results: PagefindSubResult[];
 }
 
 interface PagefindSearchResponse {
@@ -30,6 +31,9 @@ interface PagefindApi {
   /** Every filter in the loaded indexes, with a page count per value. */
   filters(): Promise<Record<string, Record<string, number>>>;
 }
+
+/** How many sections whose heading only starts with the query are listed before the pages. */
+const MAX_PREFIX_SECTIONS = 3;
 
 let pagefind: PagefindApi | undefined;
 /** The versions the loaded indexes hold pages for. */
@@ -92,13 +96,40 @@ export const provider: SearchProvider = {
     const filters = filtersForPage();
     const search = await pagefind.search(query, filters ? { filters } : undefined);
     const results = await Promise.all(search.results.slice(0, 10).map((result) => result.data()));
-    return results.map((result): SearchResult => ({
-      title: result.meta?.title ?? "Untitled",
-      url: result.url,
-      snippet: result.excerpt,
-      subResults: result.sub_results
-        ?.filter((sub): sub is Required<PagefindSubResult> => Boolean(sub.title && sub.url))
-        .map((sub) => ({ title: sub.title, url: sub.url })),
-    }));
+
+    // Sections whose heading is the query, then up to `MAX_PREFIX_SECTIONS`
+    // whose heading starts with it, are listed before the pages instead of
+    // under their page.
+    const wanted = normalizeHeading(query);
+    const exactSections: SearchResult[] = [];
+    const prefixSections: SearchResult[] = [];
+    const pages: SearchResult[] = [];
+    for (const result of results) {
+      const title = result.meta?.title;
+      if (!title) continue;
+      const subResults: SearchResult["subResults"] = [];
+      for (const sub of result.sub_results) {
+        if (sub.url !== result.url) {
+          const heading = normalizeHeading(sub.title);
+          const section = { title: `${title} › ${sub.title}`, url: sub.url, snippet: sub.excerpt };
+          if (heading === wanted) {
+            exactSections.push(section);
+            continue;
+          }
+          if (heading.startsWith(wanted) && prefixSections.length < MAX_PREFIX_SECTIONS) {
+            prefixSections.push(section);
+            continue;
+          }
+        }
+        subResults.push({ title: sub.title, url: sub.url });
+      }
+      pages.push({ title, url: result.url, snippet: result.excerpt, subResults });
+    }
+    return [...exactSections, ...prefixSections, ...pages];
   },
 };
+
+/** A heading or query compared without case or extra whitespace. */
+function normalizeHeading(text: string): string {
+  return text.trim().replace(/\s+/g, " ").toLowerCase();
+}

@@ -22,10 +22,7 @@ const { operations } = Astro.props;
     <li>
       <a href={withBase(op.href, import.meta.env.BASE_URL)} data-slot="api-operation-row" class="group flex flex-col gap-1 py-2 text-inherit no-underline">
         <div class="flex flex-wrap items-center gap-2">
-          <div data-slot="api-operation-name" class:list={[
-            "text-[0.9375rem] font-medium leading-6 text-foreground underline-offset-4 [overflow-wrap:anywhere] group-hover:underline",
-            op.deprecated && "text-muted-foreground",
-          ]}>{op.label}</div>
+          <div data-slot="api-operation-name" class="text-[0.9375rem] font-medium leading-6 text-foreground underline-offset-4 [overflow-wrap:anywhere] group-hover:underline">{op.label}</div>
           {op.deprecated && <Badge text="Deprecated" variant="caution" />}
         </div>
         {op.path && (

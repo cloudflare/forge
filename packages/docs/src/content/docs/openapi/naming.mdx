@@ -8,13 +8,13 @@ sidebar:
 
 Every method in Forge belongs to a group and has a name. For example, `client.accounts.members.list()` represents the `list` method in the `members` group inside `accounts`. Forge reads both from each operation's `operationId` using **`<group>.<method>`** syntax:
 
-```json
-"/accounts/{account_id}/members": {
-  "get": {
-    "operationId": "accounts.members.list",
-    "responses": { "200": { "description": "The members." } }
-  }
-}
+```yaml
+/accounts/{account_id}/members:
+  get:
+    operationId: accounts.members.list
+    responses:
+      "200":
+        description: The members.
 ```
 
 Forge splits `operationId` at its **last** dot. Segments before that dot form the group path (split on each dot), and the segment after it is the method name. The following table shows how `operationId` values split:

@@ -9,6 +9,7 @@
 import Header from '@/components/Header.astro';
 import BaseLayout from '@/layouts/BaseLayout.astro';
 import { ApiLayout } from '@/components/ui/api-layout';
+import { Badge } from '@/components/ui/badge';
 import { Breadcrumbs } from '@/components/ui/breadcrumbs';
 import { PageActions } from '@/components/ui/page-actions';
 import { getApiNav, type Breadcrumb } from '@cloudflare/nimbus-docs/runtime';
@@ -28,9 +29,11 @@ interface Props {
   /** The command's Markdown version, base-free. */
   markdownUrl?: string;
   ogCard?: OgCard;
+  /** Marks a `cf` command, which has no API endpoint. */
+  cli?: boolean;
 }
 
-const { title, description, descriptionHtml, breadcrumbs, href, markdownUrl, ogCard } = Astro.props;
+const { title, description, descriptionHtml, breadcrumbs, href, markdownUrl, ogCard, cli } = Astro.props;
 const api = await getApiNav(Astro, { collection: 'api', href });
 if (!api) throw new Error(`No API sidebar for ${href}`);
 ---
@@ -49,6 +52,7 @@ if (!api) throw new Error(`No API sidebar for ${href}`);
         >
           {title}
         </h1>
+        {cli && <Badge text="CLI" size="medium" />}
       </div>
       <div class="max-w-(--api-header-measure)"><slot name="request" /></div>
       <PageActions markdownUrl={markdownUrl} />

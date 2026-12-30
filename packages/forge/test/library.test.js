@@ -205,6 +205,81 @@ test('a document forge does not read throws with forge’s message', () => {
   );
 });
 
+/** {@link pets}, written as YAML is usually written. */
+const petsYaml = `# The pet store.
+openapi: 3.1.0
+info:
+  title: Pets
+  version: "2"
+servers:
+  - url: https://api.example.com/v1
+paths:
+  /pets/{pet_id}:
+    patch:
+      x-forge-group-name: pets
+      x-forge-method-name: update
+      x-forge-availability: beta
+      x-example: {a: [1, 2]}
+      summary: Update a pet
+      parameters:
+        - {name: pet_id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: notify, in: query, schema: {type: boolean}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: &pet {$ref: "#/components/schemas/Pet"}
+      responses:
+        200:
+          description: ok
+          content:
+            application/json:
+              schema: *pet
+        404:
+          description: missing
+components:
+  schemas:
+    Pet:
+      description: A pet.
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        age: {type: integer, format: int32}
+`;
+
+test('parse reads YAML as it reads the same document in JSON', () => {
+  const yaml = parse(petsYaml);
+  const json = parse(JSON.stringify(pets));
+
+  const [method] = yaml.groups[1].methods;
+  assert.equal(yaml.version, '2');
+  assert.equal(method.name.camel(), 'update');
+  assert.deepEqual(method.extension('x-example'), { a: [1, 2] });
+  assert.deepEqual(
+    method.responses.map((r) => r.status),
+    ['200'],
+  );
+  assert.deepEqual(
+    method.errors.map((r) => r.status),
+    ['404'],
+  );
+  assert.equal(method.body?.json?.type.model.schemaName, 'Pet');
+  const fields = (forge) =>
+    forge.groups[1].methods[0].body.json.type.model.type.fields.map((f) => [f.wireName, f.required, f.type]);
+  assert.deepEqual(fields(yaml), fields(json));
+});
+
+test('a YAML error says where it is', () => {
+  assert.throws(() => parse('openapi: 3.1.0\npaths:\n  /a:\n    get: {\n'), {
+    name: 'Error',
+    message: "unclosed bracket '{' at line 4, column 10",
+  });
+  assert.throws(() => parse(petsYaml.replace('required: true\n        content', 'required: yes\n        content')), {
+    message: 'invalid boolean (strict mode expects true/false) at line 20, column 19',
+  });
+});
+
 test('documents parsed side by side stay apart', () => {
   const a = parse(JSON.stringify(oneMethod('alpha', '1')));
   const b = parse(JSON.stringify(oneMethod('beta', '2')));

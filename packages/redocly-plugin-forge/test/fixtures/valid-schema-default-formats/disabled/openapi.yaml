@@ -1,0 +1,7 @@
+openapi: 3.1.0
+info: { title: Example, version: '1' }
+paths: {}
+components:
+  schemas:
+    Relative: { type: string, format: date-time, default: Now + 30 minutes }
+    WrongType: { type: string, format: date-time, default: 42 }

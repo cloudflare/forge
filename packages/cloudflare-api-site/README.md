@@ -121,10 +121,26 @@ approved zone mapping.
   on a host shared with other sites they belong in the root site's files.
 
 The published spec download is off: Nimbus pretty-prints it, and at 36 MB it is
-over the Workers asset limit. The coordinate manifest
-(`/nimbus-api/coordinates.json`) is off too: nothing cites this site's
-operations yet. MDX validation is off because the site has no authored MDX
-pages.
+over the Workers asset limit. MDX validation is off because the site has no
+authored MDX pages.
+
+The coordinate manifest (`/api/nimbus-api/coordinates.json`) is on, so another
+Nimbus site can cite an operation with `api.ref:api:<operationId>`. Its paths
+leave out the `/api` base, so a citing site sets `origin` with it:
+
+```ts
+apiReferences: [
+  {
+    collection: 'api',
+    manifest: 'https://developers.cloudflare.com/api/nimbus-api/coordinates.json',
+    origin: 'https://developers.cloudflare.com/api',
+  },
+],
+```
+
+A build fetches the manifest without credentials, so while this site is behind
+Access, a citing site reads a copy of `.nimbus/coordinates/` from a build
+instead.
 
 ### Styling
 
@@ -467,14 +483,11 @@ Build-time environment variables:
   that exact spec, as `deploy-docs.yml` does.
 - `FORGE_OPENAPI_SPEC`: a spec file, to build from it instead of
   cloudflare/api-schemas.
-- `SITE_URL`: the origin the reference is published at, such as
-  `https://developers.cloudflare.com`. Canonical URLs, `og:url`, the share
-  cards' `og:image`, the sitemap and the links in `llms.txt` and the Markdown
-  versions use it. Without it,
-  builds use `https://docs.cf-api-docs.workers.dev`. At cutover, set it in the
-  `docs` Worker's Workers Builds variables and as a repository variable for
-  `deploy-docs.yml`, when `/api/*` on that origin is routed to the Worker, then
-  rebuild: it's read at build time.
+- `SITE_URL`: the origin the reference is published at. Defaults to
+  `https://developers.cloudflare.com`, where `/api/*` is routed to the `docs`
+  Worker. Canonical URLs, `og:url`, the share cards' `og:image`, the sitemap and
+  the links in `llms.txt` and the Markdown versions use it. It's read at build
+  time.
 - `INTERNAL_SITE_DOMAIN`: an internal deployment's hostname. Astro trusts the
   `X-Forwarded-Host` header only for hosts in
   [`security.allowedDomains`](https://docs.astro.build/en/reference/configuration-reference/#securityalloweddomains):

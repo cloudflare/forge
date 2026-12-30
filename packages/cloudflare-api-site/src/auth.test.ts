@@ -66,3 +66,34 @@ test('an empty alternative makes the section optional', () => {
   assert.equal(authSection([[token], []]).optional, true);
   assert.deepEqual(authSection([]).fields, []);
 });
+
+const names = (n: number) => Array.from({ length: n }, (_, i) => `Permission ${i + 1}`);
+const tokenHtml = (permissions: string[]) =>
+  authSection([[token], [email, key]], permissions).union!.variants[0]!.fields![0]!.descriptionHtml!;
+
+test('the API token lists its permissions, and no other scheme does', () => {
+  const section = authSection([[token], [email, key]], ['Zone Read', 'DNS Write']);
+  const [tokenField, emailField, keyField] = section.union!.variants.flatMap((v) => v.fields!);
+  assert.match(tokenField!.descriptionHtml!, /Token permissions · any one of 2/);
+  assert.match(tokenField!.descriptionHtml!, /Zone Read.*DNS Write/);
+  assert.doesNotMatch(emailField!.descriptionHtml!, /Zone Read/);
+  assert.doesNotMatch(keyField!.descriptionHtml!, /Zone Read/);
+});
+
+test('eight permissions show in full, and a ninth folds behind "+1 more"', () => {
+  assert.doesNotMatch(tokenHtml(names(8)), /<details/);
+  const html = tokenHtml(names(9));
+  assert.match(html, /\+1 more/);
+  assert.match(html, /<details[^]*Permission 9[^]*<\/details>/);
+  assert.doesNotMatch(html.split('<details')[0]!, /Permission 9/);
+});
+
+test('one permission reads as one', () => {
+  assert.match(tokenHtml(['Zone Read']), /Token permission</);
+});
+
+test('permission names are text, not markup', () => {
+  const html = tokenHtml(['A & <b>B</b>']);
+  assert.match(html, /A &#38; &#60;b&#62;B&#60;\/b&#62;/);
+  assert.doesNotMatch(html, /<b>/);
+});

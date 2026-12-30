@@ -1,0 +1,14 @@
+[
+  {
+    "ruleId": "forge/valid-schema-default-formats",
+    "severity": "error",
+    "message": "Default value does not match format 'date-time'.",
+    "location": "openapi.yaml#/components/schemas/Relative/default"
+  },
+  {
+    "ruleId": "forge/valid-schema-defaults",
+    "severity": "error",
+    "message": "Default value '42' is not a string.",
+    "location": "openapi.yaml#/components/schemas/WrongType/default"
+  }
+]
