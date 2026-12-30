@@ -794,6 +794,34 @@ describe('Transport retries', () => {
     assert.equal(yes.calls.length, 2);
   });
 
+  test('does not retry a POST or PATCH on a 5XX unless the server asks', async () => {
+    for (const method of ['POST', 'PATCH']) {
+      const write: Operation = { method, route: '/things', response: null };
+      const failed = fake(busy(502));
+      await assert.rejects(client(failed.fetch).send(write, undefined, undefined));
+      assert.equal(failed.calls.length, 1, method);
+      for (const status of [408, 429]) {
+        const limited = fake(busy(status), json({}));
+        await client(limited.fetch).send(write, undefined, undefined);
+        assert.equal(limited.calls.length, 2, `${method} ${status}`);
+      }
+      const asked = fake(busy(503, { 'retry-after': '0', 'x-should-retry': 'true' }), json({}));
+      await client(asked.fetch).send(write, undefined, undefined);
+      assert.equal(asked.calls.length, 2, method);
+    }
+    for (const method of ['PUT', 'DELETE']) {
+      const { fetch, calls } = fake(busy(502), json({}));
+      await client(fetch).send({ method, route: '/things', response: null }, undefined, undefined);
+      assert.equal(calls.length, 2, method);
+    }
+  });
+
+  test('ignores x-should-retry on a success', async () => {
+    const { fetch, calls } = fake(json({ ok: true }, { headers: { 'x-should-retry': 'true', 'retry-after': '0' } }));
+    assert.deepEqual(await client(fetch).send(get, undefined, undefined), { ok: true });
+    assert.equal(calls.length, 1);
+  });
+
   test('retries fetch errors on a GET', async () => {
     let attempts = 0;
     const transport = client(async () => {
@@ -946,7 +974,7 @@ describe('Transport retries', () => {
 
   test('resends the body', async () => {
     const post: Operation = { method: 'POST', route: '/things', body: 'nested', response: null };
-    const { fetch, calls } = fake(busy(), json({}));
+    const { fetch, calls } = fake(busy(429), json({}));
     await client(fetch).send(post, { body: { a: 1 } }, undefined);
     assert.deepEqual(
       calls.map((c) => c.body),

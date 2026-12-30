@@ -28,9 +28,10 @@ export interface BaseClientOptions {
   query?: URLSearchParams;
   /**
    * How many times to retry a request that fails with a retryable status
-   * (408, 429, or 5XX), or a GET, HEAD or OPTIONS request that fails with a
-   * connection error. 2 by default. 0 or less turns retries off, and a value
-   * that isn't a finite number, such as NaN, uses the default.
+   * (408, 429, or, except for POST and PATCH, 5XX), or a GET, HEAD or OPTIONS
+   * request that fails with a connection error. 2 by default. 0 or less turns
+   * retries off, and a value that isn't a finite number, such as NaN, uses the
+   * default.
    */
   maxRetries?: number;
 }
@@ -199,15 +200,22 @@ async function apiError(operation: Operation, response: Response): Promise<ApiEr
   return new ApiError(message, response, details);
 }
 
-// Whether a response is worth sending the request again for. The server
-// can decide with x-should-retry; otherwise timeouts, rate limits and server
-// errors are.
-function retryable(response: Response): boolean {
+// Whether a failed response is worth sending the request again for. The
+// server can decide with x-should-retry; otherwise timeouts, rate limits and
+// server errors are. A POST or PATCH isn't resent on a server error, since the
+// server may have applied it before failing, and a repeat could apply it twice.
+function retryable(method: string, response: Response): boolean {
+  if (response.ok) {
+    return false;
+  }
   const should = response.headers.get('x-should-retry');
   if (should === 'true' || should === 'false') {
     return should === 'true';
   }
-  return response.status === 408 || response.status === 429 || response.status >= 500;
+  if (response.status >= 500) {
+    return method !== 'POST' && method !== 'PATCH';
+  }
+  return response.status === 408 || response.status === 429;
 }
 
 // How long to wait before retry number attempt (from 0), from the first of
@@ -390,7 +398,8 @@ export class Transport {
         await sleep(backoff(attempt), options?.signal);
         continue;
       }
-      const delay = attempt < maxRetries && retryable(response) ? retryDelay(attempt, response) : undefined;
+      const delay =
+        attempt < maxRetries && retryable(operation.method, response) ? retryDelay(attempt, response) : undefined;
       if (delay === undefined) {
         break;
       }
