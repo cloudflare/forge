@@ -411,6 +411,36 @@ impl<'f> Field<'f> {
         self.data.read_only
     }
 
+    /// Reports whether the field is write-only: a client sends the
+    /// property, but the server does not return it in responses.
+    ///
+    /// Corresponds to `writeOnly: true` on the property's schema, or on the
+    /// schema its `$ref` points to, or on any of its `allOf` members,
+    /// following `$ref`s and `allOf`s through any chain of them: the field
+    /// is write-only if any of them says so, and a `writeOnly: false` does
+    /// not undo another's `true`. The members of `anyOf` and `oneOf` do not
+    /// count. From OpenAPI 3.1, a `writeOnly` or an `allOf` next to a `$ref`
+    /// is the property's own; in 3.0 they are ignored, as every keyword
+    /// next to a `$ref` is, so a 3.0 property marks a `$ref` write-only with
+    /// `allOf: [{"$ref": ...}, {"writeOnly": true}]`. A value that is not a
+    /// boolean is an error.
+    ///
+    /// Forge keeps a write-only field in its object: a model is the same
+    /// object in requests and responses, so the field cannot be dropped
+    /// from one without the other. A generator decides to leave write-only
+    /// fields out of responses, such as the MCP target's output schemas,
+    /// while keeping them in what a client sends.
+    ///
+    /// A field for a parameter is never write-only, even when its schema is
+    /// marked `writeOnly`, since a parameter is not in a response. That
+    /// includes a field in [`Method::headers`](crate::Method::headers) and
+    /// a property of the object of an `in: querystring` parameter. Nor is
+    /// the `body` field of a [`Method::request`](crate::Method::request),
+    /// or a path template placeholder that no parameter declares.
+    pub fn is_write_only(self) -> bool {
+        self.data.write_only
+    }
+
     /// Reports whether the field holds a secret, such as a password or a
     /// token, which a client should mask when it shows it.
     ///
@@ -660,6 +690,7 @@ pub(crate) struct FieldData {
     pub(crate) description: Str,
     pub(crate) deprecated: bool,
     pub(crate) read_only: bool,
+    pub(crate) write_only: bool,
     pub(crate) sensitive: bool,
     /// The default, in `Forge::defaults`.
     pub(crate) default: Option<Id<Json>>,

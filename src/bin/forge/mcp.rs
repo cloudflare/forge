@@ -1026,9 +1026,10 @@ mod tests {
         "schemas": {
           "Pet": {
             "type": "object",
-            "required": ["name"],
+            "required": ["name", "password"],
             "properties": {
               "id": {"type": "string", "readOnly": true},
+              "password": {"type": "string", "writeOnly": true},
               "name": {"type": "string"},
               "friends": {"type": "array", "items": {"$ref": "#/components/schemas/Pet"}}
             }
@@ -1131,6 +1132,10 @@ mod tests {
         assert!(schemas.contains("export const Pet: JSONObject = {"), "{schemas}");
         assert!(schemas.contains(r##""$ref": "#/$defs/Pet""##), "{schemas}");
         assert!(!schemas.contains(r#""id""#), "read-only fields are left out: {schemas}");
+        assert!(
+            schemas.contains(r#""password""#),
+            "write-only fields stay in arguments: {schemas}"
+        );
     }
 
     #[test]
@@ -1151,6 +1156,10 @@ mod tests {
             "responses keep read-only fields: {outputs}"
         );
         assert!(
+            !outputs.contains(r#""password""#),
+            "responses leave write-only fields out: {outputs}"
+        );
+        assert!(
             !outputs.contains("description"),
             "responses have no descriptions: {outputs}"
         );
@@ -1158,6 +1167,59 @@ mod tests {
         assert!(
             !schemas.contains(r#""id""#),
             "arguments still leave read-only fields out: {schemas}"
+        );
+    }
+
+    /// A write-only field required by a model is required in arguments and
+    /// left out of responses, its `required` entry included, so a response
+    /// without it passes the output schema.
+    #[test]
+    fn required_write_only_field_is_omitted_from_responses() {
+        let files = generate(
+            r##"{
+              "openapi": "3.0.3",
+              "info": {"title": "t", "version": "1"},
+              "paths": {
+                "/databases": {
+                  "post": {
+                    "x-forge-group-name": "databases",
+                    "x-forge-method-name": "create",
+                    "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Database"}}}},
+                    "responses": {"200": {
+                      "description": "ok",
+                      "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Database"}}}
+                    }}
+                  }
+                }
+              },
+              "components": {
+                "schemas": {
+                  "Database": {
+                    "type": "object",
+                    "required": ["host", "password"],
+                    "properties": {
+                      "host": {"type": "string"},
+                      "password": {"type": "string", "writeOnly": true}
+                    }
+                  }
+                }
+              }
+            }"##,
+        );
+        let schemas = file(&files, "databases/schemas.ts");
+        assert!(
+            schemas.contains("\"required\": [\n    \"host\",\n    \"password\"\n  ]"),
+            "arguments require the write-only field: {schemas}"
+        );
+        let outputs = file(&files, "databases/outputs.ts");
+        assert!(outputs.contains(r#""host""#), "{outputs}");
+        assert!(
+            outputs.contains("\"required\": [\n    \"host\"\n  ]"),
+            "responses require only the fields the API returns: {outputs}"
+        );
+        assert!(
+            !outputs.contains(r#""password""#),
+            "responses leave the write-only field out: {outputs}"
         );
     }
 

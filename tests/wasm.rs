@@ -321,7 +321,7 @@ const FEATURES: &str = r##"{
         "x-model": "pet",
         "properties": {
           "id": {"type": "string", "readOnly": true, "x-id": null},
-          "password": {"type": "string", "x-forge-sensitive": true},
+          "password": {"type": "string", "writeOnly": true, "x-forge-sensitive": true},
           "tags": {"type": "array", "items": {"type": "string"}, "minItems": 0, "maxItems": 3},
           "dataset_scope": {
             "oneOf": [
@@ -350,7 +350,7 @@ const FEATURES: &str = r##"{
           "nickname": {"x-name": "nickname", "anyOf": [{"type": "string", "x-name": "string"}, {"type": "integer"}]},
           "age": {"oneOf": [{"type": "string"}, {"type": "integer"}]}
         },
-        "required": ["id"]
+        "required": ["id", "password"]
       },
       "DatasetIDs": {
         "type": "array",
@@ -387,6 +387,7 @@ fn reads_all_of_the_forge() {
                 "extension \"x-alias\"",
                 "headers",
                 "read only true",
+                "write only true",
                 "sensitive true",
                 "default Some(",
                 "min items Some(0) max items Some(3)",

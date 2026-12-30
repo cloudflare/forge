@@ -6,7 +6,7 @@ sidebar:
   order: 7
 ---
 
-Forge is language-agnostic when running WebAssembly plugins. It loads a component, verifies that it implements the `plugin` world in `forge:plugin@0.6.0`, and invokes its `generate` export. Any language whose toolchain can compile that component can author a Forge plugin.
+Forge is language-agnostic when running WebAssembly plugins. It loads a component, verifies that it implements the `plugin` world in `forge:plugin@0.7.0`, and invokes its `generate` export. Any language whose toolchain can compile that component can author a Forge plugin.
 
 ## Host requirements
 
@@ -61,7 +61,7 @@ Generate language bindings from Forge's WIT file. Print the exact WIT for your i
 
 <PackageManagers type="exec" pkg="forge-plugin" args="wit > wit/forge.wit" />
 
-The npm package also exports the file at `@cloudflare/forge/plugin/forge.wit`, and Rust code can read `forge::wasm::WIT` when the `wasm` feature is enabled. The WIT is versioned (`0.6.0` today). Because `forge` refuses components built against an incompatible WIT version, rebuild plugins whenever you upgrade to a breaking WIT release.
+The npm package also exports the file at `@cloudflare/forge/plugin/forge.wit`, and Rust code can read `forge::wasm::WIT` when the `wasm` feature is enabled. The WIT is versioned (`0.7.0` today). Because `forge` refuses components built against an incompatible WIT version, rebuild plugins whenever you upgrade to a breaking WIT release.
 
 ## Related resources
 

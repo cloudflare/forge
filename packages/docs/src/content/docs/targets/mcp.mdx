@@ -111,7 +111,7 @@ When a request body supports multiple media types, `body` uses `anyOf` across th
 
 Forge builds JSON Schema 2020-12 definitions from its [model](/concepts/the-model/) rather than copying raw OpenAPI schemas, keeping every target consistent. Scalar-only and enum-only models are inlined. Other models become `$ref` pointers into the tool's `$defs`, containing only the models reachable by that tool.
 
-Input and output schemas differ intentionally: input schemas omit `readOnly` fields and retain descriptions and defaults to guide models selecting arguments, whereas output schemas retain `readOnly` fields and omit prose descriptions.
+Input and output schemas differ intentionally: input schemas omit `readOnly` fields and retain descriptions and defaults to guide models selecting arguments, whereas output schemas retain `readOnly` fields, omit `writeOnly` fields, and omit prose descriptions.
 
 `outputSchema` represents the JSON body of successful responses. A method with any successful response that lacks a JSON body has no `outputSchema`.
 

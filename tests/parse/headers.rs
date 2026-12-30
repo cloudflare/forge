@@ -145,7 +145,7 @@ fn deprecated_header_is_a_deprecated_field() {
 }
 
 #[test]
-fn header_is_sensitive_when_its_schema_is_and_never_read_only() {
+fn header_is_sensitive_when_its_schema_is_and_never_read_only_or_write_only() {
     let forge = parse(
         r##"{
           "openapi": "3.1.0",
@@ -159,7 +159,7 @@ fn header_is_sensitive_when_its_schema_is_and_never_read_only() {
                   {
                     "name": "X-Api-Key",
                     "in": "header",
-                    "schema": {"type": "string", "x-forge-sensitive": true, "readOnly": true}
+                    "schema": {"type": "string", "x-forge-sensitive": true, "readOnly": true, "writeOnly": true}
                   },
                   {"name": "X-Auth-Token", "in": "header", "schema": {"$ref": "#/components/schemas/Token"}},
                   {"name": "X-Trace", "in": "header", "schema": {"type": "string"}}
@@ -170,7 +170,7 @@ fn header_is_sensitive_when_its_schema_is_and_never_read_only() {
           },
           "components": {
             "schemas": {
-              "Token": {"type": "string", "x-forge-sensitive": true, "readOnly": true}
+              "Token": {"type": "string", "x-forge-sensitive": true, "readOnly": true, "writeOnly": true}
             }
           }
         }"##,
@@ -180,6 +180,7 @@ fn header_is_sensitive_when_its_schema_is_and_never_read_only() {
     for name in ["X-Api-Key", "X-Auth-Token"] {
         assert!(field(headers, name).is_sensitive(), "{name}");
         assert!(!field(headers, name).is_read_only(), "{name}");
+        assert!(!field(headers, name).is_write_only(), "{name}");
     }
     assert!(!field(headers, "X-Trace").is_sensitive());
 }

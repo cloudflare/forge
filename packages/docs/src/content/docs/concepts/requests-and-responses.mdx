@@ -118,9 +118,9 @@ A method can declare multiple success responses. For example, the TypeScript tar
 
 Forge does not read response headers.
 
-## Read-only fields
+## Read-only and write-only fields
 
-Because a model uses the same definition in requests and responses, `readOnly` fields remain on the model. `field.is_read_only()` flags them so targets can decide how to handle them: the MCP target omits `readOnly` fields from tool input schemas, whereas the TypeScript target keeps a single interface for both directions.
+Because a model uses the same definition in requests and responses, `readOnly` and `writeOnly` fields remain on the model. `field.is_read_only()` and `field.is_write_only()` flag them so targets can decide how to handle them: the MCP target omits `readOnly` fields from tool input schemas and `writeOnly` fields from output schemas, whereas the TypeScript target keeps a single interface for both directions.
 
 ## Related resources
 

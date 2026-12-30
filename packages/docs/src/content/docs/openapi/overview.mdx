@@ -74,6 +74,7 @@ Forge reads standard OpenAPI too, and these make the largest difference to the o
 - **`format`** decides dates, instants, bytes and number sizes, as [Types](/concepts/types/)
   explains.
 - **`readOnly`** keeps a field out of what a client sends, in the targets that honor it.
+- **`writeOnly`** keeps a field out of responses, in the targets that honor it.
 - **`deprecated`** on operations, schemas, properties and parameters is carried into the model, for
   targets to mark.
 - **`discriminator`** on a union names the property that tells its members apart.
