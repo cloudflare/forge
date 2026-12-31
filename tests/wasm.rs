@@ -646,7 +646,7 @@ fn dump_guest() -> &'static Path {
 /// sources.
 fn build_guest(dir: &str, args: &[&str]) -> PathBuf {
     static BUILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _build = BUILD.lock().unwrap_or_else(|err| err.into_inner());
+    let _build = BUILD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
     let source = guest_dir();
     let wit = source.join("wit/forge.wit");

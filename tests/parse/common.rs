@@ -104,8 +104,8 @@ pub fn method<'f>(forge: &'f Forge, path: &str) -> Method<'f> {
 pub fn models(forge: &Forge) -> Vec<&str> {
     let mut names: Vec<&str> = forge
         .groups()
-        .flat_map(|group| group.models())
-        .map(|model| model.schema_name())
+        .flat_map(forge::Group::models)
+        .map(forge::Model::schema_name)
         .collect();
     names.sort_unstable();
     names
@@ -115,7 +115,7 @@ pub fn models(forge: &Forge) -> Vec<&str> {
 /// placed.
 #[track_caller]
 pub fn model<'f>(forge: &'f Forge, schema_name: &str) -> Model<'f> {
-    let models = || forge.groups().flat_map(|group| group.models());
+    let models = || forge.groups().flat_map(forge::Group::models);
     let Some(model) = models().find(|model| model.schema_name() == schema_name) else {
         panic!("no model {schema_name:?} in {:?}", models().collect::<Vec<_>>());
     };
@@ -147,7 +147,7 @@ pub fn field<'f>(object: Object<'f>, wire_name: &str) -> Field<'f> {
 
 /// Returns the wire names of the fields of `object`, in order.
 pub fn field_names(object: Object<'_>) -> Vec<&str> {
-    object.fields().map(|field| field.wire_name()).collect()
+    object.fields().map(forge::Field::wire_name).collect()
 }
 
 /// Returns the scalar `ty` is.

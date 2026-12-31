@@ -48,8 +48,8 @@ enum Shape {
 /// Returns what the member `key` of an object of the kind `kind` holds, if
 /// `forge` reads it or checks it for unsupported compatibility extensions.
 fn child(kind: Kind, key: &str, value: &Value) -> Option<Shape> {
-    use Kind::*;
-    use Shape::*;
+    use Kind::{Alias, Body, Components, Document, Media, Operation, Other, Parameter, PathItem, Schema};
+    use Shape::{Elements, Entries, One, Values};
     Some(match (kind, key) {
         (Document, "info") => One(Other),
         (Document, "servers" | "tags") => Elements(Other),

@@ -46,7 +46,7 @@ fn methods(forge: &Forge) -> Vec<String> {
     let mut paths = Vec::new();
     for group in forge.groups() {
         for method in group.methods() {
-            let mut path: Vec<String> = group.path().map(|name| name.snake()).collect();
+            let mut path: Vec<String> = group.path().map(forge::Name::snake).collect();
             path.push(method.name().snake());
             paths.push(path.join("."));
         }
@@ -100,11 +100,11 @@ fn aliases_share_the_rest_of_the_operation() {
         let request = intersection(m.request().unwrap());
         let members: Vec<Vec<&str>> = request.members().map(|ty| field_names(object(ty))).collect();
         assert_eq!(members, [vec!["id"], vec!["status"]], "{path}");
-        let statuses: Vec<&str> = m.responses().map(|r| r.status()).collect();
+        let statuses: Vec<&str> = m.responses().map(forge::Response::status).collect();
         assert_eq!(statuses, ["200"], "{path}");
-        let json = m.responses().next().and_then(|r| r.json()).unwrap();
+        let json = m.responses().next().and_then(forge::Response::json).unwrap();
         assert_eq!(scalar(json.ty()), Scalar::Boolean, "{path}");
-        let errors: Vec<&str> = m.errors().map(|r| r.status()).collect();
+        let errors: Vec<&str> = m.errors().map(forge::Response::status).collect();
         assert_eq!(errors, ["404"], "{path}");
     }
 }

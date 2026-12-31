@@ -100,7 +100,9 @@ function isTextResponseMediaType(mediaType: string): boolean {
 
 function escapeMarkdownText(value: string): string {
   const special = new Set(['\\', '`', '*', '_', '[', ']', '<', '>']);
-  return [...clean(value)].map((character) => (special.has(character) ? `\\${character}` : character)).join('');
+  return Array.from(clean(value))
+    .map((character) => (special.has(character) ? `\\${character}` : character))
+    .join('');
 }
 
 function headingName(node: RenderedSchemaNodeSchema): string {

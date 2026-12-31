@@ -1,6 +1,7 @@
 //! TypeScript types, following specs/03-schema-types.md.
 
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use forge::ts::{Fragment, Ident, frag, join};
 use forge::{EnumValue, Field, Model, Number, Object, Scalar, Type};
@@ -238,8 +239,12 @@ pub(crate) fn js_string(s: &str) -> String {
             '\t' => out.push_str("\\t"),
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
-            '\u{2028}' | '\u{2029}' => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            '\u{2028}' | '\u{2029}' => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c if c < ' ' => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }

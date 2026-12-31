@@ -123,10 +123,12 @@ impl<'de> Visitor<'de> for JsonVisitor {
         Ok(Json::Bool(v))
     }
 
+    #[expect(clippy::cast_precision_loss, reason = "JSON numbers are f64s, as in JavaScript")]
     fn visit_i64<E: de::Error>(self, v: i64) -> Result<Json, E> {
         Ok(Json::Number(v as f64))
     }
 
+    #[expect(clippy::cast_precision_loss, reason = "JSON numbers are f64s, as in JavaScript")]
     fn visit_u64<E: de::Error>(self, v: u64) -> Result<Json, E> {
         Ok(Json::Number(v as f64))
     }

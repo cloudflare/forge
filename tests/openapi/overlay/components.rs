@@ -298,14 +298,14 @@ fn v12_reference_with_malformed_pointer_prefix_is_rejected() {
             name,
             SPEC,
             &format!(
-                r##"{{
+                r#"{{
   "overlay": "1.2.0",
   "info": {{"title": "fix", "version": "1"}},
   "components": {{"actions": {{"foo": {{"fields": {{"update": {{"x": 1}}}}}}}}}},
   "actions": [
     {{"$ref": "{bad_ref}", "target": "$.info"}}
   ]
-}}"##
+}}"#
             ),
         );
 
@@ -322,16 +322,16 @@ fn v12_reference_with_malformed_pointer_prefix_is_rejected() {
 #[test]
 fn v12_reusable_action_peer_action_fields_rejected() {
     for (name, peer) in [
-        ("v12-peer-target", r##""target": "$.info""##),
-        ("v12-peer-update", r##""update": {"description": "wrong"}"##),
-        ("v12-peer-copy", r##""copy": "$.info.title""##),
-        ("v12-peer-remove", r##""remove": true"##),
+        ("v12-peer-target", r#""target": "$.info""#),
+        ("v12-peer-update", r#""update": {"description": "wrong"}"#),
+        ("v12-peer-copy", r#""copy": "$.info.title""#),
+        ("v12-peer-remove", r#""remove": true"#),
     ] {
         let (spec, ov) = files(
             name,
             SPEC,
             &format!(
-                r##"{{
+                r#"{{
   "overlay": "1.2.0",
   "info": {{"title": "fix", "version": "1"}},
   "components": {{
@@ -343,7 +343,7 @@ fn v12_reusable_action_peer_action_fields_rejected() {
     }}
   }},
   "actions": [{{"target": "$", "update": {{"x-marker": 1}}}}]
-}}"##
+}}"#
             ),
         );
 
@@ -389,9 +389,9 @@ fn v12_reusable_fields_cannot_contain_target() {
 #[test]
 fn v12_reference_object_cannot_carry_action_fields_directly() {
     for (name, extra) in [
-        ("ref-with-update", r##""update": {"description": "d"}"##),
-        ("ref-with-copy", r##""copy": "$.info.title""##),
-        ("ref-with-remove", r##""remove": true"##),
+        ("ref-with-update", r#""update": {"description": "d"}"#),
+        ("ref-with-copy", r#""copy": "$.info.title""#),
+        ("ref-with-remove", r#""remove": true"#),
     ] {
         let (spec, ov) = files(
             name,
@@ -462,12 +462,12 @@ fn v12_reference_without_target_is_rejected() {
 fn v12_absolute_file_self_identifier_is_accepted() {
     let doc = apply(
         "v12-self-absolute-file",
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "$self": "file:///identifiers/fix.overlay.json",
   "info": {"title": "fix", "version": "1"},
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     );
 
     assert_eq!(doc["info"]["description"], "d");
@@ -479,12 +479,12 @@ fn v12_absolute_file_self_identifier_is_accepted() {
 fn v12_absolute_urn_self_identifier_is_accepted() {
     let doc = apply(
         "v12-self-urn",
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "$self": "urn:example:overlays:fix",
   "info": {"title": "fix", "version": "1"},
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     );
 
     assert_eq!(doc["info"]["description"], "d");
@@ -496,12 +496,12 @@ fn v12_absolute_urn_self_identifier_is_accepted() {
 fn v12_relative_self_identifier_is_accepted() {
     let doc = apply(
         "v12-self-relative",
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "$self": "fix.overlay.json",
   "info": {"title": "fix", "version": "1"},
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     );
 
     assert_eq!(doc["info"]["description"], "d");
@@ -523,12 +523,12 @@ fn v12_self_with_fragment_is_rejected_mode_b() {
             &format!("v12-self-fragment-mode-b-{}", bad.replace(['/', '.', '#', ':'], "_")),
             SPEC,
             &format!(
-                r##"{{
+                r#"{{
   "overlay": "1.2.0",
   "$self": "{bad}",
   "info": {{"title": "fix", "version": "1"}},
   "actions": [{{"target": "$.info", "update": {{"description": "d"}}}}]
-}}"##
+}}"#
             ),
         );
 
@@ -558,13 +558,13 @@ fn v12_self_with_fragment_is_rejected_mode_a() {
         fs::write(
             d.join("overlay.json"),
             format!(
-                r##"{{
+                r#"{{
   "overlay": "1.2.0",
   "$self": "{bad}",
   "info": {{"title": "fix", "version": "1"}},
   "extends": "./spec.json",
   "actions": [{{"target": "$.info", "update": {{"description": "d"}}}}]
-}}"##
+}}"#
             ),
         )
         .unwrap();
@@ -586,12 +586,12 @@ fn v12_extends_with_fragment_is_rejected_in_every_mode() {
     fs::write(d.join("spec.json"), SPEC).unwrap();
     fs::write(
         d.join("overlay.json"),
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "info": {"title": "fix", "version": "1"},
   "extends": "./spec.json#/paths/~1a",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     )
     .unwrap();
     failed_with(
@@ -603,12 +603,12 @@ fn v12_extends_with_fragment_is_rejected_in_every_mode() {
     let d = dir("v12-extends-fragment-mode-a-absolute");
     fs::write(
         d.join("overlay.json"),
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "info": {"title": "fix", "version": "1"},
   "extends": "file:///openapi.yaml#/paths/~1a",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     )
     .unwrap();
     failed_with(
@@ -620,12 +620,12 @@ fn v12_extends_with_fragment_is_rejected_in_every_mode() {
     let (spec, ov) = files(
         "v12-extends-fragment-mode-b-relative",
         SPEC,
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "info": {"title": "fix", "version": "1"},
   "extends": "./spec.yaml#/paths/~1a",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     );
     failed_with(
         overlay(&[spec.to_str().unwrap(), ov.to_str().unwrap()], ""),
@@ -637,12 +637,12 @@ fn v12_extends_with_fragment_is_rejected_in_every_mode() {
     let (spec, ov) = files(
         "v12-extends-fragment-mode-b-absolute",
         SPEC,
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "info": {"title": "fix", "version": "1"},
   "extends": "file:///openapi.yaml#/paths/~1a",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     );
     failed_with(
         overlay(&[spec.to_str().unwrap(), ov.to_str().unwrap()], ""),
@@ -659,12 +659,12 @@ fn v12_mode_a_no_self_resolves_extends_against_overlay_retrieval_uri() {
     fs::write(d.join("spec.json"), SPEC).unwrap();
     fs::write(
         d.join("overlay.json"),
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "info": {"title": "fix", "version": "1"},
   "extends": "./spec.json",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     )
     .unwrap();
 
@@ -688,21 +688,21 @@ fn v12_mode_a_absolute_self_resolves_extends_against_self_not_disk() {
     // accidental coercion. If forge wrongly uses the on-disk directory
     // as the base it loads this file; the test asserts that tag never
     // reaches stdout.
-    let decoy_spec = r##"{
+    let decoy_spec = r#"{
   "openapi": "3.0.3",
   "info": {"title": "DECOY-MUST-NOT-LOAD", "version": "1"},
   "paths": {"/a": {"get": {"operationId": "aGet", "responses": {"200": {"description": "ok"}}}}}
-}"##;
+}"#;
     fs::write(d.join("openapi.yaml"), decoy_spec).unwrap();
     fs::write(
         d.join("overlay.json"),
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "$self": "file:///identifiers/overlays/fix.overlay.json",
   "info": {"title": "fix", "version": "1"},
   "extends": "openapi.yaml",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     )
     .unwrap();
 
@@ -735,7 +735,7 @@ fn v12_mode_a_absolute_self_resolves_extends_against_self_not_disk() {
 fn v12_mode_b_extends_identifier_matches_target_self() {
     let d = dir("v12-extends-matches-target-self");
     // Target spec declares its own `$self` as a plain identity label.
-    let target_spec = r##"{
+    let target_spec = r#"{
   "openapi": "3.0.3",
   "$self": "file:///identifiers/openapi.yaml",
   "info": {"title": "t", "version": "1"},
@@ -747,20 +747,20 @@ fn v12_mode_b_extends_identifier_matches_target_self() {
       }
     }
   }
-}"##;
+}"#;
     fs::write(d.join("spec.json"), target_spec).unwrap();
     fs::write(
         d.join("overlay.json"),
         // $self is `file:///identifiers/overlays/fix.overlay.json`, extends
         // is `../openapi.yaml`. RFC 3986 resolves that to
         // `file:///identifiers/openapi.yaml`, which matches target_spec's $self.
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "$self": "file:///identifiers/overlays/fix.overlay.json",
   "info": {"title": "fix", "version": "1"},
   "extends": "../openapi.yaml",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     )
     .unwrap();
 
@@ -783,7 +783,7 @@ fn v12_mode_b_extends_identifier_matches_target_self() {
 #[test]
 fn v12_mode_b_extends_identifier_mismatched_against_target_self_is_rejected() {
     let d = dir("v12-extends-mismatches-target-self");
-    let target_spec = r##"{
+    let target_spec = r#"{
   "openapi": "3.0.3",
   "$self": "file:///identifiers/other/openapi.yaml",
   "info": {"title": "t", "version": "1"},
@@ -795,17 +795,17 @@ fn v12_mode_b_extends_identifier_mismatched_against_target_self_is_rejected() {
       }
     }
   }
-}"##;
+}"#;
     fs::write(d.join("spec.json"), target_spec).unwrap();
     fs::write(
         d.join("overlay.json"),
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "$self": "file:///identifiers/overlays/fix.overlay.json",
   "info": {"title": "fix", "version": "1"},
   "extends": "../openapi.yaml",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     )
     .unwrap();
 
@@ -831,7 +831,7 @@ fn v12_mode_b_extends_identifier_mismatched_against_target_self_is_rejected() {
 #[test]
 fn v12_mode_a_extends_identifier_mismatched_against_target_self_is_rejected() {
     let d = dir("v12-mode-a-extends-mismatches-target-self");
-    let target_spec = r##"{
+    let target_spec = r#"{
   "openapi": "3.0.3",
   "$self": "urn:example:some-other-document",
   "info": {"title": "t", "version": "1"},
@@ -843,16 +843,16 @@ fn v12_mode_a_extends_identifier_mismatched_against_target_self_is_rejected() {
       }
     }
   }
-}"##;
+}"#;
     fs::write(d.join("spec.json"), target_spec).unwrap();
     fs::write(
         d.join("overlay.json"),
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "info": {"title": "fix", "version": "1"},
   "extends": "./spec.json",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     )
     .unwrap();
 
@@ -868,7 +868,7 @@ fn v12_mode_a_extends_identifier_mismatched_against_target_self_is_rejected() {
 #[test]
 fn v12_mode_a_relative_target_self_matches_resolved_extends() {
     let d = dir("v12-mode-a-relative-target-self");
-    let target_spec = r##"{
+    let target_spec = r#"{
   "openapi": "3.2.0",
   "$self": "spec.json",
   "info": {"title": "t", "version": "1"},
@@ -880,16 +880,16 @@ fn v12_mode_a_relative_target_self_matches_resolved_extends() {
       }
     }
   }
-}"##;
+}"#;
     fs::write(d.join("spec.json"), target_spec).unwrap();
     fs::write(
         d.join("overlay.json"),
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "info": {"title": "fix", "version": "1"},
   "extends": "spec.json",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     )
     .unwrap();
 
@@ -955,13 +955,13 @@ fn v12_mode_a_relative_self_plus_relative_extends_two_step_resolution() {
     let overlay_path = actual.join("fix.json");
     fs::write(
         &overlay_path,
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "$self": "../canonical/overlays/fix.overlay.json",
   "info": {"title": "fix", "version": "1"},
   "extends": "../openapi.yaml",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     )
     .unwrap();
 
@@ -986,12 +986,12 @@ fn v12_mode_a_no_self_loads_sibling_extends() {
     fs::write(d.join("openapi.yaml"), serde_json::to_string_pretty(&target).unwrap()).unwrap();
     fs::write(
         d.join("overlay.json"),
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "info": {"title": "fix", "version": "1"},
   "extends": "./openapi.yaml",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     )
     .unwrap();
 
@@ -1015,13 +1015,13 @@ fn v12_file_self_resolved_extends_must_name_resolved_identifier() {
     fs::write(d.join("openapi.yaml"), SPEC).unwrap();
     fs::write(
         d.join("overlay.json"),
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "$self": "file:///nonexistent/identifiers/overlays/fix.json",
   "info": {"title": "fix", "version": "1"},
   "extends": "./openapi.yaml",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     )
     .unwrap();
 
@@ -1041,12 +1041,12 @@ fn v12_mode_a_missing_relative_extends_reports_resolved_path() {
     let d = dir("v12-missing-relative-extends");
     fs::write(
         d.join("overlay.json"),
-        r##"{
+        r#"{
   "overlay": "1.2.0",
   "info": {"title": "fix", "version": "1"},
   "extends": "./does-not-exist.yaml",
   "actions": [{"target": "$.info", "update": {"description": "d"}}]
-}"##,
+}"#,
     )
     .unwrap();
 
@@ -1074,12 +1074,12 @@ fn v12_mode_b_accepts_local_extends_without_fetching() {
             &format!("v12-mode-b-extends-{}", extends.replace(['/', ':', '.'], "_")),
             SPEC,
             &format!(
-                r##"{{
+                r#"{{
   "overlay": "1.2.0",
   "info": {{"title": "fix", "version": "1"}},
   "extends": "{extends}",
   "actions": [{{"target": "$.info", "update": {{"description": "d"}}}}]
-}}"##
+}}"#
             ),
         );
 

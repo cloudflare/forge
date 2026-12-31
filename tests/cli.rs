@@ -297,7 +297,7 @@ fn inspect_methods() {
 
 #[test]
 fn inspect_methods_with_parameters() {
-    let spec = r#"openapi: 3.0.3
+    let spec = r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /{parent_id}/{item_id}/{revision}:
@@ -336,7 +336,7 @@ components:
             color: {type: string}
             size: {type: integer, x-forge-property-name: maxSize}
         children: {type: array, items: {$ref: '#/components/schemas/Item'}}
-"#;
+";
     let out = inspect(&["methods", "-"], spec);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let methods: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -358,7 +358,7 @@ components:
 
 #[test]
 fn inspect_methods_omits_partial_parameter_lists() {
-    let spec = r#"openapi: 3.0.3
+    let spec = r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /items:
@@ -383,7 +383,7 @@ components:
       type: object
       properties:
         next: {$ref: '#/components/schemas/Node'}
-"#;
+";
     let out = inspect(&["methods", "-"], spec);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let methods: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
@@ -396,7 +396,7 @@ fn inspect_methods_parameter_edge_cases() {
     let cases: &[(&str, &str, serde_json::Value)] = &[
         (
             "optional requestBody makes required schema fields optional unless overridden",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /items:
@@ -414,7 +414,7 @@ paths:
                 name: {type: string}
                 forced: {type: string}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "name", "required": false},
                 {"name": "forced", "required": true}
@@ -422,7 +422,7 @@ paths:
         ),
         (
             "parameterized mixed-case multipart honors x-forge-property-name and body.required",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /upload:
@@ -439,7 +439,7 @@ paths:
                 file_data: {type: string, x-forge-property-name: payload}
                 meta: {type: object, properties: {title: {type: string}}}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "payload", "required": true},
                 {"name": "meta", "required": false}
@@ -447,7 +447,7 @@ paths:
         ),
         (
             "unsupported media type returns null instead of omitting body parameters",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /raw:
@@ -459,12 +459,12 @@ paths:
           text/plain:
             schema: {type: string}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::Value::Null,
         ),
         (
             "json plus multipart returns null",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /mixed:
@@ -478,12 +478,12 @@ paths:
           multipart/form-data:
             schema: {type: object, properties: {b: {type: string}}}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::Value::Null,
         ),
         (
             "top-level non-object body (array or map) returns null",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /batch:
@@ -495,12 +495,12 @@ paths:
           application/json:
             schema: {type: array, items: {type: string}}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::Value::Null,
         ),
         (
             "mixed nested allOf (fields + additionalProperties) returns null",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /config:
@@ -520,12 +520,12 @@ paths:
                     - type: object
                       additionalProperties: {type: string}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::Value::Null,
         ),
         (
             "array of $ref scalar/enum model supports explicit positional while array of object omits it",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /tags:
@@ -548,7 +548,7 @@ components:
   schemas:
     Tag: {type: string}
     Obj: {type: object, properties: {id: {type: string}}}
-"#,
+",
             serde_json::json!([
                 {"name": "tags", "required": false, "positional": true},
                 {"name": "items", "required": false}
@@ -556,7 +556,7 @@ components:
         ),
         (
             "path default clears required and suppresses positional; non-scalar default returns null",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /zones/{zone_id}:
@@ -565,14 +565,14 @@ paths:
       x-forge-params:
         zone_id: {default: default-zone, positional: true}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "zone-id", "required": false}
             ]),
         ),
         (
             "non-scalar path default returns null",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /zones/{zone_id}:
@@ -581,7 +581,7 @@ paths:
       x-forge-params:
         zone_id: {default: {}}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::Value::Null,
         ),
         (
@@ -602,7 +602,7 @@ paths:
         ),
         (
             "duplicate parameter names across path and body return null",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /items/{id}:
@@ -617,12 +617,12 @@ paths:
               properties:
                 id: {type: string}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::Value::Null,
         ),
         (
             "nullable oneOf unwraps to field while multi-variant oneOf returns null",
-            r#"openapi: 3.1.0
+            r"openapi: 3.1.0
 info: {title: t, version: '1'}
 paths:
   /nullable:
@@ -638,14 +638,14 @@ paths:
                 note:
                   oneOf: [{type: string}, {type: 'null'}]
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "note", "required": false}
             ]),
         ),
         (
             "multi-variant oneOf body returns null",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /union:
@@ -660,12 +660,12 @@ paths:
                 - {type: object, properties: {a: {type: string}}}
                 - {type: object, properties: {b: {type: string}}}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::Value::Null,
         ),
         (
             "$ref to components/parameters and components/requestBodies resolves parameters",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /items/{item_id}:
@@ -690,7 +690,7 @@ components:
             required: [label]
             properties:
               label: {type: string}
-"#,
+",
             serde_json::json!([
                 {"name": "item-id", "required": true},
                 {"name": "verbose-mode", "required": false},
@@ -699,7 +699,7 @@ components:
         ),
         (
             "operation parameter overrides path-item parameter of the same name",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /items:
@@ -710,14 +710,14 @@ paths:
       parameters:
         - {in: query, name: filter, required: true, schema: {type: string}}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "filter", "required": true}
             ]),
         ),
         (
             "x-forge-parameter-name renames path, query, and header; flagName overrides mixed-case header",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /items/{item_id}:
@@ -731,7 +731,7 @@ paths:
       x-forge-params:
         X-FooBar: {flagName: x-foo-bar}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "key", "required": true},
                 {"name": "page", "required": false},
@@ -741,7 +741,7 @@ paths:
         ),
         (
             "hidden: true omits path, header, and body parameters",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /items/{secret_id}:
@@ -763,14 +763,14 @@ paths:
                 internal_note: {type: string}
                 visible: {type: string}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "visible", "required": false}
             ]),
         ),
         (
             "path default: null keeps required: true and preserves explicit positional",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /zones/{zone_id}:
@@ -779,14 +779,14 @@ paths:
       x-forge-params:
         zone_id: {default: null, positional: true}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "zone-id", "required": true, "positional": true}
             ]),
         ),
         (
             "3-level nested objects require every ancestor to be required",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /nested:
@@ -819,7 +819,7 @@ paths:
                       properties:
                         leaf: {type: string}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "req-root-req-mid-leaf", "required": true},
                 {"name": "opt-root-req-mid-leaf", "required": false}
@@ -827,7 +827,7 @@ paths:
         ),
         (
             "clean allOf of two field-bearing objects flattens both",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /combined:
@@ -845,7 +845,7 @@ paths:
                 - type: object
                   properties: {b: {type: integer}}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "a", "required": true},
                 {"name": "b", "required": false}
@@ -853,7 +853,7 @@ paths:
         ),
         (
             "vendor +json alone works and application/json is preferred over vendor +json",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /vendor:
@@ -873,14 +873,14 @@ paths:
               required: [json_field]
               properties: {json_field: {type: string}}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "json-field", "required": true}
             ]),
         ),
         (
             "vendor +json alone emits its fields",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /vendor-only:
@@ -895,14 +895,14 @@ paths:
               required: [vendor_field]
               properties: {vendor_field: {type: string}}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "vendor-field", "required": true}
             ]),
         ),
         (
             "top-level additionalProperties-only object returns null",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /map:
@@ -916,12 +916,12 @@ paths:
               type: object
               additionalProperties: {type: string}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::Value::Null,
         ),
         (
             "boolean and map top-level body fields omit positional: true",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /flags:
@@ -940,7 +940,7 @@ paths:
                 enabled: {type: boolean}
                 labels: {type: object, additionalProperties: {type: string}}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "enabled", "required": false},
                 {"name": "labels", "required": false}
@@ -948,7 +948,7 @@ paths:
         ),
         (
             "readOnly multipart field is omitted",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /mp:
@@ -964,14 +964,14 @@ paths:
                 id: {type: string, readOnly: true}
                 file: {type: string}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::json!([
                 {"name": "file", "required": false}
             ]),
         ),
         (
             "non-object x-forge-params returns null",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /items:
@@ -979,12 +979,12 @@ paths:
       operationId: list
       x-forge-params: []
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::Value::Null,
         ),
         (
             "non-object x-forge-params entry returns null",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /items/{id}:
@@ -993,7 +993,7 @@ paths:
       x-forge-params:
         id: true
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::Value::Null,
         ),
         (
@@ -1012,7 +1012,7 @@ paths:
         ),
         (
             "non-kebab flagName returns null",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /items/{id}:
@@ -1021,12 +1021,12 @@ paths:
       x-forge-params:
         id: {flagName: BadName}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::Value::Null,
         ),
         (
             "duplicate flagName collision returns null",
-            r#"openapi: 3.0.3
+            r"openapi: 3.0.3
 info: {title: t, version: '1'}
 paths:
   /items:
@@ -1038,7 +1038,7 @@ paths:
       x-forge-params:
         b: {flagName: a}
       responses: {'200': {description: ok}}
-"#,
+",
             serde_json::Value::Null,
         ),
     ];

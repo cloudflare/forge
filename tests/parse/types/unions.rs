@@ -13,7 +13,7 @@ const A_AND_B: &str = r#"{
 
 /// Returns each case of `discriminator` as its value and the [`kind`] of
 /// its member, sorted.
-fn cases<'f>(discriminator: Discriminator<'f>) -> Vec<(&'f str, String)> {
+fn cases(discriminator: Discriminator<'_>) -> Vec<(&str, String)> {
     let mut cases: Vec<_> = discriminator.cases().map(|(value, ty)| (value, kind(ty))).collect();
     cases.sort();
     cases

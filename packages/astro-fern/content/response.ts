@@ -24,7 +24,7 @@ export function preferredResponse<T extends { status: string }>(responses: reado
 }
 
 /** Prefer JSON with a schema, then any schema, then JSON, then source order. */
-export function preferredResponseRepresentation<T extends { mediaType: string; schema: unknown | null }>(
+export function preferredResponseRepresentation<T extends { mediaType: string; schema: unknown }>(
   representations: readonly T[],
 ): T | undefined {
   return (

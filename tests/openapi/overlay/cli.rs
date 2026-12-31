@@ -4,6 +4,7 @@
 //! applied in order, `extends` resolution and HTTP rejection, output
 //! byte-fidelity, and IO failure modes (missing files, malformed documents).
 
+use std::fmt::Write as _;
 use std::fs;
 
 use crate::common::{
@@ -430,7 +431,7 @@ fn mode_b_yaml_spec_keeps_its_strings_and_its_indentation() {
 fn mode_b_large_yaml_spec_is_read() {
     let mut document = String::from("openapi: 3.1.0\ninfo:\n  title: t\n  version: '1'\ncomponents:\n  schemas:\n");
     for n in 0..100_000 {
-        document.push_str(&format!("    S{n}: {{type: string}}\n"));
+        let _ = writeln!(document, "    S{n}: {{type: string}}");
     }
     let (spec, ov) = files_ext(
         "mode-b-large-yaml",
@@ -1174,14 +1175,14 @@ fn stdin_spec_from_symlinked_cwd_relativizes_refs() {
     let ov = overlays_dir.join("fix.json");
     fs::write(
         &ov,
-        r##"{
+        r#"{
   "overlay": "1.0.0",
   "info": {"title": "fix", "version": "1"},
   "actions": [{
     "target": "$.paths[\"/a\"].get",
     "update": {"requestBody": {"$ref": "./schemas/Foo.yaml#/X"}}
   }]
-}"##,
+}"#,
     )
     .unwrap();
 

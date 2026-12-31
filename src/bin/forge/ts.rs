@@ -83,7 +83,7 @@ impl forge::File for File {
 /// Returns the names of the groups down to `group`, in camelCase and
 /// separated by dots, for errors: empty for the root.
 pub(crate) fn path(group: Group<'_>) -> String {
-    group.path().map(|name| name.camel()).collect::<Vec<_>>().join(".")
+    group.path().map(forge::Name::camel).collect::<Vec<_>>().join(".")
 }
 
 /// Returns the models placed directly in `group`, sorted by schema name.

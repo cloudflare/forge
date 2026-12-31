@@ -13,7 +13,7 @@ fn body(forge: &Forge) -> Body<'_> {
 }
 
 fn media_types<'f>(contents: impl Iterator<Item = Content<'f>>) -> Vec<&'f str> {
-    contents.map(|content| content.media_type()).collect()
+    contents.map(forge::Content::media_type).collect()
 }
 
 #[test]

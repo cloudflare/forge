@@ -29,6 +29,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use forge::ts::{self, Ident, Module, PREAMBLE, p};
 use forge::{Availability, Content, Err, Field, Forge, Group, HttpMethod, Location, Method, Model, Name, Plugin, Type};
@@ -59,10 +60,7 @@ impl Plugin for Generator {
             content: format!("{PREAMBLE}{source}"),
         }));
         let all: Vec<Group<'_>> = forge.groups().collect();
-        let per_group = all
-            .par_iter()
-            .map(|&group| group_files(group))
-            .collect::<Result<Vec<_>, Err>>()?;
+        let per_group: Vec<Vec<File>> = all.par_iter().map(|&group| group_files(group)).collect();
         files.extend(per_group.into_iter().flatten());
         Ok(files.into_iter())
     }
@@ -70,11 +68,11 @@ impl Plugin for Generator {
 
 /// Returns the files of `group`: a `tools.ts` with the tools of its methods,
 /// and the schemas of the models placed in it.
-fn group_files(group: Group<'_>) -> Result<Vec<File>, Err> {
+fn group_files(group: Group<'_>) -> Vec<File> {
     let mut tools = Vec::new();
     for (m, name) in verdicts(group) {
         if let Some(name) = name {
-            tools.push(Tool::new(m, name)?);
+            tools.push(Tool::new(m, name));
         }
     }
     tools.sort_by(|a, b| a.name.cmp(&b.name));
@@ -83,11 +81,11 @@ fn group_files(group: Group<'_>) -> Result<Vec<File>, Err> {
         files.push(File::Ts(tools_file(group, &tools)));
     }
     files.extend(model_files(
-        Module::group(group),
+        &Module::group(group),
         group.models(),
         std::iter::once(group).chain(group.descendants()),
     ));
-    Ok(files)
+    files
 }
 
 /// A file of the server.
@@ -160,7 +158,7 @@ fn path_names(m: Method<'_>) -> Vec<&str> {
     parameters(m.request())
         .into_iter()
         .filter(|&f| m.location(f) == Some(Location::Path))
-        .map(|f| f.wire_name())
+        .map(forge::Field::wire_name)
         .collect()
 }
 
@@ -170,16 +168,21 @@ fn input_types(m: Method<'_>) -> Vec<Type<'_>> {
     let mut types: Vec<Type<'_>> = parameters(m.request())
         .into_iter()
         .filter(|&f| m.location(f).is_some())
-        .map(|f| f.ty())
+        .map(forge::Field::ty)
         .collect();
     types.extend(
         m.headers()
             .into_iter()
-            .flat_map(|h| h.fields())
+            .flat_map(forge::Object::fields)
             .filter(|f| !f.is_read_only())
-            .map(|f| f.ty()),
+            .map(forge::Field::ty),
     );
-    types.extend(m.body().into_iter().flat_map(|b| b.contents()).map(|c| c.ty()));
+    types.extend(
+        m.body()
+            .into_iter()
+            .flat_map(forge::Body::contents)
+            .map(forge::Content::ty),
+    );
     types
 }
 
@@ -188,7 +191,7 @@ fn input_types(m: Method<'_>) -> Vec<Type<'_>> {
 fn output_types(m: Method<'_>) -> Vec<Type<'_>> {
     m.responses()
         .chain(m.errors())
-        .filter_map(|r| r.json().map(|c| c.ty()))
+        .filter_map(|r| r.json().map(forge::Content::ty))
         .collect()
 }
 
@@ -257,7 +260,7 @@ impl Params {
 
 impl<'f> Tool<'f> {
     /// Returns the tool of `m` named `name`. [`check`] has accepted `m`.
-    fn new(m: Method<'f>, name: String) -> Result<Tool<'f>, String> {
+    fn new(m: Method<'f>, name: String) -> Tool<'f> {
         let mut refs = Refs::new();
         let mut path_params = Params::default();
         let mut query_params = Params::default();
@@ -278,7 +281,7 @@ impl<'f> Tool<'f> {
         for field in m
             .headers()
             .into_iter()
-            .flat_map(|h| h.fields())
+            .flat_map(forge::Object::fields)
             .filter(|f| !f.is_read_only())
         {
             // Header names are case-insensitive; lower case is how HTTP/2
@@ -290,7 +293,7 @@ impl<'f> Tool<'f> {
 
         // A body in more than one media type is in the one the
         // `content-type` header names, or else the one its value fits.
-        let contents: Vec<Content<'_>> = m.body().into_iter().flat_map(|b| b.contents()).collect();
+        let contents: Vec<Content<'_>> = m.body().into_iter().flat_map(forge::Body::contents).collect();
         if contents.len() > 1 && !headers.iter().any(|h| h == "content-type") {
             let types: Vec<&str> = contents.iter().map(|c| c.media_type()).collect();
             header_params.properties.insert(
@@ -358,7 +361,7 @@ impl<'f> Tool<'f> {
             std::collections::BTreeMap::new()
         };
 
-        Ok(Tool {
+        Tool {
             method: m,
             name,
             properties: Value::Object(properties),
@@ -371,7 +374,7 @@ impl<'f> Tool<'f> {
             response_defs: Schemas::OUTPUT.defs(&response_refs),
             output,
             output_defs,
-        })
+        }
     }
 
     /// Returns the hints of the tool, from the HTTP method. A method that
@@ -554,7 +557,7 @@ fn constant_name(key: &str) -> String {
 /// groups whose methods can use the models: the group of `dir` and those
 /// below it.
 fn model_files<'f>(
-    dir: Module,
+    dir: &Module,
     placed: impl Iterator<Item = Model<'f>>,
     groups: impl Iterator<Item = Group<'f>>,
 ) -> Vec<File> {
@@ -823,7 +826,7 @@ fn index(forge: &Forge, groups: &[Group<'_>]) -> ts::File {
             let alias = if group.parent().is_none() {
                 "root".to_owned()
             } else {
-                let names: Vec<String> = group.path().map(|name| name.camel()).collect();
+                let names: Vec<String> = group.path().map(forge::Name::camel).collect();
                 ts_identifier(&names.join("_"))
             };
             let ident = Module::group(*group)
@@ -853,7 +856,7 @@ fn json_property(f: &mut ts::File, key: &str, value: &Value) {
 }
 
 /// Returns `value` with the keys of every object in it sorted, so that the
-/// JSON it prints is the same whether or not serde_json's `preserve_order`
+/// JSON it prints is the same whether or not `serde_json`'s `preserve_order`
 /// feature, which `forge normalize` turns on, keeps them in the order they
 /// were inserted.
 fn sorted(value: &Value) -> Value {
@@ -879,7 +882,7 @@ fn path_template(template: &str) -> String {
             break;
         };
         out.push_str(&template_text(&rest[..start]));
-        out.push_str(&format!("${{{}}}", string(&rest[start + 1..start + len])));
+        let _ = write!(out, "${{{}}}", string(&rest[start + 1..start + len]));
         rest = &rest[start + len + 1..];
     }
     out.push_str(&template_text(rest));
@@ -1249,7 +1252,7 @@ mod tests {
     #[test]
     fn bodies_in_any_media_type() {
         let files = generate(
-            r##"{
+            r#"{
               "openapi": "3.1.0",
               "info": {"title": "t", "version": "1"},
               "paths": {
@@ -1303,7 +1306,7 @@ mod tests {
                   }
                 }
               }
-            }"##,
+            }"#,
         );
         let tools = file(&files, "kv/tools.ts");
         let compact: String = tools.split_whitespace().collect();

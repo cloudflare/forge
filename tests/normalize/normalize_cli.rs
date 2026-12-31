@@ -528,7 +528,7 @@ fn normalized_yaml_is_read_by_forge_as_the_json_is() {
     let names = |forge: &Forge| -> Vec<String> {
         forge
             .groups()
-            .flat_map(|group| group.methods())
+            .flat_map(forge::Group::methods)
             .map(|method| {
                 format!(
                     "{:?}.{}",

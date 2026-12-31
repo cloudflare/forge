@@ -69,16 +69,15 @@ function sourceOf(holder: object, key: string): string | undefined {
   return sources.get(holder)?.get(key);
 }
 
-type Reviver = (this: unknown, key: string, value: unknown, context?: { source?: string }) => unknown;
+type Reviver = (this: object, key: string, value: unknown, context?: { source?: string }) => unknown;
 
 const recordSource: Reviver = function (key, value, context) {
   const source = context?.source;
   if (typeof value === 'number' && !Number.isSafeInteger(value) && source !== undefined && /^-?\d+$/.test(source)) {
-    const holder = this as object;
-    let keys = sources.get(holder);
+    let keys = sources.get(this);
     if (keys === undefined) {
       keys = new Map();
-      sources.set(holder, keys);
+      sources.set(this, keys);
     }
     keys.set(key, source);
   }
@@ -290,7 +289,7 @@ export function discriminated(
 
 // attempt returns the result of fn, or fallback when the value is not in the
 // form fn expects. A missing global, such as Temporal, is still thrown.
-function attempt<T>(fn: () => T, fallback: unknown): T | unknown {
+function attempt(fn: () => unknown, fallback: unknown): unknown {
   try {
     return fn();
   } catch (e) {
@@ -302,6 +301,7 @@ function attempt<T>(fn: () => T, fallback: unknown): T | unknown {
 }
 
 function toText(value: unknown): unknown {
+  // oxlint-disable-next-line typescript/no-base-to-string -- A Temporal value prints as its ISO 8601 string.
   return typeof value === 'object' && value !== null ? String(value) : value;
 }
 
@@ -349,7 +349,8 @@ export const bytes: Codec = {
   encode: (value) => (value instanceof Uint8Array ? toBase64(value) : value),
 };
 
-type WithRawJSON = { rawJSON(text: string): unknown };
+type WithRawJSON = { rawJSON: (text: string) => unknown };
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- TypeScript's lib doesn't declare JSON.rawJSON yet.
 const rawJSON = (JSON as unknown as WithRawJSON).rawJSON;
 
 /**

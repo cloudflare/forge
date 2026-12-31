@@ -127,7 +127,7 @@ fn scenario_files(version: &str, kind: &str) -> Vec<PathBuf> {
         .join(version)
         .join(kind);
     let mut paths: Vec<_> = fs::read_dir(&root)
-        .unwrap_or_else(|e| panic!("read {root:?}: {e}"))
+        .unwrap_or_else(|e| panic!("read {}: {e}", root.display()))
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("yaml"))
