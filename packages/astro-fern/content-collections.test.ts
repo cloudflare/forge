@@ -1,3 +1,8 @@
+import { EventEmitter } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { FernArtifactGeneration } from './artifacts.ts';
@@ -485,4 +490,219 @@ test('content loading accepts a renderer that escapes source HTML and neutralize
   await assertSanitizedMarkdownRenderer(
     async () => '<p>&lt;i data-astro-fern-probe&gt;&lt;/i&gt; <a href="#">probe</a></p>',
   );
+});
+
+function fakeWatcher() {
+  const emitter = new EventEmitter();
+  const watcher = Object.assign(emitter, {
+    add() {
+      return watcher;
+    },
+  }) as unknown as NonNullable<FernContentLoaderContext['watcher']>;
+  const emit = (event: 'add' | 'change' | 'unlink', changedPath: string) => {
+    emitter.emit(event, changedPath);
+  };
+  return { watcher, emit };
+}
+
+async function withTempSpec(
+  run: (specPath: string, specUrl: URL) => Promise<void>,
+  initialContent: string = JSON.stringify(widgetsSpec),
+): Promise<void> {
+  const dir = await mkdtemp(join(tmpdir(), 'astro-fern-loader-'));
+  const specPath = join(dir, 'openapi.json');
+  try {
+    await writeFile(specPath, initialContent, 'utf8');
+    await run(specPath, pathToFileURL(specPath));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test('watcher failure coalesced behind an in-flight load logs instead of rejecting load or leaking rejections', async () => {
+  await withTempSpec(async (specPath, specUrl) => {
+    const { context, entries } = fakeContext();
+    const { watcher, emit } = fakeWatcher();
+    const errors: string[] = [];
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+
+    const firstStarted = Promise.withResolvers<void>();
+    const allowFirstFinish = Promise.withResolvers<void>();
+    const secondLogged = Promise.withResolvers<void>();
+    const originalPublish = context.publishArtifacts;
+    let publishCalls = 0;
+
+    const loaderContext: FernContentLoaderContext = {
+      ...context,
+      watcher,
+      logger: {
+        ...context.logger,
+        error(message: string) {
+          errors.push(message);
+          secondLogged.resolve();
+        },
+      },
+      publishArtifacts: async (generation) => {
+        publishCalls += 1;
+        if (publishCalls === 1) {
+          firstStarted.resolve();
+          await allowFirstFinish.promise;
+        }
+        await originalPublish?.(generation);
+      },
+    };
+
+    try {
+      const loader = fernContentLoader({ ...fixtureOptions(), source: specUrl });
+      const loadPromise = loader.load(loaderContext);
+      await firstStarted.promise;
+
+      await writeFile(specPath, '{invalid json', 'utf8');
+      emit('change', specPath);
+      allowFirstFinish.resolve();
+
+      await loadPromise;
+      await secondLogged.promise;
+      const tick = Promise.withResolvers<void>();
+      setImmediate(tick.resolve);
+      await tick.promise;
+
+      assert.equal(unhandled.length, 0);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0] ?? '', /Failed to reload Fern content:/);
+      assert.ok(entries.has(FERN_PROJECT_ENTRY_ID));
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+});
+
+test('explicit load queued behind an in-flight watcher reload rejects when its own build fails', async () => {
+  await withTempSpec(async (specPath, specUrl) => {
+    const { context } = fakeContext();
+    const { watcher, emit } = fakeWatcher();
+    const errors: string[] = [];
+    const watcherBuildStarted = Promise.withResolvers<void>();
+    const allowWatcherBuildFinish = Promise.withResolvers<void>();
+    const originalPublish = context.publishArtifacts;
+    let publishCalls = 0;
+
+    const loaderContext: FernContentLoaderContext = {
+      ...context,
+      watcher,
+      logger: {
+        ...context.logger,
+        error(message: string) {
+          errors.push(message);
+        },
+      },
+      publishArtifacts: async (generation) => {
+        publishCalls += 1;
+        if (publishCalls === 2) {
+          watcherBuildStarted.resolve();
+          await allowWatcherBuildFinish.promise;
+        }
+        if (publishCalls === 3) {
+          throw new Error('explicit load build failed');
+        }
+        await originalPublish?.(generation);
+      },
+    };
+
+    const loader = fernContentLoader({ ...fixtureOptions(), source: specUrl });
+    await loader.load(loaderContext);
+
+    emit('change', specPath);
+    await watcherBuildStarted.promise;
+
+    const secondLoad = loader.load(loaderContext);
+    allowWatcherBuildFinish.resolve();
+
+    await assert.rejects(secondLoad, /explicit load build failed/);
+    assert.equal(errors.length, 0);
+  });
+});
+
+test('watcher change arriving during a failing load still runs after the load rejects', async () => {
+  await withTempSpec(async (specPath, specUrl) => {
+    const { context, entries } = fakeContext();
+    const { watcher, emit } = fakeWatcher();
+    const firstStarted = Promise.withResolvers<void>();
+    const allowFirstFail = Promise.withResolvers<void>();
+    const recoveryDone = Promise.withResolvers<void>();
+    const originalPublish = context.publishArtifacts;
+    let publishCalls = 0;
+
+    const loaderContext: FernContentLoaderContext = {
+      ...context,
+      watcher,
+      logger: {
+        ...context.logger,
+        info() {
+          recoveryDone.resolve();
+        },
+      },
+      publishArtifacts: async (generation) => {
+        publishCalls += 1;
+        if (publishCalls === 1) {
+          firstStarted.resolve();
+          await allowFirstFail.promise;
+          throw new Error('initial build failed');
+        }
+        await originalPublish?.(generation);
+      },
+    };
+
+    const loader = fernContentLoader({ ...fixtureOptions(), source: specUrl });
+    const loadPromise = loader.load(loaderContext);
+    await firstStarted.promise;
+
+    emit('change', specPath);
+    allowFirstFail.resolve();
+
+    await assert.rejects(loadPromise, /initial build failed/);
+    await recoveryDone.promise;
+
+    assert.equal(publishCalls, 2);
+    assert.ok(entries.has(FERN_PROJECT_ENTRY_ID));
+  });
+});
+
+test('watcher change arriving in the microtask turn as a build exits is not lost', async () => {
+  await withTempSpec(async (specPath, specUrl) => {
+    const { context } = fakeContext();
+    const { watcher, emit } = fakeWatcher();
+    const secondDone = Promise.withResolvers<void>();
+    let buildCount = 0;
+
+    const loaderContext: FernContentLoaderContext = {
+      ...context,
+      watcher,
+      logger: {
+        ...context.logger,
+        info() {
+          buildCount += 1;
+          if (buildCount === 1) {
+            // Two microtasks after the final sync line of loadFernContent runs right after
+            // the loader loop exits its await, before a chained `.finally()` clears activeBuild.
+            queueMicrotask(() => {
+              queueMicrotask(() => {
+                emit('change', specPath);
+              });
+            });
+          } else if (buildCount === 2) {
+            secondDone.resolve();
+          }
+        },
+      },
+    };
+
+    const loader = fernContentLoader({ ...fixtureOptions(), source: specUrl });
+    await loader.load(loaderContext);
+    await secondDone.promise;
+
+    assert.equal(buildCount, 2);
+  });
 });
