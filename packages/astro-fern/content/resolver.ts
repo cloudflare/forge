@@ -516,12 +516,14 @@ function extractRequestBody(doc: OpenApiDocumentSchema, op: OperationSchema): Re
       const mediaExample = authoredMediaExample(doc, media);
       const withExample = mediaExample === undefined ? {} : { example: mediaExample };
       const schema = media?.schema;
-      if (!schema) return [{ mediaType, schema: null, ...withExample }];
+      const mediaExamples = media ? explicitMediaExamples(doc, media, schema) : [];
+      const withExamples = mediaExamples.length === 0 ? {} : { examples: mediaExamples };
+      if (!schema) return [{ mediaType, schema: null, ...withExample, ...withExamples }];
       const node = buildSchemaNode(doc, schema, { required, depth: 0, seen: new Set() });
       // Tag top-level fields with their API path so request samples can nest values.
       if (node?.children) for (const child of node.children) if (child.name) child.apiFieldPath = [child.name];
       const example = mediaExample !== undefined ? pruneIgnoredExampleFields(doc, schema, mediaExample) : node?.example;
-      return [{ mediaType, schema: node, ...(example === undefined ? {} : { example }) }];
+      return [{ mediaType, schema: node, ...(example === undefined ? {} : { example }), ...withExamples }];
     },
   );
   const description = requestBody.description?.trim() || undefined;
@@ -758,7 +760,7 @@ function normalizeExample(
   return example;
 }
 
-function explicitResponseExamples(
+function explicitMediaExamples(
   doc: OpenApiDocumentSchema,
   media: MediaTypeSchema,
   schema: OpenApiSchema | undefined,
@@ -922,7 +924,7 @@ function responseRepresentation(
   if (!mediaType) return undefined;
   const rawSchema = media?.schema;
   const schema = rawSchema ? buildSchemaNode(doc, rawSchema, { required: false, depth: 0, seen: new Set() }) : null;
-  const examples = media ? explicitResponseExamples(doc, media, rawSchema) : [];
+  const examples = media ? explicitMediaExamples(doc, media, rawSchema) : [];
   const representation: ResponseRepresentation = { mediaType, schema, examples };
 
   if (responsePayloadKey && classifyResponseStatus(status) === 'success' && rawSchema) {

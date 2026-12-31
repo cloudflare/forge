@@ -90,6 +90,14 @@ async function enrichRequestBody(body: RequestBody, render: MarkdownRenderer): P
       body.representations.map(async (representation) => ({
         mediaType: representation.mediaType,
         schema: await enrichNullableNode(representation.schema, render),
+        ...(representation.example !== undefined ? { example: representation.example } : {}),
+        ...(representation.examples
+          ? {
+              examples: await Promise.all(
+                representation.examples.map((example) => enrichResponseExample(example, render)),
+              ),
+            }
+          : {}),
       })),
     ),
   ]);

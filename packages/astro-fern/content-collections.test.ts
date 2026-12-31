@@ -283,6 +283,37 @@ test('loader enriches operation and nested Markdown descriptions', async () => {
   assert.equal(name.description.html, wrap(name.description.markdown));
 });
 
+test('loader retains a request body’s default example and every named example', async () => {
+  const source = structuredClone(widgetsSpec);
+  const update = source.paths?.['/widgets/{widget_id}']?.patch;
+  const media = update?.requestBody?.content?.['application/json'];
+  assert.ok(media);
+  media.examples = {
+    rename: {
+      summary: 'Rename widget',
+      description: 'Keeps the **same** widget.',
+      value: { name: 'updated widget' },
+    },
+    clear: { value: { name: '' } },
+  };
+  const { context, artifacts } = fakeContext();
+
+  await fernContentLoader({ ...fixtureOptions(), source }).load(context);
+  const entry = [...artifacts.values()][0];
+  assert.ok(entry?.kind === 'operation');
+  const representation = entry.operation.requestBody?.representations[0];
+  assert.deepEqual(representation?.example, { name: 'updated widget' });
+  assert.deepEqual(representation?.examples, [
+    {
+      name: 'rename',
+      summary: 'Rename widget',
+      description: { markdown: 'Keeps the **same** widget.', html: wrap('Keeps the **same** widget.') },
+      value: { name: 'updated widget' },
+    },
+    { name: 'clear', value: { name: '' } },
+  ]);
+});
+
 test('a renderMarkdown option replaces the content loader renderer', async () => {
   const options: FernContentOptions = {
     ...fixtureOptions(),

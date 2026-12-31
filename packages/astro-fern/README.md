@@ -363,7 +363,9 @@ The root module also exports `buildBodyExample()`, `interpolatePath()`,
 
 Renderers get the spec's own examples where it has them. A request
 representation's `example` is the media type's `example`, else its first
-`examples` value (`$ref` resolved), else the body schema's `example`. A field's
+`examples` value (`$ref` resolved), else the body schema's `example`; its
+`examples` lists every example declared on the media type in spec order
+(`example`, then each named `examples` entry), as responses do. A field's
 `example` is its schema's `example`, else the first of its `examples`, looking
 through a `$ref` and a single-member `allOf`; a field whose options are fixed
 values takes the first option's example. Fields marked `x-fern-ignore` are

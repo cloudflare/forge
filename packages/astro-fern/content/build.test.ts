@@ -101,6 +101,7 @@ test("a request body keeps the spec's own examples: the media type's, else the s
     { examples: { Lamp: { value: { name: 'desk lamp', lit: true } } } },
   );
   assert.deepEqual(byRef.example, { name: 'desk lamp', lit: true });
+  assert.deepEqual(byRef.examples, [{ name: 'one', value: { name: 'desk lamp', lit: true } }]);
   assert.deepEqual(
     byRef.schema?.children?.map((child) => [child.name, child.example]),
     [
@@ -112,6 +113,22 @@ test("a request body keeps the spec's own examples: the media type's, else the s
   assert.deepEqual(
     build({ content: { 'application/json': { schema: fields, example: { name: 'floor lamp' } } } }).example,
     { name: 'floor lamp' },
+  );
+  assert.deepEqual(
+    build({ content: { 'application/json': { schema: fields, example: { name: 'floor lamp' } } } }).examples,
+    [{ value: { name: 'floor lamp' } }],
+  );
+  assert.deepEqual(
+    build({
+      content: {
+        'application/json': {
+          schema: fields,
+          example: { name: 'floor lamp' },
+          examples: { two: { summary: 'Two', value: { name: 'two' } } },
+        },
+      },
+    }).examples,
+    [{ value: { name: 'floor lamp' } }, { name: 'two', summary: 'Two', value: { name: 'two' } }],
   );
   assert.deepEqual(
     build({ content: { 'application/json': { schema: { ...fields, example: { name: 'from schema' } } } } }).example,

@@ -115,11 +115,24 @@ export const renderedSchemaNodeSchema = z.object({
 /** Recursive renderer-facing schema node with enriched descriptions. */
 export type RenderedSchemaNodeSchema = z.infer<typeof renderedSchemaNodeSchema>;
 
+/** One explicit OpenAPI example (request or response), including component-ref metadata. */
+export const renderedResponseExampleSchema = z.object({
+  name: z.string().optional(),
+  summary: z.string().optional(),
+  description: richTextSchema.optional(),
+  value: jsonValueSchema.optional(),
+  externalValue: z.string().optional(),
+});
+/** Renderer-facing explicit example with an enriched description. */
+export type RenderedResponseExampleSchema = z.infer<typeof renderedResponseExampleSchema>;
+
 /** One media-type representation declared by an OpenAPI request body. */
 export const renderedRequestRepresentationSchema = z.object({
   mediaType: z.string().min(1),
   schema: renderedSchemaNodeSchema.nullable(),
   example: jsonValueSchema.optional(),
+  /** Every example declared on the media type, in spec order: `example`, then `examples`. */
+  examples: z.array(renderedResponseExampleSchema).optional(),
 });
 /** Renderer-facing request media-type representation. */
 export type RenderedRequestRepresentationSchema = z.infer<typeof renderedRequestRepresentationSchema>;
@@ -132,17 +145,6 @@ export const renderedRequestBodySchema = z.object({
 });
 /** Renderer-facing request body with enriched descriptions and representations. */
 export type RenderedRequestBodySchema = z.infer<typeof renderedRequestBodySchema>;
-
-/** One explicit OpenAPI response example, including component-ref metadata. */
-export const renderedResponseExampleSchema = z.object({
-  name: z.string().optional(),
-  summary: z.string().optional(),
-  description: richTextSchema.optional(),
-  value: jsonValueSchema.optional(),
-  externalValue: z.string().optional(),
-});
-/** Renderer-facing explicit response example with an enriched description. */
-export type RenderedResponseExampleSchema = z.infer<typeof renderedResponseExampleSchema>;
 
 /** Canonical SDK names supported by normalized Fern code samples. */
 export const fernSdkCodeSampleNameSchema = z.enum([
