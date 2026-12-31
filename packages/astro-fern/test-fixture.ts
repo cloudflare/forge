@@ -190,6 +190,10 @@ function renderRequestBody(body: RequestBody, render: (markdown: string) => Rich
     representations: body.representations.map((representation) => ({
       mediaType: representation.mediaType,
       schema: representation.schema ? renderNode(representation.schema, render) : null,
+      ...(representation.example !== undefined ? { example: representation.example } : {}),
+      ...(representation.examples
+        ? { examples: representation.examples.map((example) => renderResponseExample(example, render)) }
+        : {}),
     })),
   };
 }

@@ -46,8 +46,10 @@ export type SchemaNode = Omit<
 };
 
 /** Source request representation before Markdown descriptions are enriched. */
-export type RequestRepresentation = Omit<RenderedRequestRepresentationSchema, 'schema'> & {
+export type RequestRepresentation = Omit<RenderedRequestRepresentationSchema, 'schema' | 'examples'> & {
   schema: SchemaNode | null;
+  /** Every declared example on the media type, before its description is enriched. */
+  examples?: ResponseExample[];
 };
 
 /** Source request body before its Markdown description and schemas are enriched. */
