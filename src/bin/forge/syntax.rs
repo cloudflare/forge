@@ -7,14 +7,8 @@ use forge::{Err, Syntax};
 use serde::Serialize;
 use serde_saphyr::SerializerOptions;
 
-/// Returns the syntax of `document`, read from `path`: YAML for a `.yaml` or
-/// `.yml` file and JSON for a `.json` file. A file with any other extension,
-/// or none, is an error. Standard input, which `path` is when it is `-`, has
-/// no name to say, so its syntax is what [`Syntax::of`] says.
-pub fn of(path: &Path, document: &[u8]) -> Result<Syntax, Err> {
-    if path == Path::new("-") {
-        return Ok(Syntax::of(document));
-    }
+/// Returns the syntax named by the file extension.
+pub fn for_file(path: &Path) -> Result<Syntax, Err> {
     let Some(extension) = path.extension() else {
         return Err("a document is named .yaml, .yml or .json, to say its syntax".into());
     };
@@ -150,23 +144,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_extension_says_which_syntax_a_file_is_in_before_its_content_does() {
-        let of = |path: &str, document: &[u8]| of(Path::new(path), document).map_err(|err| err.to_string());
-        assert_eq!(of("a.yaml", b"{}"), Ok(Syntax::Yaml));
-        assert_eq!(of("a.YML", b"{}"), Ok(Syntax::Yaml));
-        assert_eq!(of("a.json", b"openapi: 3.1.0"), Ok(Syntax::Json));
-        assert_eq!(of("-", b" {}"), Ok(Syntax::Json));
-        assert_eq!(of("-", b"openapi: 3.1.0"), Ok(Syntax::Yaml));
+    fn the_extension_says_which_syntax_a_file_is_in() {
+        assert_eq!(for_file(Path::new("a.yaml")).unwrap(), Syntax::Yaml);
+        assert_eq!(for_file(Path::new("a.YML")).unwrap(), Syntax::Yaml);
+        assert_eq!(for_file(Path::new("a.json")).unwrap(), Syntax::Json);
     }
 
     #[test]
     fn a_file_with_another_extension_or_none_is_an_error() {
         assert_eq!(
-            of(Path::new("a.txt"), b"{}").unwrap_err().to_string(),
+            for_file(Path::new("a.txt")).unwrap_err().to_string(),
             "a document is named .yaml, .yml or .json, to say its syntax, not .txt"
         );
         assert_eq!(
-            of(Path::new("openapi"), b"{}").unwrap_err().to_string(),
+            for_file(Path::new("openapi")).unwrap_err().to_string(),
             "a document is named .yaml, .yml or .json, to say its syntax"
         );
     }

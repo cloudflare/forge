@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use forge::Err;
 
-use document::{Document, Format};
+use document::Document;
 use parsed::Overlay;
 
 /// Arguments to `forge openapi overlay`.
@@ -66,12 +66,10 @@ pub fn run(args: Args) -> Result<(), Err> {
 /// spec file, enforce the 1.2 `$self`/`extends` identity check, and apply it.
 fn apply_extends(overlay_path: &Path, checks: MatchChecks) -> Result<Document, Err> {
     let bytes = read_file(overlay_path)?;
-    let format = Format::sniff(&bytes);
 
     // Parse once: check top-level keys first so an OpenAPI spec passed in
     // Mode A gets the disambiguation hint rather than an "unknown key" error.
-    let (raw_value, _) =
-        document::parse_value(&bytes, format, "overlay as ").map_err(|e| format!("{}: {e}", overlay_path.display()))?;
+    let raw_value = Overlay::read_value(&bytes).map_err(|err| format!("{}: {err}", overlay_path.display()))?;
     if let Some(obj) = raw_value.as_object()
         && !obj.contains_key("overlay")
     {
@@ -128,7 +126,6 @@ fn apply_to_spec(spec_path: &Path, overlay_paths: &[PathBuf], checks: MatchCheck
 /// base URI (so relative `$ref`s inserted by overlays stay relative to the
 /// spec) and on-disk source path (for in-place `--out` detection).
 fn parse_spec_document(spec_path: &Path, bytes: Vec<u8>) -> Result<Document, Err> {
-    let format = Format::sniff(&bytes);
     let is_stdin = spec_path == Path::new("-");
     let display = if is_stdin {
         "stdin".to_owned()
@@ -137,7 +134,7 @@ fn parse_spec_document(spec_path: &Path, bytes: Vec<u8>) -> Result<Document, Err
     };
     let spec_base = retrieval_base_uri(spec_path).map_err(|e| format!("{display}: {e}"))?;
     let source_path = (!is_stdin).then(|| spec_path.to_path_buf());
-    Ok(Document::parse(bytes, format)
+    Ok(Document::parse(bytes)
         .map_err(|e| format!("{display}: {e}"))?
         .with_base_uri(Some(spec_base))
         .with_source_path(source_path))
@@ -174,7 +171,7 @@ fn apply_overlays_to_doc(doc: &mut Document, overlay_paths: &[PathBuf], checks: 
     let mut parsed = Vec::with_capacity(overlay_paths.len());
     for p in overlay_paths {
         let bytes = read_file(p)?;
-        let ov = Overlay::parse(&bytes, Format::sniff(&bytes)).map_err(|e| format!("{}: {e}", p.display()))?;
+        let ov = Overlay::parse(&bytes).map_err(|e| format!("{}: {e}", p.display()))?;
         ov.diagnose_warnings();
 
         // Track the overlay's resolved base URI so apply can rebase relative

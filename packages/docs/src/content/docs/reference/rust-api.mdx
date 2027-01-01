@@ -41,12 +41,12 @@ Deserialize a document into `Forge` with `serde_json`:
 let forge: forge::Forge = serde_json::from_slice(&bytes)?;
 ```
 
-`Syntax` reads YAML or JSON the way the `forge` command does. `Syntax::of` says which syntax a document is in: JSON if it starts with `{` or `[`, and YAML if not. `read` reads it, and an error says the line and column:
+`Syntax::parse` reads a document the way `forge` reads standard input. It returns the detected syntax and the model. If you know the syntax, use `Syntax::Json.read` or `Syntax::Yaml.read` instead:
 
 ```rust
 use forge::{Forge, Syntax};
 
-let forge: Forge = Syntax::of(&bytes).read(&bytes)?;
+let (syntax, forge) = Syntax::parse::<Forge>(&bytes)?;
 ```
 
 ## The model

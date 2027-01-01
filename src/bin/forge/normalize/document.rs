@@ -8,11 +8,8 @@
 //! A native key is never replaced. When a document says the same thing with a
 //! native key and another, the native one is kept.
 //!
-//! The document is read and written again in the syntax it was in, in the
-//! order its keys were in, and indented as it was: JSON with the indentation
-//! of its first indented line, and YAML as [`YamlStyle`] finds it. That is
-//! simple, but it is not a minimal edit. The package README lists what is lost
-//! under "Known limitations".
+//! YAML edits are applied to the source only when they produce the same
+//! document as the walk. Otherwise the writer uses the original [`YamlStyle`].
 
 use std::collections::BTreeMap;
 
@@ -22,7 +19,7 @@ use serde_json::Value;
 use serde_json::ser::PrettyFormatter;
 
 use super::vendor::{Change, Detail, Source};
-use super::walk;
+use super::{walk, yaml};
 use crate::syntax::YamlStyle;
 
 /// What [`normalize`] does.
@@ -77,7 +74,7 @@ impl Report {
 /// A document after [`normalize`].
 #[derive(Debug)]
 pub(super) struct Normalized {
-    /// The document, if it is different from what was read.
+    /// The bytes to write, absent when checking or when nothing changed.
     pub(super) document: Option<Vec<u8>>,
     /// What was done to it.
     pub(super) report: Report,
@@ -85,15 +82,28 @@ pub(super) struct Normalized {
 
 /// Rewrites the keys of `document`, written in `syntax`, that a native key
 /// replaces.
-pub(super) fn normalize(document: &[u8], syntax: Syntax, options: &Options) -> Result<Normalized, Err> {
-    let mut value: Value = syntax.read(document)?;
-    let report = walk::walk(&mut value, options);
-    if !report.changed() {
+pub(super) fn normalize(
+    document: &[u8],
+    syntax: Option<Syntax>,
+    options: &Options,
+    check: bool,
+) -> Result<Normalized, Err> {
+    let (syntax, mut value): (_, Value) = match syntax {
+        Some(syntax) => (syntax, syntax.read(document)?),
+        None => Syntax::parse(document)?,
+    };
+    let mut edits = Vec::new();
+    let record = !check && syntax == Syntax::Yaml;
+    let report = walk::walk(&mut value, options, record.then_some(&mut edits));
+    if check || !report.changed() {
         return Ok(Normalized { document: None, report });
     }
     let document = match syntax {
         Syntax::Json => encode_json(&value, document)?,
-        Syntax::Yaml => encode_yaml(&value, document)?,
+        Syntax::Yaml => match yaml::surgical(document, &edits) {
+            Some(bytes) if Syntax::Yaml.read::<Value>(&bytes).is_ok_and(|parsed| parsed == value) => bytes,
+            _ => encode_yaml(&value, document)?,
+        },
     };
     Ok(Normalized {
         document: Some(document),

@@ -76,7 +76,8 @@ paths:
 "#;
 
 /// [`FERN_YAML`], normalized.
-const NATIVE_YAML: &str = r#"openapi: "3.0.3"
+const NATIVE_YAML: &str = r#"# The pets.
+openapi: "3.0.3"
 info:
     title: t
     version: "1"
@@ -458,6 +459,164 @@ fn a_block_scalar_does_not_change_how_yaml_is_indented() {
 
     succeeded(&out);
     assert_eq!(text(&out.stdout), native);
+}
+
+#[test]
+fn yaml_preserves_quoted_flow_keys_and_leaves_lookalikes_alone() {
+    let document = r#"--- # café
+paths:
+  /a:
+    get: { 'x-fern-sdk-method-name': 'it''s, {fine}', "x-fern-sdk-group-name": [pets, cats], responses: {} } # keep
+    put: {"x-fern-sdk-method-name":"foo", responses: {}}
+    post:
+      description: |-
+        x-fern-sdk-method-name: example
+      x-fern-sdk-method-name: "post"  # keep"#;
+    let expected = document
+        .replace("'x-fern-sdk-method-name'", "'x-forge-method-name'")
+        .replace("x-fern-sdk-group-name", "x-forge-group-name")
+        .replace("[pets, cats]", "\"pets.cats\"")
+        .replace("\"x-fern-sdk-method-name\"", "\"x-forge-method-name\"")
+        .replace("x-fern-sdk-method-name: \"post\"", "x-forge-method-name: \"post\"");
+
+    assert_eq!(normalized_yaml(&["-"], document), expected);
+}
+
+#[track_caller]
+fn normalized_yaml(args: &[&str], document: &str) -> String {
+    let out = normalize(args, document);
+    succeeded(&out);
+    let yaml = String::from_utf8(out.stdout).unwrap();
+    let input: Value = forge::Syntax::Yaml.read(document.as_bytes()).unwrap();
+    let json = normalize(args, &input.to_string());
+    succeeded(&json);
+    let expected: Value = forge::Syntax::Json.read(&json.stdout).unwrap();
+    let actual: Value = forge::Syntax::Yaml.read(yaml.as_bytes()).unwrap();
+    assert_eq!(actual, expected, "{yaml}");
+
+    let again = normalize(args, &yaml);
+    succeeded(&again);
+    assert_eq!(text(&again.stdout), yaml);
+    yaml
+}
+
+#[test]
+fn joining_a_block_group_keeps_the_comment_before_the_next_key() {
+    let document = r#"paths:
+  /a:
+    get:
+      x-fern-sdk-group-name:
+        - pets
+        - cats
+
+      # Query options.
+      parameters:
+        - name: page
+          in: query
+          'x-fern-parameter-name': 'page_number' # keep
+"#;
+    let expected = document
+        .replace(
+            "x-fern-sdk-group-name:\n        - pets\n        - cats",
+            "x-forge-group-name: pets.cats",
+        )
+        .replace("x-fern-parameter-name", "x-forge-parameter-name");
+
+    assert_eq!(normalized_yaml(&["-"], document), expected);
+}
+
+#[test]
+fn removing_yaml_extensions_preserves_neighboring_comments_and_blank_lines() {
+    let document = r#"paths:
+  /a:
+    get:
+      x-fern-sdk-group-name:
+        - old
+        - group
+      # Native names.
+      x-forge-group-name: 'pets'  # keep
+      x-fern-sdk-method-name: old
+
+      # Method.
+      x-forge-method-name: "list"
+      x-forge-skip: false
+      x-fern-ignore: true
+    post: {responses: {}}
+"#;
+    let expected = document
+        .replace("      x-fern-sdk-group-name:\n        - old\n        - group\n", "")
+        .replace("      x-fern-sdk-method-name: old\n", "")
+        .replace("      x-fern-ignore: true\n", "");
+
+    assert_eq!(normalized_yaml(&["-"], document), expected);
+}
+
+#[test]
+fn removing_flow_entries_falls_back_to_the_original_indentation() {
+    let document = r#"paths:
+  /a:
+    get: {x-fern-ignore: true, x-forge-skip: false}
+    put: {summary: 'keep', x-fern-ignore: true, x-forge-skip: false}
+    post: {x-forge-skip: false, x-fern-ignore: true} # keep
+"#;
+    let yaml = normalized_yaml(&["-"], document);
+    assert!(yaml.contains("    get:\n      x-forge-skip: false"), "{yaml}");
+}
+
+#[test]
+fn joined_yaml_group_names_stay_strings_even_in_flow_mappings() {
+    for names in [
+        "['true']",
+        "['TRUE']",
+        "['Null']",
+        "['0x10']",
+        "[' abc ']",
+        "['null']",
+        "['012']",
+        "['1', '25']",
+        "['a: b']",
+        "['a # b']",
+        "['a,b']",
+        "[]",
+    ] {
+        let document = format!("paths:\n  /a:\n    get: {{x-fern-sdk-group-name: {names}, responses: {{}}}} # keep\n");
+        let yaml = normalized_yaml(&["-"], &document);
+        assert!(
+            yaml.starts_with("paths:\n  /a:\n    get: {x-forge-group-name: "),
+            "{yaml}"
+        );
+        assert!(yaml.ends_with(", responses: {}} # keep\n"), "{yaml}");
+    }
+}
+
+#[test]
+fn leaving_old_yaml_extensions_inserts_native_keys_with_crlf_and_no_final_newline() {
+    let document = "paths:\r\n  /a:\r\n    get:\r\n      x-fern-sdk-group-name: [pets, cats]  # keep";
+    let expected = document.replace(
+        "      x-fern-sdk-group-name",
+        "      x-forge-group-name: pets.cats\r\n      x-fern-sdk-group-name",
+    );
+
+    assert_eq!(normalized_yaml(&["--leave-old-extensions", "-"], document), expected);
+}
+
+#[test]
+fn yaml_fallback_does_not_rewrite_an_anchor_when_only_its_alias_is_an_operation() {
+    let document = r#"x-template: &operation
+  x-fern-sdk-method-name: list
+  responses: {}
+paths:
+  /a:
+    get: *operation
+    post:
+      x-fern-ignore: true
+"#;
+
+    let yaml = normalized_yaml(&["-"], document);
+    let value: Value = forge::Syntax::Yaml.read(yaml.as_bytes()).unwrap();
+    assert_eq!(value["x-template"]["x-fern-sdk-method-name"], "list");
+    assert_eq!(value["paths"]["/a"]["get"]["x-forge-method-name"], "list");
+    assert_eq!(value["paths"]["/a"]["post"]["x-forge-skip"], true);
 }
 
 #[test]

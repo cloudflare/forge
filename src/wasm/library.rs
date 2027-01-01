@@ -40,7 +40,7 @@ struct Library;
 impl exports::Guest for Library {
     fn parse(document: String) -> Result<ForgeWasm, String> {
         let document = document.as_bytes();
-        let forge: Forge = Syntax::of(document).read(document).map_err(|err| err.to_string())?;
+        let (_, forge) = Syntax::parse::<Forge>(document).map_err(|err| err.to_string())?;
         Ok(ForgeWasm::from(&forge))
     }
 }

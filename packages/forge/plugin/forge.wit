@@ -242,7 +242,7 @@ interface parser {
     use forge.{forge};
 
     /// Parses the OpenAPI document `document`, written in YAML or JSON, into
-    /// a forge. It is JSON if it starts with `{` or `[`, and YAML if not.
+    /// a forge. The parser accepts both flow-style and block-style YAML.
     /// Fails with the message the `forge` command prints for the same
     /// document.
     parse: func(document: string) -> result<forge, string>;

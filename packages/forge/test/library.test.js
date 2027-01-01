@@ -248,6 +248,12 @@ components:
         age: {type: integer, format: int32}
 `;
 
+test('parse accepts flow YAML after a JSON prefix', () => {
+  const flow = JSON.stringify(pets).replace('"paths":', 'paths: ');
+  assert.notEqual(flow, JSON.stringify(pets));
+  assert.equal(parse(flow).groups[1].methods[0].name.camel(), 'update');
+});
+
 test('parse reads YAML as it reads the same document in JSON', () => {
   const yaml = parse(petsYaml);
   const json = parse(JSON.stringify(pets));
