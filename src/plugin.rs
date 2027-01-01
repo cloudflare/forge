@@ -14,7 +14,7 @@ pub type Err = Box<dyn std::error::Error + Send + Sync + 'static>;
 
 /// A plugin that generates files.
 pub trait Plugin {
-    type File: File; // Might be too restrictive, but we can box the file if needed.
+    type File: File;
 
     /// Generates files for the given forge.
     fn generate(&self, forge: &Forge) -> Result<impl Iterator<Item = Self::File>, Err>;
@@ -24,8 +24,46 @@ pub trait Plugin {
 pub trait File: Send {
     /// Path of the file relative to the output directory, using `/` as a separator.
     fn path(&self) -> &str;
-    /// Content of the file. [`write()`] skips a file with no content.
+    /// Content of the file. [`write()`] skips a file with no content. Use
+    /// [`RawFile`] for fixed bytes written verbatim.
     fn content(&self) -> Result<Cow<'_, [u8]>, Err>;
+}
+
+impl File for Box<dyn File + '_> {
+    fn path(&self) -> &str {
+        self.as_ref().path()
+    }
+
+    fn content(&self) -> Result<Cow<'_, [u8]>, Err> {
+        self.as_ref().content()
+    }
+}
+
+/// A file with fixed byte content written verbatim at `path`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawFile {
+    path: String,
+    content: Vec<u8>,
+}
+
+impl RawFile {
+    /// Returns a file at `path` with `content` written verbatim.
+    pub fn new(path: impl Into<String>, content: impl Into<Vec<u8>>) -> RawFile {
+        RawFile {
+            path: path.into(),
+            content: content.into(),
+        }
+    }
+}
+
+impl File for RawFile {
+    fn path(&self) -> &str {
+        &self.path
+    }
+
+    fn content(&self) -> Result<Cow<'_, [u8]>, Err> {
+        Ok(Cow::Borrowed(&self.content))
+    }
 }
 
 /// Writes `files` into `dir`, creating `dir` and any subdirectories the
@@ -95,5 +133,40 @@ fn check(path: &str) -> Result<(), Err> {
         Ok(())
     } else {
         Err(format!("{path:?} is not a relative path with `/` separators").into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boxed_raw_file_forwards_path_and_content() {
+        let file: Box<dyn File> = Box::new(RawFile::new("README.md", "# Hello\n"));
+        assert_eq!(file.path(), "README.md");
+        assert_eq!(file.content().unwrap().as_ref(), b"# Hello\n");
+
+        let empty: Box<dyn File> = Box::new(RawFile::new("empty.txt", ""));
+        assert!(empty.content().unwrap().is_empty());
+
+        struct Borrowed<'a> {
+            path: &'a str,
+            body: &'a [u8],
+        }
+        impl File for Borrowed<'_> {
+            fn path(&self) -> &str {
+                self.path
+            }
+            fn content(&self) -> Result<Cow<'_, [u8]>, Err> {
+                Ok(Cow::Borrowed(self.body))
+            }
+        }
+        let path = String::from("note.txt");
+        let borrowed: Box<dyn File + '_> = Box::new(Borrowed {
+            path: &path,
+            body: b"ok",
+        });
+        assert_eq!(borrowed.path(), "note.txt");
+        assert_eq!(borrowed.content().unwrap().as_ref(), b"ok");
     }
 }

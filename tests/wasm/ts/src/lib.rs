@@ -47,9 +47,45 @@ pub mod plugin {
         fn path(&self) -> &str;
         fn content(&self) -> Result<Cow<'_, [u8]>, Err>;
     }
+
+    impl File for Box<dyn File + '_> {
+        fn path(&self) -> &str {
+            self.as_ref().path()
+        }
+
+        fn content(&self) -> Result<Cow<'_, [u8]>, Err> {
+            self.as_ref().content()
+        }
+    }
+
+    /// A file with fixed byte content written verbatim at `path`.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct RawFile {
+        path: String,
+        content: Vec<u8>,
+    }
+
+    impl RawFile {
+        pub fn new(path: impl Into<String>, content: impl Into<Vec<u8>>) -> RawFile {
+            RawFile {
+                path: path.into(),
+                content: content.into(),
+            }
+        }
+    }
+
+    impl File for RawFile {
+        fn path(&self) -> &str {
+            &self.path
+        }
+
+        fn content(&self) -> Result<Cow<'_, [u8]>, Err> {
+            Ok(Cow::Borrowed(&self.content))
+        }
+    }
 }
 
-pub use plugin::{Err, File, Plugin, ts};
+pub use plugin::{Err, File, Plugin, RawFile, ts};
 
 /// The generator, from src/bin/forge/ts.rs. A wasm plugin has no threads,
 /// so rayon generates its groups one after another on the plugin's own.

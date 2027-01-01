@@ -249,10 +249,19 @@ pub trait File: Send {
     fn content(&self) -> Result<Cow<'_, [u8]>, Err>;
 }
 
+impl File for Box<dyn File + '_> { /* forwards path() and content() */ }
+
+pub struct RawFile {            // implements File
+    // fixed bytes written verbatim at path
+}
+impl RawFile {
+    pub fn new(path: impl Into<String>, content: impl Into<Vec<u8>>) -> RawFile;
+}
+
 pub fn write<F: File>(dir: impl AsRef<Path>, files: impl IntoIterator<Item = F>) -> Result<(), Err>;
 ```
 
-Execute a plugin with `forge::write(out, plugin.generate(&forge)?)`. `write` validates every path, renders all file contents in parallel, and writes to disk only if every file succeeds. For details, refer to [The pipeline](/concepts/pipeline/).
+To mix multiple file types (such as `forge::ts::File` and `RawFile`) from one plugin, set `type File = Box<dyn forge::File>;`. Execute a plugin with `forge::write(out, plugin.generate(&forge)?)`. `write` validates every path, renders all file contents in parallel, and writes to disk only if every file succeeds. For details, refer to [The pipeline](/concepts/pipeline/).
 
 ## forge::wasm
 

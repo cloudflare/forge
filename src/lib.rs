@@ -23,7 +23,7 @@ mod wasm;
 pub use json::Json;
 pub use method::{Body, Content, Location, Response};
 pub use name::Name;
-pub use plugin::{Err, File, Plugin, ts, write};
+pub use plugin::{Err, File, Plugin, RawFile, ts, write};
 pub use syntax::Syntax;
 pub use types::{Array, Discriminator, Enum, EnumValue, Field, Intersection, Number, Object, Scalar, Type, Union};
 
